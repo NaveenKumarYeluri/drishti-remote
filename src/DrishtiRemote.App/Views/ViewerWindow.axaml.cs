@@ -13,6 +13,7 @@ public partial class ViewerWindow : Window
     private readonly ViewerViewModel _viewModel;
     private readonly Dictionary<Key, (int VirtualKey, bool Extended)> _downKeys = new();
     private readonly HashSet<Key> _pressedKeys = new();
+    private WindowState _stateBeforeFullscreen = WindowState.Normal;
     private bool _disposed;
 
     public ViewerWindow(ViewerViewModel viewModel)
@@ -20,6 +21,7 @@ public partial class ViewerWindow : Window
         _viewModel = viewModel;
         InitializeComponent();
         DataContext = viewModel;
+        WindowSizing.FitToWorkingArea(this);
 
         // Tunnel handlers forward remote input before toolbar controls can consume it.
         AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
@@ -362,7 +364,22 @@ public partial class ViewerWindow : Window
     private void SetFullscreen(bool fullscreen)
     {
         _viewModel.IsFullscreen = fullscreen;
-        WindowState = fullscreen ? WindowState.FullScreen : WindowState.Normal;
+        if (fullscreen)
+        {
+            if (WindowState != WindowState.FullScreen)
+            {
+                _stateBeforeFullscreen = WindowState;
+            }
+
+            WindowState = WindowState.FullScreen;
+        }
+        else
+        {
+            WindowState = _stateBeforeFullscreen == WindowState.FullScreen
+                ? WindowState.Normal
+                : _stateBeforeFullscreen;
+        }
+
         Surface.Focus();
     }
 }

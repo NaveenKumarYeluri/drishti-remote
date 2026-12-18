@@ -4,7 +4,7 @@
         Title="{Binding WindowTitle}"
         Icon="avares://DrishtiRemote/Assets/drishti.ico"
         Width="1240" Height="780"
-        MinWidth="920" MinHeight="580"
+        MinWidth="760" MinHeight="460"
         WindowStartupLocation="CenterScreen"
         Foreground="{DynamicResource TextPrimaryBrush}"
         Background="#05070B">

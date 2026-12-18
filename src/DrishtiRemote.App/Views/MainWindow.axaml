@@ -5,8 +5,8 @@
         x:Class="DrishtiRemote.App.Views.MainWindow"
         Title="Drishti Remote"
         Icon="avares://DrishtiRemote/Assets/drishti.ico"
-        Width="1200" Height="780"
-        MinWidth="980" MinHeight="640"
+        Width="1200" Height="760"
+        MinWidth="860" MinHeight="500"
         WindowStartupLocation="CenterScreen"
         Foreground="{DynamicResource TextPrimaryBrush}"
         Background="{DynamicResource AppBackgroundBrush}">

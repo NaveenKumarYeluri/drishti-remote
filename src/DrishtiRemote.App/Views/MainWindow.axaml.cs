@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using DrishtiRemote.App.Services;
 using DrishtiRemote.App.ViewModels;
 using DrishtiRemote.Core.Services;
 
@@ -15,6 +16,7 @@ public partial class MainWindow : Window
         _viewModel = viewModel;
         InitializeComponent();
         DataContext = viewModel;
+        WindowSizing.FitToWorkingArea(this);
 
         _viewModel.ConsentRequested += OnConsentRequested;
         _viewModel.ViewerRequested += OnViewerRequested;
