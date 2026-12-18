@@ -75,7 +75,7 @@ src/
     Views/Pages/                       HomePage, ConnectPage, SessionsPage, SettingsPage, AboutPage
     Services/                          AppInfo, VirtualKeys (Avalonia Key -> Windows VK mapping)
 tests/
-  DrishtiRemote.Tests/                 xUnit tests (crypto, protocol, server, integration with fake platform services)
+  DrishtiRemote.Tests/                 xUnit v3 tests: crypto, protocol, server, integration with fake platform services
 .github/workflows/                     ci.yml, release.yml (planned)
 docs/                                  ARCHITECTURE.md, PROTOCOL.md, SELF_HOSTING.md, SECURITY.md, ROADMAP.md (planned)
 ```

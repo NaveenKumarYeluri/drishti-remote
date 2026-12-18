@@ -20,7 +20,7 @@ public sealed class RelayServerFixture : IAsyncLifetime
 
     public string WsUrl(string path) => HttpUrl.Replace("http://", "ws://", StringComparison.Ordinal).TrimEnd('/') + path;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -35,7 +35,7 @@ public sealed class RelayServerFixture : IAsyncLifetime
         HttpUrl = addresses.First();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_app is not null)
         {

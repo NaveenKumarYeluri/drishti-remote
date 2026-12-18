@@ -35,7 +35,7 @@ Without the script:
 
 ```powershell
 dotnet build DrishtiRemote.slnx -m:2 -p:UseSharedCompilation=false
-dotnet test tests/DrishtiRemote.Tests -m:2 -p:UseSharedCompilation=false
+dotnet test tests/DrishtiRemote.Tests/DrishtiRemote.Tests.csproj -m:2 -p:UseSharedCompilation=false
 ```
 
 The authoritative full build runs in GitHub Actions (`.github/workflows/ci.yml`). Docker image builds and tests run there as well.
@@ -65,6 +65,7 @@ Commit only after the related build and tests pass. If a commit is intentionally
 
 ## Testing
 
+- Tests use **xUnit.net v3** with the **Microsoft Testing Platform** runner (`global.json` → `test.runner`); the test project builds as an executable. In CI, TRX output is enabled with the `Microsoft.Testing.Extensions.TrxReport` package (`--report-trx`).
 - Put core/protocol tests under `tests/DrishtiRemote.Tests/`.
 - Service-level integration tests should use the fakes in `Services/ServiceTestFakes.cs` (in-memory screen capture, input sink, clipboard) and real loopback TCP/WebSocket servers on free ports (`TestPorts`).
 - Tests must not require a display, real screen capture, or admin rights.
