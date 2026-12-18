@@ -114,7 +114,7 @@ src/
   DrishtiRemote.Platform.Windows/  Win32 screen capture (GDI BitBlt + SkiaSharp JPEG), SendInput injection,
                                    clipboard, Start with Windows
   DrishtiRemote.Server/            ASP.NET Core relay/rendezvous server (WebSockets)
-  DrishtiRemote.App/               Avalonia 11 desktop UI (net10.0-windows, AssemblyName DrishtiRemote)
+  DrishtiRemote.App/               Avalonia 12 desktop UI (net10.0-windows, AssemblyName DrishtiRemote)
 tests/
   DrishtiRemote.Tests/             xUnit tests: crypto, protocol, relay server, host/controller integration
 docs/                              Architecture, protocol, self-hosting, security, roadmap, contributing

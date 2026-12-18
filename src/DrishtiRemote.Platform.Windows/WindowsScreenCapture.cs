@@ -104,7 +104,7 @@ public sealed class WindowsScreenCapture : IScreenCapture
                 {
                     resized = full.Resize(
                         new SKImageInfo(targetWidth, targetHeight, SKColorType.Bgra8888, SKAlphaType.Opaque),
-                        SKFilterQuality.Medium);
+                        new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
                     if (resized is not null)
                     {
                         encodedSource = resized;

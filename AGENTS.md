@@ -27,7 +27,7 @@ Last updated: 2026-12-18
 
 | Topic | Decision |
 |---|---|
-| UI stack | **Avalonia 11.3.24 + .NET 10 (C#)**. Shared core library; Windows capture/input via Win32; cross-platform future. |
+| UI stack | **Avalonia 12.2.2 + .NET 10 (C#)**. Shared core library; Windows capture/input via Win32; cross-platform future. |
 | Connectivity | **Hybrid.** LAN/direct without server; optional lightweight self-hosted rendezvous + relay server. Server footprint target: ~30–80 MB RAM idle. |
 | Security | **Both modes, approval by default.** One-time code + host approval for attended; opt-in unattended with password/verifier. |
 | Name | **Drishti Remote** (working name). Alternatives suggested: Doot Remote, Sahaj Remote. |
@@ -125,7 +125,7 @@ Wire text frames use `t`: `hello`, `challenge`, `proof`, `ok`, `error { code, me
 - UDP hole-punch coordination (planned, not yet implemented): see roadmap.
 
 ### 5.6 Windows platform
-- Screen capture: GDI `BitBlt` from screen DC into top-down 32bpp DIB section, cursor drawn with `DrawIconEx`, encoded/resized as JPEG with SkiaSharp 2.88.9 (matching Avalonia's Skia version). Monitor enumeration via `EnumDisplayMonitors`.
+- Screen capture: GDI `BitBlt` from screen DC into top-down 32bpp DIB section, cursor drawn with `DrawIconEx`, encoded/resized as JPEG with SkiaSharp 4.159.0 (`SKSamplingOptions` linear + linear mipmap). Monitor enumeration via `EnumDisplayMonitors`.
 - Input: `SendInput` (absolute virtual-desktop mouse coordinates, virtual keys with scan codes, Unicode text events).
 - Clipboard: Win32 `CF_UNICODETEXT` get/set with retries.
 - Startup: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
