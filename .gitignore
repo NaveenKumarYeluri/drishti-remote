@@ -4,6 +4,8 @@ obj/
 artifacts/
 publish/
 out/
+*.nupkg
+*.snupkg
 
 # IDE
 .vs/
@@ -12,28 +14,51 @@ out/
 *.user
 *.suo
 *.userprefs
+*.DotSettings.user
+_ReSharper*/
 
 # Local tools / caches (portable toolchains must never be committed)
 .tools/
 .dotnet/
-*.nupkg
 TestResults/
 coverage/
 *.trx
+*.coverage
+coverage.cobertura.xml
 
-# App runtime data
+# App runtime data (settings/history/device IDs are private to each machine)
 *.log
 data/
 AppData/
+settings.json
+*.settings.json
+device.json
+history.json
 
-# OS
+# OS and editor temp files
 Thumbs.db
 Desktop.ini
 .DS_Store
+*.tmp
+*.bak
+*.swp
+*~
+~$*
 
-# Local secrets/config
+# Local secrets/config (never commit credentials, certificates, or personal overrides)
 .env
-.env.local
+.env.*
+!.env.example
+appsettings.Local.json
+appsettings.*.local.json
+secrets.json
 *.pfx
 *.p12
+*.pem
+*.key
+*.crt
+*.cer
+*.jks
+*.keystore
+*.snk
 certificates/
