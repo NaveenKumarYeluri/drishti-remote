@@ -11,7 +11,7 @@ Last updated: 2026-12-18
 - **Now:** Windows 10/11 desktop app (host + controller in one app) with modern UI.
 - **Later:** Linux and Android clients/hosts with the same core protocol.
 - **License:** GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later). Chosen to keep the client and self-hosted server open, including when offered as a network service.
-- **Repository:** `https://github.com/NaveenKumarYeluri/drishti-remote` (not yet created/pushed; GitHub CLI is authenticated as `NaveenKumarYeluri`).
+- **Repository:** public GitHub repository `drishti-remote`, with CI and release workflows under `.github/workflows/`.
 
 ### Product goals / modern features
 - Remote screen viewing and mouse/keyboard control over LAN or internet.
@@ -45,6 +45,7 @@ Last updated: 2026-12-18
   - `dotnet build -m:2 -p:UseSharedCompilation=false`
 - Prefer `dotnet build`/`dotnet test`; avoid restore loops. Full release publishing belongs in GitHub Actions.
 - No secrets in repo. GitHub CLI (`gh`) is logged in on this machine; creating/pushing the public repo is allowed once build is green.
+- **No personal data in git:** never commit real names, personal email addresses, local Windows user paths, device IDs, app settings/history, or credentials. Commits use the GitHub noreply address; `.gitignore` blocks app runtime data, local config/secrets, certificates, and build/test output. Branding assets live in `assets/branding/` and are linked into the app/server projects rather than duplicated.
 - **Git commits:** owner requires meaningful, small commits — one feature or bug fix per commit, conventional commit prefixes (`feat(core):`, `fix(app):`, `build:`, `docs:`, `test:`, `ci:`). Never squash unrelated work into one commit. Commit only after the related build/tests pass (or clearly note WIP).
 
 ## 4. Repository layout
@@ -55,6 +56,7 @@ Directory.Build.props                  Shared MSBuild properties
 global.json                            Pins .NET SDK feature band
 AGENTS.md                              This file
 README.md, LICENSE, docs/              User/developer documentation
+assets/branding/                       Canonical brand icon: drishti-icon.svg, drishti.ico (multi-size), drishti-256.png
 scripts/build.ps1                      Resource-capped local build helper
 src/
   DrishtiRemote.Core/                  net11.0 shared core:
@@ -76,8 +78,8 @@ src/
     Services/                          AppInfo, VirtualKeys (Avalonia Key -> Windows VK mapping)
 tests/
   DrishtiRemote.Tests/                 xUnit v3 tests: crypto, protocol, server, integration with fake platform services
-.github/workflows/                     ci.yml, release.yml (planned)
-docs/                                  ARCHITECTURE.md, PROTOCOL.md, SELF_HOSTING.md, SECURITY.md, ROADMAP.md (planned)
+.github/workflows/                     ci.yml, release.yml
+docs/                                  ARCHITECTURE.md, PROTOCOL.md, SELF_HOSTING.md, SECURITY.md, ROADMAP.md, CONTRIBUTING.md
 ```
 
 ## 5. Architecture (implemented design)
@@ -120,7 +122,7 @@ Wire text frames use `t`: `hello`, `challenge`, `proof`, `ok`, `error { code, me
 - Control types (host→controller): `session_info`, `accepted`, `rejected`, `pong`, `clipboard`, `notice`, `error`.
 
 ### 5.5 Server
-- ASP.NET Core minimal API, default `http://0.0.0.0:47800`, `/ws/host`, `/ws/control`, `/healthz`, `/api/info`, landing page.
+- ASP.NET Core minimal API, default `http://0.0.0.0:47800`, `/ws/host`, `/ws/control`, `/healthz`, `/api/info`, `/favicon.svg`, `/favicon.ico`, landing page (shows the brand mark).
 - TLS expected via reverse proxy (Caddy/Nginx) or Kestrel cert config; docs cover this.
 - UDP hole-punch coordination (planned, not yet implemented): see roadmap.
 
@@ -138,7 +140,7 @@ Wire text frames use `t`: `hello`, `challenge`, `proof`, `ok`, `error { code, me
 - `AppSettings`/`SettingsStore`: `%APPDATA%\DrishtiRemote\settings.json` (device ID, display/controller name, relay URL, ports, toggles, stream defaults, theme, startup, saved devices (max 12), history, stored unattended SRP verifier).
 
 ### 5.8 Avalonia app
-- Fluent theme (`RequestedThemeVariant` Dark/Light/Default from settings) + `Styles/Theme.axaml` custom Dark/Light brushes, typography classes, cards, chips, buttons (`primary`, `secondary`, `ghost`, `danger`, `dangerOutline`, `nav`, `mode`, `pill`). Sidebar uses "Segoe MDL2 Assets" glyphs; no icon file.
+- Fluent theme (`RequestedThemeVariant` Dark/Light/Default from settings) + `Styles/Theme.axaml` custom Dark/Light brushes, typography classes, cards, chips, buttons (`primary`, `secondary`, `ghost`, `danger`, `dangerOutline`, `nav`, `mode`, `pill`). Sidebar nav uses "Segoe MDL2 Assets" glyphs; brand mark uses `assets/branding/drishti-256.png` in sidebar/About and `drishti.ico` for the exe, taskbar, and all windows.
 - `MainWindow`: sidebar (This PC, Connect, Sessions, Settings, About), sidebar device summary footer, active-session banner with End session, `ContentControl` + `DataTemplate` page mapping. Owns queued modal `ConsentDialog`s (allow/deny, 200 ms countdown, closes on timeout/cancel) and opens non-modal `ViewerWindow`.
 - `HomeViewModel`/`HomePage`: formatted device ID, security code with 1 s countdown, copy/rotate commands, relay/direct/LAN status chips + details, Accept connections toggle, unattended status, active sessions list, nearby LAN devices with one-click prefill to Connect.
 - `ConnectViewModel`/`ConnectPage`: Relay (9-digit ID) vs Direct (host:port) mode cards, one-time code vs unattended password, controller name, Enter-to-connect, error/status, saved recent devices.
@@ -164,7 +166,7 @@ Wire text frames use `t`: `hello`, `challenge`, `proof`, `ok`, `error { code, me
 - [x] Unit tests for SRP, channel, codecs
 
 ### Phase 2 — Server
-- [x] `RelayHub` + WS endpoints + health/info + landing page
+- [x] `RelayHub` + WS endpoints + health/info + landing page + favicon endpoints
 - [x] `RelayClient` + `RelaySessionTransport` in Core
 - [x] Tests for relay routing and unauthorized relay rejection
 
@@ -175,7 +177,7 @@ Wire text frames use `t`: `hello`, `challenge`, `proof`, `ok`, `error { code, me
 - [x] Clipboard + startup manager
 
 ### Phase 4 — Avalonia app
-- [x] App project, theme resources, manifest (vector/glyph branding, no icon file)
+- [x] App project, theme resources, manifest, brand icon (exe/taskbar/window/sidebar/About) and README icon
 - [x] Settings/session history persistence
 - [x] HostService: direct listener, relay loop, OTP rotation, consent, sessions, banner
 - [x] ControllerService: direct + relay connect, handshake
@@ -233,9 +235,9 @@ App data: `%APPDATA%\DrishtiRemote\settings.json` (logs directory not implemente
 
 ## 8. Current status / notes for next AI
 
-- CI green on `811560bf897f814e779223b402deaff69e4f94e2` (`build: upgrade to .NET 11 and latest tooling`): Windows build + 131 tests on .NET 11 and Docker image `/healthz` smoke (ASP.NET Core 11). Release workflow exists but has not been exercised yet.
+- CI was green on the .NET 11 upgrade (Windows build + tests and Docker image `/healthz` smoke; ASP.NET Core 11). The git history was then rewritten to remove personal email/full name/local user paths from all commits (commits now use GitHub handle + noreply email, original history backed up outside the repo) and force-pushed; verify CI on the rewritten `main`. Release workflow exists but has not been exercised yet.
 - Toolchain: .NET 11 SDK 11.0.101, Avalonia 12.2.2, SkiaSharp 4.159.0, xUnit v3 4.0.4 via Microsoft Testing Platform (TRX report extension 2.5.3), GitHub Actions at current majors (checkout v7, setup-dotnet v6, upload-artifact v7, download-artifact v8, build-push-action v7, setup-buildx-action v4, action-gh-release v3).
-- All 5 projects build cleanly (0 warnings) with the capped build on net11.0 / net11.0-windows; full test suite: **131 passed, 0 failed**. `scripts/build.ps1 -Target test` builds first, then runs `dotnet test --project/--solution --no-build` (MTP mode does not accept MSBuild switches).
-- App smoke-launched via `dotnet src/DrishtiRemote.App/bin/Debug/net11.0-windows/DrishtiRemote.dll` for 10 s: stayed running, created default `settings.json`, no stderr output. Manual interactive E2E (consent dialog, viewer input/clipboard, theme switch, LAN list, relay via local server) not yet performed.
-- App build notes: `NoWarn` includes `AVLN3001` (windows are constructed in code with view models, never via the runtime XAML loader); tests suppress `xUnit1051` (explicit per-operation timeouts/cancellation instead of threading the test token through every helper). No `Panel.ZIndex`; visual order is document order. `WindowsClipboard` is an instance class (`new WindowsClipboard()`); view models keep a static instance for copy/sync. Avalonia 12 uses `SKSamplingOptions` for SkiaSharp 4 resizing and `PlaceholderText` instead of `Watermark`.
-- Next steps: publish v0.1.0 pre-release (tag `v0.1.0-preview.1` or `v0.1.0` as pre-release) and verify release assets via the release workflow; manual E2E self-test still pending.
+- All 5 projects build cleanly (0 warnings) with the capped build on net11.0 / net11.0-windows; full test suite: **132 passed, 0 failed** (includes brand favicon endpoint test). `scripts/build.ps1 -Target test` builds first, then runs `dotnet test --project/--solution --no-build` (MTP mode does not accept MSBuild switches).
+- Brand icon added under `assets/branding/` (SVG source, multi-size ICO with 16–256 px entries, 256 px PNG); linked as Avalonia resources for exe/taskbar/window/sidebar/About and embedded in the server for `/favicon.svg`, `/favicon.ico`, landing-page brand mark, and README header. App smoke-launched via `dotnet src/DrishtiRemote.App/bin/Debug/net11.0-windows/DrishtiRemote.dll` for 8 s: stayed running, created default `settings.json`, no stderr output. Manual interactive E2E (consent dialog, viewer input/clipboard, theme switch, LAN list, relay via local server) not yet performed.
+- App build notes: `NoWarn` includes `AVLN3001` (windows are constructed in code with view models, never via the runtime XAML loader); tests suppress `xUnit1051` (explicit per-operation timeouts/cancellation instead of threading the test token through every helper). No `Panel.ZIndex`; visual order is document order. `WindowsClipboard` is an instance class (`new WindowsClipboard()`); view models keep a static instance for copy/sync. Avalonia 12 uses `SKSamplingOptions` for SkiaSharp 4 resizing and `PlaceholderText` instead of `Watermark`. App/server projects link canonical branding files from `assets/branding/` (don't duplicate binaries in project folders).
+- Next steps: verify CI green after force-pushing scrubbed history; publish v0.1.0 pre-release (tag `v0.1.0-preview.1` or `v0.1.0` as pre-release) and verify release assets via the release workflow; manual E2E self-test still pending.

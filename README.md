@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/branding/drishti-icon.svg" width="112" height="112" alt="Drishti Remote icon">
+</p>
+
 # Drishti Remote
 
 **दृष्टि** (Drishti) means *vision*. Drishti Remote is an open-source remote desktop application for Windows built with .NET 11 and Avalonia UI. It lets you view and control another PC over your local network or across the internet, with end-to-end encryption and an optional self-hosted relay server.
@@ -65,7 +69,9 @@ dotnet run --project src/DrishtiRemote.Server -c Debug
 
 Endpoints:
 
-- `GET /` — landing page
+- `GET /` — landing page (with brand mark)
+- `GET /favicon.svg` — vector brand icon
+- `GET /favicon.ico` — multi-size Windows icon
 - `GET /healthz` — health and online counts
 - `GET /api/info` — server/protocol info
 - `WS /ws/host` — persistent host registration and session frames
@@ -118,6 +124,7 @@ src/
 tests/
   DrishtiRemote.Tests/             xUnit v3 tests: crypto, protocol, relay server, host/controller integration
 docs/                              Architecture, protocol, self-hosting, security, roadmap, contributing
+assets/branding/                   Canonical app/relay icon (SVG, multi-size ICO, 256px PNG)
 scripts/build.ps1                  Resource-capped local build helper
 Dockerfile, docker-compose.yml     Relay server container build
 deploy/Caddyfile.example           Reverse-proxy TLS example

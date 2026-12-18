@@ -124,7 +124,9 @@ Set the app's Relay URL to `wss://relay.example.com`.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /` | Static landing page |
+| `GET /` | Static landing page with brand mark |
+| `GET /favicon.svg` | Vector brand icon |
+| `GET /favicon.ico` | Multi-size ICO brand icon |
 | `GET /healthz` | JSON status with online host and active session counts |
 | `GET /api/info` | Server name, version, protocol version, counts |
 | `WS /ws/host` | Host registration and session frames |

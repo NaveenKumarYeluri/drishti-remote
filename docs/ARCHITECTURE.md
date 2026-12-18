@@ -90,7 +90,7 @@ Host status (`HostStatus`) exposes relay state/message, direct listener state/er
 - Binary frames are `[16-byte session GUID][ciphertext]`; the server routes by GUID and forwards bytes unchanged.
 - Relay attempts from sockets not paired for that session GUID are rejected (`forbidden`).
 - Limits: 8 sessions per host, 30 pending connects per minute per host, 16 MiB WebSocket messages, 2 MiB base64 text relay payloads, 32 KiB receive buffer.
-- `/healthz` and `/api/info` report online host and active session counts. The landing page is static HTML.
+- `/favicon.svg` and `/favicon.ico` serve the embedded brand icon; `/healthz` and `/api/info` report online host and active session counts. The landing page is static HTML.
 
 The server keeps no database; restarting it drops registrations and active sessions (clients reconnect).
 
