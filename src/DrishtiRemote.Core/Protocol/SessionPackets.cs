@@ -8,6 +8,7 @@ public enum PacketKind : byte
     VideoFrame = 1,
     Control = 2,
     Clipboard = 3,
+    FileChunk = 4,
 }
 
 public sealed record DisplayInfo
@@ -99,11 +100,71 @@ public sealed record VideoFramePacket
     }
 }
 
+public sealed record FileChunkPacket
+{
+    public const int HeaderSize = 24; // 16-byte transfer GUID + 8-byte offset
+
+    public Guid TransferId { get; init; }
+    public long Offset { get; init; }
+    public byte[] Data { get; init; } = [];
+
+    public byte[] Encode()
+    {
+        if (TransferId == Guid.Empty)
+        {
+            throw new ArgumentException("Transfer id must not be empty.");
+        }
+
+        if (Offset < 0)
+        {
+            throw new ArgumentException("Offset must not be negative.");
+        }
+
+        var output = new byte[HeaderSize + Data.Length];
+        var span = output.AsSpan();
+        TransferId.TryWriteBytes(span[..16]);
+        BinaryPrimitives.WriteInt64LittleEndian(span[16..], Offset);
+        Data.CopyTo(span[HeaderSize..]);
+        return output;
+    }
+
+    public static bool TryDecode(ReadOnlySpan<byte> payload, out FileChunkPacket? chunk)
+    {
+        chunk = null;
+        if (payload.Length < HeaderSize)
+        {
+            return false;
+        }
+
+        var transferId = new Guid(payload[..16]);
+        var offset = BinaryPrimitives.ReadInt64LittleEndian(payload[16..]);
+        if (transferId == Guid.Empty || offset < 0)
+        {
+            return false;
+        }
+
+        var data = payload[HeaderSize..].ToArray();
+        if (data.Length == 0 || data.Length > FileTransferRules.ChunkSize)
+        {
+            return false;
+        }
+
+        chunk = new FileChunkPacket
+        {
+            TransferId = transferId,
+            Offset = offset,
+            Data = data,
+        };
+        return true;
+    }
+}
+
 public abstract record SessionPacket
 {
     public sealed record Video(VideoFramePacket Frame) : SessionPacket;
     public sealed record Control(ControlMessage Message) : SessionPacket;
     public sealed record ClipboardText(string Text) : SessionPacket;
+    public sealed record FileChunk(FileChunkPacket Chunk) : SessionPacket;
 }
 
 public static class SessionPacketCodec
@@ -145,6 +206,16 @@ public static class SessionPacketCodec
         return output;
     }
 
+    public static byte[] Encode(FileChunkPacket chunk)
+    {
+        ArgumentNullException.ThrowIfNull(chunk);
+        var payload = chunk.Encode();
+        var output = new byte[1 + payload.Length];
+        output[0] = (byte)PacketKind.FileChunk;
+        payload.CopyTo(output.AsSpan(1));
+        return output;
+    }
+
     public static SessionPacket? Decode(ReadOnlySpan<byte> plaintext)
     {
         if (plaintext.Length < 1 || plaintext.Length > MaxPlaintextBytes)
@@ -166,6 +237,11 @@ public static class SessionPacketCodec
             case PacketKind.VideoFrame:
                 return VideoFramePacket.TryDecode(payload, out var frame) && frame is not null
                     ? new SessionPacket.Video(frame)
+                    : null;
+
+            case PacketKind.FileChunk:
+                return FileChunkPacket.TryDecode(payload, out var chunk) && chunk is not null
+                    ? new SessionPacket.FileChunk(chunk)
                     : null;
 
             default:

@@ -43,6 +43,7 @@ public sealed record ControllerSessionInfo
     public string? Platform { get; init; }
     public IReadOnlyList<DisplayInfo> Displays { get; init; } = [];
     public bool SupportsClipboard { get; init; } = true;
+    public bool SupportsFileTransfer { get; init; }
     public TransportKind TransportKind { get; init; }
     public ConnectionMode Mode { get; init; }
     public string Target { get; init; } = string.Empty;
@@ -94,6 +95,8 @@ public static class ControllerErrors
 public sealed class ControllerService : IAsyncDisposable
 {
     private readonly CancellationTokenSource _cts = new();
+    private readonly object _transferGate = new();
+    private readonly Dictionary<Guid, PendingFileTransfer> _pendingTransfers = new();
     private SecureSession? _session;
     private RelayClient? _relayClient;
     private Task? _pump;
@@ -293,6 +296,7 @@ public sealed class ControllerService : IAsyncDisposable
                     Platform = sessionInfo.Platform,
                     Displays = displays,
                     SupportsClipboard = sessionInfo.SupportsClipboard ?? true,
+                    SupportsFileTransfer = sessionInfo.SupportsFileTransfer ?? false,
                     TransportKind = transport.Kind,
                     Mode = request.Mode,
                     Target = target,
@@ -362,6 +366,11 @@ public sealed class ControllerService : IAsyncDisposable
                         {
                             reason = string.IsNullOrWhiteSpace(control.Message.Reason) ? "host_closed" : control.Message.Reason!;
                             goto Done;
+                        }
+
+                        if (control.Message.Type is ControlTypes.FileAccept or ControlTypes.FileDone or ControlTypes.FileError)
+                        {
+                            CompletePendingFileControl(control.Message);
                         }
 
                         RaiseControl(control.Message);
@@ -454,6 +463,336 @@ public sealed class ControllerService : IAsyncDisposable
             TimestampMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
         }, cancellationToken);
 
+    /// <summary>
+    /// Sends a local file to the host using encrypted file-chunk packets. The host saves it in its
+    /// receive folder (Downloads\DrishtiRemote by default) under a sanitized, collision-free name.
+    /// Returns a failed result instead of throwing when the connection drops or the transfer is rejected.
+    /// </summary>
+    public async Task<FileTransferResult> SendFileAsync(string localPath, IProgress<FileTransferProgress>? progress = null, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(localPath))
+        {
+            return FileTransferResult.Fail("Choose a file to send.");
+        }
+
+        FileInfo fileInfo;
+        try
+        {
+            fileInfo = new FileInfo(localPath);
+            if (!fileInfo.Exists)
+            {
+                return FileTransferResult.Fail("The file no longer exists.");
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or IOException)
+        {
+            return FileTransferResult.Fail("The file path is not valid.");
+        }
+
+        var size = fileInfo.Length;
+        if (size < 0 || size > FileTransferRules.MaxFileSize)
+        {
+            return FileTransferResult.Fail("Files larger than 2 GB are not supported.");
+        }
+
+        if (!IsConnected)
+        {
+            return FileTransferResult.Fail("The session is not connected.");
+        }
+
+        var fileName = fileInfo.Name;
+        var transferId = Guid.NewGuid();
+        var pending = new PendingFileTransfer(transferId);
+        lock (_transferGate)
+        {
+            _pendingTransfers[transferId] = pending;
+        }
+
+        try
+        {
+            FileStream stream;
+            try
+            {
+                stream = new FileStream(
+                    fileInfo.FullName,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.Read,
+                    FileTransferRules.ChunkSize,
+                    FileOptions.Asynchronous);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                return FileTransferResult.Fail("Could not read the file.");
+            }
+
+            using (stream)
+            {
+                if (stream.Length != size)
+                {
+                    return FileTransferResult.Fail("The file changed while starting the transfer.");
+                }
+
+                if (!await SendControlAsync(new ControlMessage
+                {
+                    Type = ControlTypes.FileStart,
+                    TransferId = transferId.ToString("D"),
+                    FileName = fileName,
+                    FileSize = size,
+                }, cancellationToken).ConfigureAwait(false))
+                {
+                    return cancellationToken.IsCancellationRequested
+                        ? FileTransferResult.Fail("Transfer canceled.")
+                        : FileTransferResult.Fail("The connection was lost.");
+                }
+
+                using (var acceptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                {
+                    acceptCts.CancelAfter(TimeSpan.FromSeconds(30));
+                    bool accepted;
+                    try
+                    {
+                        accepted = await pending.Accepted.Task.WaitAsync(acceptCts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        await SendFileCancelBestEffortAsync(transferId).ConfigureAwait(false);
+                        return FileTransferResult.Fail("Transfer canceled.");
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        await SendFileCancelBestEffortAsync(transferId).ConfigureAwait(false);
+                        return FileTransferResult.Fail("The host did not respond to the file offer.");
+                    }
+
+                    if (!accepted)
+                    {
+                        return FileTransferResult.Fail(pending.ErrorMessage ?? "The host rejected the file.");
+                    }
+                }
+
+                progress?.Report(new FileTransferProgress(fileName, 0, size));
+                var buffer = new byte[FileTransferRules.ChunkSize];
+                long offset = 0;
+                var lastReportMs = Environment.TickCount64;
+
+                while (offset < size)
+                {
+                    if (pending.ErrorMessage is not null)
+                    {
+                        return FileTransferResult.Fail(pending.ErrorMessage);
+                    }
+
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        await SendFileCancelBestEffortAsync(transferId).ConfigureAwait(false);
+                        return FileTransferResult.Fail("Transfer canceled.");
+                    }
+
+                    var toRead = (int)Math.Min(buffer.Length, size - offset);
+                    int read;
+                    try
+                    {
+                        read = await stream.ReadAsync(buffer.AsMemory(0, toRead), cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        await SendFileCancelBestEffortAsync(transferId).ConfigureAwait(false);
+                        return FileTransferResult.Fail("Transfer canceled.");
+                    }
+                    catch (IOException)
+                    {
+                        await SendFileCancelBestEffortAsync(transferId).ConfigureAwait(false);
+                        return FileTransferResult.Fail("Could not read the file.");
+                    }
+
+                    if (read <= 0)
+                    {
+                        await SendFileCancelBestEffortAsync(transferId).ConfigureAwait(false);
+                        return FileTransferResult.Fail("The file changed during the transfer.");
+                    }
+
+                    var chunk = new FileChunkPacket
+                    {
+                        TransferId = transferId,
+                        Offset = offset,
+                        Data = buffer.AsSpan(0, read).ToArray(),
+                    };
+
+                    if (!await SendFileChunkAsync(chunk, cancellationToken).ConfigureAwait(false))
+                    {
+                        if (cancellationToken.IsCancellationRequested)
+                        {
+                            await SendFileCancelBestEffortAsync(transferId).ConfigureAwait(false);
+                            return FileTransferResult.Fail("Transfer canceled.");
+                        }
+
+                        return FileTransferResult.Fail("The connection was lost.");
+                    }
+
+                    offset += read;
+                    var now = Environment.TickCount64;
+                    if (offset >= size || now - lastReportMs >= 100)
+                    {
+                        lastReportMs = now;
+                        progress?.Report(new FileTransferProgress(fileName, offset, size));
+                    }
+                }
+
+                if (!await SendControlAsync(new ControlMessage
+                {
+                    Type = ControlTypes.FileComplete,
+                    TransferId = transferId.ToString("D"),
+                    FileSize = size,
+                }, cancellationToken).ConfigureAwait(false))
+                {
+                    return FileTransferResult.Fail("The connection was lost.");
+                }
+
+                using var doneCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                doneCts.CancelAfter(TimeSpan.FromSeconds(30));
+                try
+                {
+                    return await pending.Finished.Task.WaitAsync(doneCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    await SendFileCancelBestEffortAsync(transferId).ConfigureAwait(false);
+                    return FileTransferResult.Fail("Transfer canceled.");
+                }
+                catch (OperationCanceledException)
+                {
+                    await SendFileCancelBestEffortAsync(transferId).ConfigureAwait(false);
+                    return FileTransferResult.Fail("The host did not confirm the transfer.");
+                }
+            }
+        }
+        finally
+        {
+            lock (_transferGate)
+            {
+                _pendingTransfers.Remove(transferId);
+            }
+        }
+    }
+
+    private async Task<bool> SendFileChunkAsync(FileChunkPacket chunk, CancellationToken cancellationToken)
+    {
+        var session = _session;
+        if (session is null || session.IsClosed || Volatile.Read(ref _closedRaised) != 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            await session.SendFileChunkAsync(chunk, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch
+        {
+            Finish("connection_lost");
+            return false;
+        }
+    }
+
+    private async Task SendFileCancelBestEffortAsync(Guid transferId)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await SendControlAsync(new ControlMessage
+            {
+                Type = ControlTypes.FileCancel,
+                TransferId = transferId.ToString("D"),
+            }, cts.Token).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Best effort.
+        }
+    }
+
+    private void CompletePendingFileControl(ControlMessage message)
+    {
+        if (!Guid.TryParse(message.TransferId, out var transferId))
+        {
+            return;
+        }
+
+        PendingFileTransfer? pending;
+        lock (_transferGate)
+        {
+            _pendingTransfers.TryGetValue(transferId, out pending);
+        }
+
+        if (pending is null)
+        {
+            return;
+        }
+
+        switch (message.Type)
+        {
+            case ControlTypes.FileAccept:
+                pending.Accepted.TrySetResult(true);
+                break;
+
+            case ControlTypes.FileDone:
+                pending.Finished.TrySetResult(FileTransferResult.Ok(message.FileName));
+                break;
+
+            case ControlTypes.FileError:
+                pending.Fail(string.IsNullOrWhiteSpace(message.Message)
+                    ? "The host could not receive the file."
+                    : message.Message!);
+                break;
+        }
+    }
+
+    private void FailPendingFileTransfers(string error)
+    {
+        List<PendingFileTransfer> pending;
+        lock (_transferGate)
+        {
+            pending = _pendingTransfers.Values.ToList();
+            _pendingTransfers.Clear();
+        }
+
+        foreach (var transfer in pending)
+        {
+            transfer.Fail(error);
+        }
+    }
+
+    private sealed class PendingFileTransfer
+    {
+        private volatile string? _error;
+
+        public PendingFileTransfer(Guid id)
+        {
+            Id = id;
+        }
+
+        public Guid Id { get; }
+
+        public TaskCompletionSource<bool> Accepted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource<FileTransferResult> Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public string? ErrorMessage => _error;
+
+        public void Fail(string error)
+        {
+            _error = error;
+            Accepted.TrySetResult(false);
+            Finished.TrySetResult(FileTransferResult.Fail(error));
+        }
+    }
+
     /// <summary>Gracefully disconnects: tells the host and closes the transport.</summary>
     public async Task DisconnectAsync()
     {
@@ -501,6 +840,8 @@ public sealed class ControllerService : IAsyncDisposable
         {
             _ = relay.DisposeAsync();
         }
+
+        FailPendingFileTransfers("The session ended.");
 
         try
         {

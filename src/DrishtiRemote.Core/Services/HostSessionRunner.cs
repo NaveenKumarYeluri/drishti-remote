@@ -24,6 +24,8 @@ internal sealed class HostSessionRunner
     private readonly string _hostName;
     private readonly string _platform;
     private readonly string _version;
+    private readonly string _receiveDirectory;
+    private readonly Dictionary<Guid, IncomingFile> _incomingFiles = new();
     private readonly object _streamGate = new();
     private readonly object _clipboardGate = new();
 
@@ -56,6 +58,9 @@ internal sealed class HostSessionRunner
         _hostName = string.IsNullOrWhiteSpace(options.DisplayName) ? Environment.MachineName : options.DisplayName.Trim();
         _platform = options.Platform;
         _version = options.Version;
+        _receiveDirectory = string.IsNullOrWhiteSpace(options.ReceivedFilesDirectory)
+            ? FileTransferRules.GetDefaultReceiveDirectory()
+            : options.ReceivedFilesDirectory!;
         _quality = Math.Clamp(options.DefaultJpegQuality, 20, 95);
         _maxFps = Math.Clamp(options.DefaultMaxFps, 1, 30);
         _scale = double.IsFinite(options.DefaultScale) ? Math.Clamp(options.DefaultScale, 0.25, 1.0) : 1.0;
@@ -105,6 +110,8 @@ internal sealed class HostSessionRunner
             // Loops may end with cancellation or transport errors; both are expected here.
         }
 
+        CleanupIncomingFiles();
+
         try
         {
             await _session.DisposeAsync().ConfigureAwait(false);
@@ -141,6 +148,10 @@ internal sealed class HostSessionRunner
 
                     case SessionPacket.ClipboardText clipboard:
                         ApplyClipboardFromController(clipboard.Text);
+                        break;
+
+                    case SessionPacket.FileChunk chunk:
+                        await HandleFileChunkAsync(chunk.Chunk, ct).ConfigureAwait(false);
                         break;
                 }
             }
@@ -261,6 +272,18 @@ internal sealed class HostSessionRunner
             case ControlTypes.Disconnect:
                 return false;
 
+            case ControlTypes.FileStart:
+                await HandleFileStartAsync(message, ct).ConfigureAwait(false);
+                return true;
+
+            case ControlTypes.FileComplete:
+                await HandleFileCompleteAsync(message, ct).ConfigureAwait(false);
+                return true;
+
+            case ControlTypes.FileCancel:
+                HandleFileCancel(message);
+                return true;
+
             default:
                 return true;
         }
@@ -276,7 +299,7 @@ internal sealed class HostSessionRunner
             Version = _version,
             ProtocolVersion = SessionHandshake.ProtocolVersion,
             SupportsClipboard = true,
-            SupportsFileTransfer = false,
+            SupportsFileTransfer = true,
             Displays = _displays.ToList(),
         }, ct).ConfigureAwait(false);
         _infoSent.TrySetResult();
@@ -542,6 +565,238 @@ internal sealed class HostSessionRunner
             catch
             {
                 // Best effort.
+            }
+        }
+    }
+
+    private async Task HandleFileStartAsync(ControlMessage message, CancellationToken ct)
+    {
+        if (!Guid.TryParse(message.TransferId, out var transferId) || transferId == Guid.Empty)
+        {
+            return;
+        }
+
+        if (_incomingFiles.Count > 0)
+        {
+            await SendFileErrorAsync(transferId, "Another file transfer is already in progress on the host.", ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (message.FileSize is not long size || size < 0 || size > FileTransferRules.MaxFileSize)
+        {
+            await SendFileErrorAsync(transferId, "The file size is not supported (maximum 2 GB).", ct).ConfigureAwait(false);
+            return;
+        }
+
+        var safeName = FileTransferRules.SanitizeFileName(message.FileName);
+        if (safeName.Length == 0)
+        {
+            await SendFileErrorAsync(transferId, "The file name is not valid.", ct).ConfigureAwait(false);
+            return;
+        }
+
+        IncomingFile incoming;
+        try
+        {
+            var (stream, savedName, path) = CreateUniqueReceiveFile(_receiveDirectory, safeName);
+            incoming = new IncomingFile
+            {
+                Id = transferId,
+                FileName = savedName,
+                Path = path,
+                Size = size,
+                Stream = stream,
+            };
+        }
+        catch
+        {
+            await SendFileErrorAsync(transferId, "The host could not create the file in its receive folder.", ct).ConfigureAwait(false);
+            return;
+        }
+
+        _incomingFiles[transferId] = incoming;
+        await _session.SendControlAsync(new ControlMessage
+        {
+            Type = ControlTypes.FileAccept,
+            TransferId = transferId.ToString("D"),
+            FileName = incoming.FileName,
+        }, ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleFileChunkAsync(FileChunkPacket chunk, CancellationToken ct)
+    {
+        if (!_incomingFiles.TryGetValue(chunk.TransferId, out var incoming))
+        {
+            // Unknown or already-cancelled transfer: ignore stray chunks.
+            return;
+        }
+
+        if (chunk.Offset != incoming.Received)
+        {
+            await FailIncomingAsync(incoming, "The file data arrived out of order.", ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (incoming.Received + chunk.Data.Length > incoming.Size)
+        {
+            await FailIncomingAsync(incoming, "The file was larger than announced.", ct).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            await incoming.Stream.WriteAsync(chunk.Data, ct).ConfigureAwait(false);
+            incoming.Received += chunk.Data.Length;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            await FailIncomingAsync(incoming, "The host could not write the file.", ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task HandleFileCompleteAsync(ControlMessage message, CancellationToken ct)
+    {
+        if (!Guid.TryParse(message.TransferId, out var transferId) || !_incomingFiles.TryGetValue(transferId, out var incoming))
+        {
+            return;
+        }
+
+        if (incoming.Received != incoming.Size)
+        {
+            await FailIncomingAsync(incoming, "The file size did not match the announcement.", ct).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            await incoming.Stream.FlushAsync(ct).ConfigureAwait(false);
+            await incoming.Stream.DisposeAsync().ConfigureAwait(false);
+            incoming.MarkClosed();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            await FailIncomingAsync(incoming, "The host could not finish writing the file.", ct).ConfigureAwait(false);
+            return;
+        }
+
+        _incomingFiles.Remove(transferId);
+        await _session.SendControlAsync(new ControlMessage
+        {
+            Type = ControlTypes.FileDone,
+            TransferId = transferId.ToString("D"),
+            FileName = incoming.FileName,
+            FileSize = incoming.Size,
+        }, ct).ConfigureAwait(false);
+    }
+
+    private void HandleFileCancel(ControlMessage message)
+    {
+        if (Guid.TryParse(message.TransferId, out var transferId) &&
+            _incomingFiles.Remove(transferId, out var incoming))
+        {
+            incoming.AbortAndDelete();
+        }
+    }
+
+    private async Task FailIncomingAsync(IncomingFile incoming, string error, CancellationToken ct)
+    {
+        if (_incomingFiles.Remove(incoming.Id))
+        {
+            incoming.AbortAndDelete();
+        }
+
+        await SendFileErrorAsync(incoming.Id, error, ct).ConfigureAwait(false);
+    }
+
+    private Task SendFileErrorAsync(Guid transferId, string error, CancellationToken ct) =>
+        _session.SendControlAsync(new ControlMessage
+        {
+            Type = ControlTypes.FileError,
+            TransferId = transferId.ToString("D"),
+            Message = error,
+        }, ct);
+
+    private static (FileStream Stream, string FileName, string Path) CreateUniqueReceiveFile(string directory, string fileName)
+    {
+        Directory.CreateDirectory(directory);
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        var extension = Path.GetExtension(fileName);
+
+        for (var attempt = 0; attempt < 1000; attempt++)
+        {
+            var candidateName = attempt == 0 ? fileName : $"{stem} ({attempt}){extension}";
+            var candidatePath = Path.Combine(directory, candidateName);
+            try
+            {
+                var stream = new FileStream(
+                    candidatePath,
+                    FileMode.CreateNew,
+                    FileAccess.Write,
+                    FileShare.None,
+                    FileTransferRules.ChunkSize,
+                    FileOptions.Asynchronous);
+                return (stream, candidateName, candidatePath);
+            }
+            catch (IOException) when (File.Exists(candidatePath))
+            {
+                // Name collision: try the next suffix.
+            }
+        }
+
+        throw new IOException("Could not allocate a unique file name.");
+    }
+
+    private void CleanupIncomingFiles()
+    {
+        foreach (var incoming in _incomingFiles.Values)
+        {
+            incoming.AbortAndDelete();
+        }
+
+        _incomingFiles.Clear();
+    }
+
+    private sealed class IncomingFile
+    {
+        private bool _closed;
+
+        public required Guid Id { get; init; }
+        public required string FileName { get; init; }
+        public required string Path { get; init; }
+        public required long Size { get; init; }
+        public required FileStream Stream { get; init; }
+        public long Received { get; set; }
+
+        public void MarkClosed() => _closed = true;
+
+        public void AbortAndDelete()
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            _closed = true;
+
+            try
+            {
+                Stream.Dispose();
+            }
+            catch
+            {
+                // ignored
+            }
+
+            try
+            {
+                if (File.Exists(Path))
+                {
+                    File.Delete(Path);
+                }
+            }
+            catch
+            {
+                // Best effort partial-file cleanup.
             }
         }
     }

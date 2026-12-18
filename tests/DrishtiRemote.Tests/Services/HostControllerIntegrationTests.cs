@@ -100,6 +100,7 @@ public class HostControllerIntegrationTests
         Assert.Equal(320, info.Displays[0].Width);
         Assert.Equal(180, info.Displays[0].Height);
         Assert.True(info.SupportsClipboard);
+        Assert.True(info.SupportsFileTransfer);
 
         // Consent prompt was shown with the right metadata, and the code rotated after success.
         var prompt = Assert.Single(prompts);

@@ -20,6 +20,9 @@ public static class ControlTypes
     public const string ClipboardSet = "clipboard_set";
     public const string Ping = "ping";
     public const string Disconnect = "disconnect";
+    public const string FileStart = "file_start";
+    public const string FileComplete = "file_complete";
+    public const string FileCancel = "file_cancel";
 
     // Host -> Controller
     public const string Accepted = "accepted";
@@ -29,6 +32,9 @@ public static class ControlTypes
     public const string Clipboard = "clipboard";
     public const string Notice = "notice";
     public const string Error = "error";
+    public const string FileAccept = "file_accept";
+    public const string FileDone = "file_done";
+    public const string FileError = "file_error";
 
     public const string AuthCode = "code";
     public const string AuthPassword = "password";
@@ -90,6 +96,11 @@ public sealed class ControlMessage
     public string? Reason { get; set; }
     public string? Message { get; set; }
     public string? Level { get; set; }
+
+    // file transfer
+    public string? TransferId { get; set; }
+    public string? FileName { get; set; }
+    public long? FileSize { get; set; }
 }
 
 public static class ControlMessageSerializer

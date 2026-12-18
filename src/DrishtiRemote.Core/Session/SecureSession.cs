@@ -48,6 +48,13 @@ public sealed class SecureSession : IAsyncDisposable
         await SendPlaintextAsync(plaintext, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task SendFileChunkAsync(FileChunkPacket chunk, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(chunk);
+        var plaintext = SessionPacketCodec.Encode(chunk);
+        await SendPlaintextAsync(plaintext, cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task SendPlaintextAsync(byte[] plaintext, CancellationToken cancellationToken)
     {
         if (Volatile.Read(ref _closed) != 0)

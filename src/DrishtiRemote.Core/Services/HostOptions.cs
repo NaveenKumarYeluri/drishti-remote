@@ -40,6 +40,9 @@ public sealed record HostOptions
     public string Platform { get; init; } = "windows";
     public string Version { get; init; } = "0.1.0";
 
+    /// <summary>Folder where controller-sent files are saved. Defaults to Downloads\DrishtiRemote; tests override it.</summary>
+    public string? ReceivedFilesDirectory { get; init; }
+
     public static HostOptions FromSettings(AppSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
