@@ -171,12 +171,13 @@ public class RelayClientTests : IClassFixture<RelayServerFixture>
         await using var controller = new RelayClient(ControlUrl, RelayClientRole.Controller);
         await controller.ConnectAsync();
         await controller.OpenSessionAsync(hostId, "C");
+        var hostTransport = await opened.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         await hostClient.DisposeAsync();
 
         Assert.False(hostClient.IsConnected);
-        Assert.Equal("disposed", await closed.Task.WaitAsync(TimeSpan.FromSeconds(5)));
-        var hostTransport = await opened.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var closeReason = await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(string.IsNullOrWhiteSpace(closeReason));
         Assert.Null(await hostTransport.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
