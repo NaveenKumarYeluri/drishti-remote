@@ -7,6 +7,7 @@ COPY src/DrishtiRemote.Core/DrishtiRemote.Core.csproj src/DrishtiRemote.Core/
 COPY src/DrishtiRemote.Server/DrishtiRemote.Server.csproj src/DrishtiRemote.Server/
 RUN dotnet restore src/DrishtiRemote.Server/DrishtiRemote.Server.csproj
 
+COPY assets/branding/ assets/branding/
 COPY src/DrishtiRemote.Core/ src/DrishtiRemote.Core/
 COPY src/DrishtiRemote.Server/ src/DrishtiRemote.Server/
 RUN dotnet publish src/DrishtiRemote.Server/DrishtiRemote.Server.csproj \
