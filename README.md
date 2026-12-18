@@ -1,0 +1,148 @@
+# Drishti Remote
+
+**दृष्टि** (Drishti) means *vision*. Drishti Remote is an open-source remote desktop application for Windows built with .NET 10 and Avalonia UI. It lets you view and control another PC over your local network or across the internet, with end-to-end encryption and an optional self-hosted relay server.
+
+> **Status:** early preview (v0.1.0). The Windows app, relay server, and test suite are working and build in CI, but the project has not yet had an external security audit. Treat it as a promising preview rather than a production replacement for your current remote-access tool.
+
+## Features
+
+- **Remote screen viewing and control** — mouse, wheel, keyboard shortcuts, Unicode text, multi-monitor selection, fullscreen viewer.
+- **Hybrid connectivity**
+  - **LAN discovery** — nearby Drishti Remote PCs appear automatically on the This PC page.
+  - **Direct TCP** — connect straight to a host (`host` or `host:port`) with no server involved.
+  - **Self-hosted relay** — connect across networks using a 9-digit device ID through your own lightweight relay/rendezvous server. The server forwards encrypted packets and never sees your screen, input, code, or password.
+- **Security**
+  - End-to-end encryption using **SRP-6a** (PAKE) to derive **AES-256-GCM** directional session keys. The relay cannot read or modify session content.
+  - **Attended sessions** use a rotating 8-character one-time code (every 5 minutes and after each session) plus explicit host approval with a 60-second countdown. Deny is the default.
+  - **Unattended access** is opt-in and stores only a salted SRP verifier — never the plaintext password.
+  - Counter-based AES-GCM nonces; a mismatched or tampered frame terminates the session.
+- **Modern viewer** — live stream presets (Balanced, High quality, Text & office, Low bandwidth), resolution/FPS/ping stats, clipboard text sync, remote notice toasts, connection-lost overlay, F11 fullscreen.
+- **Desktop app** — dark/light/system Fluent theme, sidebar navigation (This PC, Connect, Sessions, Settings, About), saved recent devices, session history, Start with Windows option.
+- **Open source** — licensed under **AGPL-3.0-or-later**.
+
+## How connections work
+
+| Route | When to use it | Requirements |
+|---|---|---|
+| **Direct TCP** | Same LAN, or across the internet if you forward the TCP port | Host reachable at `host:port` (default `47821`) |
+| **Relay** | Different networks without port forwarding | Host and controller both reach the same relay server (default `ws://127.0.0.1:47800` during local testing) |
+| **LAN discovery** | Finding nearby hosts | UDP broadcast/multicast on `47825`; selecting a discovered host fills in its direct address |
+
+Both direct and relayed sessions run the exact same end-to-end handshake and encryption. The relay is a rendezvous and forwarding service only. Direct UDP hole-punching for server-less internet P2P is on the roadmap; until then, use the relay across networks.
+
+## Quick start (Windows)
+
+Requirements: Windows 10 or 11 (x64).
+
+1. Download the latest `DrishtiRemote-win-x64.zip` from the releases page and extract it.
+2. Run `DrishtiRemote.exe` on both PCs.
+3. **On the PC you want to control (host):** open Drishti Remote and look at **This PC**. Share the 9-digit **Device ID** and the current **Security code**. Turn on the relay (or use direct/LAN) as appropriate.
+4. **On the PC you are connecting from:** open **Connect**, choose **Internet · Device ID** (or **Local network · Direct**), enter the target and the one-time code, and select **Connect**.
+5. **On the host:** review the connection request showing the controller's name, authentication type, and connection route, then select **Allow** (or **Deny**). Nothing is shared until you allow it.
+6. The viewer window opens. Use the toolbar to change stream quality, switch monitors, toggle fullscreen, or disconnect.
+
+To allow connections without anyone at the host, enable **Unattended access** in **Settings** and set a password of at least 8 characters. Controllers then choose **Unattended password** instead of **One-time code**.
+
+## Relay server
+
+The relay server is self-hosted. No hosted service is bundled.
+
+**Docker (recommended):**
+
+```bash
+docker compose up -d --build
+```
+
+The server listens on `http://0.0.0.0:47800`. Point the app's **Relay URL** setting at `ws://127.0.0.1:47800` for local testing.
+
+**Production:** put the server behind a TLS reverse proxy (Caddy, Nginx, etc.) and use a `wss://` relay URL. See [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) for Docker, binary, Caddy, and firewall details.
+
+**Run locally without Docker:**
+
+```powershell
+dotnet run --project src/DrishtiRemote.Server -c Debug
+```
+
+Endpoints:
+
+- `GET /` — landing page
+- `GET /healthz` — health and online counts
+- `GET /api/info` — server/protocol info
+- `WS /ws/host` — persistent host registration and session frames
+- `WS /ws/control` — controller connect requests and session frames
+
+## Build from source
+
+Requirements: [.NET 10 SDK](https://dotnet.microsoft.com/download) (the repository pins SDK 10.0.100 with `rollForward: latestFeature`).
+
+```powershell
+# Build everything
+dotnet build DrishtiRemote.slnx -c Debug
+
+# Run tests
+dotnet test tests/DrishtiRemote.Tests -c Debug
+
+# Run the desktop app (Windows)
+dotnet run --project src/DrishtiRemote.App -c Debug
+
+# Run the relay server
+dotnet run --project src/DrishtiRemote.Server -c Debug
+```
+
+On resource-constrained Windows machines, use the capped build helper (max 2 MSBuild workers, no shared compiler servers, telemetry off):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build.ps1
+powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Target test -Project tests/DrishtiRemote.Tests
+powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Target build -Project src/DrishtiRemote.App
+```
+
+GitHub Actions is the authoritative full build. Releases are produced by `.github/workflows/release.yml`.
+
+## Where data is stored
+
+- **Windows app settings and history:** `%APPDATA%\DrishtiRemote\settings.json`
+  - Includes the 9-digit device ID, display/controller names, relay URL, hosting toggles, direct port, stream defaults, theme, saved devices, session history, and the salted SRP verifier for unattended access. Plaintext unattended passwords are never written to disk.
+- **Relay server:** stateless; no database or persistent storage.
+
+## Repository layout
+
+```
+src/
+  DrishtiRemote.Core/              Shared .NET 10 core: SRP, AES-GCM channel, transports, relay client,
+                                   LAN discovery, protocol codecs, handshake, host/controller services, settings
+  DrishtiRemote.Platform.Windows/  Win32 screen capture (GDI BitBlt + SkiaSharp JPEG), SendInput injection,
+                                   clipboard, Start with Windows
+  DrishtiRemote.Server/            ASP.NET Core relay/rendezvous server (WebSockets)
+  DrishtiRemote.App/               Avalonia 11 desktop UI (net10.0-windows, AssemblyName DrishtiRemote)
+tests/
+  DrishtiRemote.Tests/             xUnit tests: crypto, protocol, relay server, host/controller integration
+docs/                              Architecture, protocol, self-hosting, security, roadmap, contributing
+scripts/build.ps1                  Resource-capped local build helper
+Dockerfile, docker-compose.yml     Relay server container build
+deploy/Caddyfile.example           Reverse-proxy TLS example
+```
+
+## Documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — components, threading, session flow
+- [docs/PROTOCOL.md](docs/PROTOCOL.md) — handshake, frames, control messages, relay signaling
+- [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) — deploying the relay server with Docker, binaries, TLS
+- [docs/SECURITY.md](docs/SECURITY.md) — threat model, cryptography, reporting vulnerabilities
+- [docs/ROADMAP.md](docs/ROADMAP.md) — what is done and what comes next
+- [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) — build rules, coding style, commit conventions
+- [AGENTS.md](AGENTS.md) — project state and handoff notes
+
+Docker files: `Dockerfile`, `docker-compose.yml`, and `deploy/Caddyfile.example`.
+
+## Roadmap highlights
+
+Implemented: SRP-6a + AES-256-GCM end-to-end sessions, rotating OTP with host approval, unattended verifier, direct TCP, LAN discovery, self-hosted relay, multi-monitor, adaptive JPEG streaming, clipboard sync, fullscreen, history, settings, theme, Windows capture/input.
+
+Planned: UDP hole punching for server-less P2P, Windows service mode and UAC support, file transfer, audio, chat, session recording, Android/Linux hosts, hardware video encoding, code signing, SPAKE2/Noise and an external security audit. See [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## License
+
+Drishti Remote is free software licensed under the **GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)**. See [LICENSE](LICENSE).
+
+This program is distributed in the hope that it will be useful, but **WITHOUT ANY WARRANTY**; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
