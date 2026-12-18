@@ -1,0 +1,11 @@
+services:
+  drishti-relay:
+    build: .
+    image: drishti-relay:0.1.0
+    container_name: drishti-relay
+    restart: unless-stopped
+    ports:
+      - "47800:47800"
+    environment:
+      DRISHTI_URLS: "http://0.0.0.0:47800"
+      ASPNETCORE_URLS: "http://0.0.0.0:47800"

@@ -1,0 +1,15 @@
+**/bin/
+**/obj/
+.git/
+.github/
+.vs/
+.idea/
+.vscode/
+docs/
+tests/
+scripts/
+deploy/
+artifacts/
+publish/
+TestResults/
+*.md

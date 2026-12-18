@@ -1,0 +1,13 @@
+# Example Caddyfile for putting the Drishti relay behind HTTPS/WSS.
+# Caddy obtains and renews TLS certificates automatically and proxies WebSockets.
+#
+# 1. Replace relay.example.com with your domain (DNS must point at this server).
+# 2. Allow inbound TCP 80 and 443 in your firewall / cloud security group.
+# 3. Run: caddy run --config /etc/caddy/Caddyfile
+# 4. In the Drishti Remote app, set Relay URL to: wss://relay.example.com
+#
+# Keep the relay bound to localhost (or a private Docker network) when using this proxy.
+
+relay.example.com {
+	reverse_proxy 127.0.0.1:47800
+}
