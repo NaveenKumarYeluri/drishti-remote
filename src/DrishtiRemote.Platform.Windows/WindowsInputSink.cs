@@ -148,6 +148,30 @@ public sealed class WindowsInputSink : IInputSink
             return;
         }
 
+        // NaN coordinates mean "use the current cursor position" (e.g. a button event without motion).
+        if (double.IsNaN(nx) || double.IsNaN(ny))
+        {
+            if (buttonFlag == 0)
+            {
+                return;
+            }
+
+            var buttonOnly = new NativeMethods.INPUT
+            {
+                type = NativeMethods.INPUT_MOUSE,
+                u = new NativeMethods.INPUTUNION
+                {
+                    mi = new NativeMethods.MOUSEINPUT
+                    {
+                        mouseData = mouseData,
+                        dwFlags = buttonFlag,
+                    },
+                },
+            };
+            Send(buttonOnly);
+            return;
+        }
+
         var clampedX = double.IsFinite(nx) ? Math.Clamp(nx, 0.0, 1.0) : 0.0;
         var clampedY = double.IsFinite(ny) ? Math.Clamp(ny, 0.0, 1.0) : 0.0;
 
