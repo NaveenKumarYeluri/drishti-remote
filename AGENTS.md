@@ -92,11 +92,12 @@ docs/                                  ARCHITECTURE.md, PROTOCOL.md, SELF_HOSTIN
   - Server maps only paired participants; rejects relay attempts from non-participants; limits message/session sizes.
 
 ### 5.2 Handshake (end-to-end, server cannot read content)
-1. Controller sends `srp_hello { v:1, auth:"code"|"password", name }`.
-2. Host chooses verifier: OTP-based (attended, fresh salt) or stored unattended verifier. Sends `srp_challenge { salt, B }` (or `srp_error`).
-3. Controller sends `srp_proof { A, m1 }`; host verifies M1. Bad proof → `srp_error auth_failed`.
-4. Host sends `srp_ok { m2 }`; both derive AES-256-GCM directional keys via HKDF-SHA256 from SRP key K.
-5. Attended: host UI shows consent dialog (controller name, mode, 60s timeout, Deny default). On allow host sends encrypted control `accepted`, else `rejected` and closes. Unattended: host auto-accepts after SRP success.
+Wire text frames use `t`: `hello`, `challenge`, `proof`, `ok`, `error { code, message }` (handshake timeout 20s; approval timeout 60s in the app / 90s default in handshake layer).
+1. Controller sends `{ t:"hello", v:1, auth:"code"|"password", name }`.
+2. Host chooses verifier: OTP-based (attended, fresh salt) or stored unattended verifier. Sends `{ t:"challenge", salt, b }` (or `error` with `connections_disabled` / `unattended_disabled`).
+3. Controller sends `{ t:"proof", a, m1 }`; host verifies M1. Bad proof → `error { code:"auth_failed" }`.
+4. Host sends `{ t:"ok", m2 }`; both verify and derive AES-256-GCM directional keys via HKDF-SHA256 from SRP key K.
+5. Attended: host UI shows consent dialog (controller name, mode, 60s timeout, Deny default). On allow host sends encrypted control `accepted { viewOnly:false }`, else `rejected { reason }` and closes. Unattended: host auto-accepts after SRP success.
 6. Controller sends encrypted `hello`; host replies `session_info { hostName, displays, capabilities }` and starts video pump.
 
 ### 5.3 SRP-6a parameters
@@ -231,8 +232,9 @@ App data: `%APPDATA%\DrishtiRemote\settings.json` (logs directory not implemente
 
 ## 8. Current status / notes for next AI
 
-- Git repo initialized on `main`; 21 commits through `feat(app): add Avalonia desktop app...`. No remote yet.
+- Git repo initialized on `main`; no remote yet (repo `NaveenKumarYeluri/drishti-remote` not created).
 - All 5 projects build cleanly (0 warnings) with the capped build; full test suite: **131 passed, 0 failed**.
 - App smoke-launched via `dotnet src/DrishtiRemote.App/bin/Debug/net10.0-windows/DrishtiRemote.dll` for 10 s: stayed running, created default `settings.json`, no stderr output. Manual interactive E2E (consent dialog, viewer input/clipboard, theme switch, LAN list, relay via local server) not yet performed.
 - App build notes: `NoWarn` includes `AVLN3001` (windows are constructed in code with view models, never via the runtime XAML loader). No `Panel.ZIndex`; visual order is document order. `WindowsClipboard` is an instance class (`new WindowsClipboard()`); view models keep a static instance for copy/sync.
-- Next steps: CI/release workflows (`.github/workflows/`), docs + LICENSE (AGPL-3.0-or-later) + README, Dockerfile/docker-compose/Caddy for the server, create/push GitHub repo, verify Actions, publish v0.1.0 pre-release. Manual E2E self-test still pending.
+- Added: LICENSE (AGPL-3.0-or-later), README, docs/ (ARCHITECTURE, PROTOCOL, SELF_HOSTING, SECURITY, ROADMAP, CONTRIBUTING), Dockerfile + .dockerignore + docker-compose.yml + deploy/Caddyfile.example, `.gitattributes`, `.github/workflows/ci.yml` and `release.yml`.
+- Next steps: run full tests + capped build once more, create/push public GitHub repo `https://github.com/NaveenKumarYeluri/drishti-remote`, verify Actions runs (CI build/test + Docker image smoke test), publish v0.1.0 pre-release (tag `v0.1.0-preview.1` or `v0.1.0` as pre-release) and verify release assets. Manual E2E self-test still pending.
