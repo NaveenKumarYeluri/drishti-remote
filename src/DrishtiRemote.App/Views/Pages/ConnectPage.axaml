@@ -42,7 +42,7 @@
 
           <StackPanel Spacing="6">
             <TextBlock Text="{Binding TargetLabel}" Classes="label" />
-            <TextBox x:Name="TargetBox" Text="{Binding Target, Mode=TwoWay}" Watermark="{Binding TargetWatermark}"
+            <TextBox x:Name="TargetBox" Text="{Binding Target, Mode=TwoWay}" PlaceholderText="{Binding TargetWatermark}"
                      KeyDown="OnFieldKeyDown" />
           </StackPanel>
 
@@ -52,14 +52,14 @@
               <Button Classes="pill" Classes.active="{Binding UseCode}" Command="{Binding SelectCodeCommand}" Content="One-time code" />
               <Button Classes="pill" Classes.active="{Binding UsePassword}" Command="{Binding SelectPasswordCommand}" Content="Unattended password" />
             </StackPanel>
-            <TextBox x:Name="SecretBox" Text="{Binding Secret, Mode=TwoWay}" Watermark="{Binding SecretWatermark}"
+            <TextBox x:Name="SecretBox" Text="{Binding Secret, Mode=TwoWay}" PlaceholderText="{Binding SecretWatermark}"
                      PasswordChar="{Binding SecretMaskChar}" KeyDown="OnFieldKeyDown" />
             <TextBlock Text="{Binding AuthHint}" Classes="caption" />
           </StackPanel>
 
           <StackPanel Spacing="6">
             <TextBlock Text="Your name (shown to the host for approval)" Classes="label" />
-            <TextBox Text="{Binding ControllerName, Mode=TwoWay}" Watermark="Your name" KeyDown="OnFieldKeyDown" />
+            <TextBox Text="{Binding ControllerName, Mode=TwoWay}" PlaceholderText="Your name" KeyDown="OnFieldKeyDown" />
           </StackPanel>
 
           <Border Classes="errorBox" IsVisible="{Binding HasError}">

@@ -17,12 +17,12 @@
           <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
             <StackPanel Grid.Column="0" Spacing="6">
               <TextBlock Text="DISPLAY NAME" Classes="label" />
-              <TextBox Text="{Binding DisplayName, Mode=TwoWay}" Watermark="Name shown to other devices" />
+              <TextBox Text="{Binding DisplayName, Mode=TwoWay}" PlaceholderText="Name shown to other devices" />
               <TextBlock Text="Shown to controllers, in consent requests, and to devices on your network." Classes="caption" />
             </StackPanel>
             <StackPanel Grid.Column="1" Spacing="6">
               <TextBlock Text="YOUR CONTROLLER NAME" Classes="label" />
-              <TextBox Text="{Binding ControllerName, Mode=TwoWay}" Watermark="Defaults to your Windows user name" />
+              <TextBox Text="{Binding ControllerName, Mode=TwoWay}" PlaceholderText="Defaults to your Windows user name" />
               <TextBlock Text="Shown on the remote PC while you are connected. Leave empty to use your Windows user name." Classes="caption" />
             </StackPanel>
           </Grid>
@@ -70,7 +70,7 @@
 
           <StackPanel Spacing="6" Margin="0,0,0,4">
             <TextBlock Text="RELAY URL" Classes="label" />
-            <TextBox Text="{Binding RelayUrl, Mode=TwoWay}" Watermark="ws://127.0.0.1:47800" MaxWidth="420" HorizontalAlignment="Left" MinWidth="380" />
+            <TextBox Text="{Binding RelayUrl, Mode=TwoWay}" PlaceholderText="ws://127.0.0.1:47800" MaxWidth="420" HorizontalAlignment="Left" MinWidth="380" />
             <TextBlock Text="Address of your self-hosted Drishti relay (ws:// or wss://). Only needed when the relay is enabled." Classes="caption" />
           </StackPanel>
 
@@ -146,9 +146,9 @@
 
           <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
             <TextBox Grid.Column="0" Text="{Binding NewPassword, Mode=TwoWay}" PasswordChar="&#x25CF;"
-                     Watermark="New password (at least 8 characters)" />
+                     PlaceholderText="New password (at least 8 characters)" />
             <TextBox Grid.Column="1" Text="{Binding ConfirmPassword, Mode=TwoWay}" PasswordChar="&#x25CF;"
-                     Watermark="Confirm password" />
+                     PlaceholderText="Confirm password" />
           </Grid>
           <StackPanel Orientation="Horizontal" Spacing="10">
             <Button Classes="primary" Content="Enable / change password" Command="{Binding SetPasswordCommand}" />
