@@ -38,6 +38,7 @@ public sealed class AppSettings
     public string RelayUrl { get; set; } = DefaultRelayUrl;
     public bool AllowIncoming { get; set; } = true;
     public bool AllowAttended { get; set; } = true;
+    public bool EnableRelay { get; set; } = true;
     public bool EnableDirectListener { get; set; } = true;
     public bool EnableLanDiscovery { get; set; } = true;
     public int DirectPort { get; set; } = DefaultDirectPort;

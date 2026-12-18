@@ -1,0 +1,609 @@
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using DrishtiRemote.Core.Net;
+using DrishtiRemote.Core.Protocol;
+using DrishtiRemote.Core.Security;
+using DrishtiRemote.Core.Session;
+using DrishtiRemote.Core.Storage;
+using DrishtiRemote.Core.Transport;
+
+namespace DrishtiRemote.Core.Services;
+
+public enum ConnectionMode
+{
+    Relay,
+    Direct,
+}
+
+/// <summary>Parameters for one controller connection attempt.</summary>
+public sealed class ControllerConnectRequest
+{
+    public ConnectionMode Mode { get; init; } = ConnectionMode.Relay;
+
+    /// <summary>9-digit device ID for relay mode, or host / host:port for direct mode.</summary>
+    public string Target { get; init; } = string.Empty;
+
+    /// <summary>One-time code or unattended password.</summary>
+    public string Secret { get; init; } = string.Empty;
+
+    /// <summary><see cref="ControlTypes.AuthCode"/> or <see cref="ControlTypes.AuthPassword"/>.</summary>
+    public string AuthMode { get; init; } = ControlTypes.AuthCode;
+
+    public string ControllerName { get; init; } = "Controller";
+    public string RelayUrl { get; init; } = AppSettings.DefaultRelayUrl;
+    public int DirectPort { get; init; } = AppSettings.DefaultDirectPort;
+    public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(12);
+    public TimeSpan ApprovalTimeout { get; init; } = TimeSpan.FromSeconds(70);
+}
+
+public sealed record ControllerSessionInfo
+{
+    public string HostName { get; init; } = "Remote PC";
+    public string? Platform { get; init; }
+    public IReadOnlyList<DisplayInfo> Displays { get; init; } = [];
+    public bool SupportsClipboard { get; init; } = true;
+    public TransportKind TransportKind { get; init; }
+    public ConnectionMode Mode { get; init; }
+    public string Target { get; init; } = string.Empty;
+    public string AuthMode { get; init; } = ControlTypes.AuthCode;
+}
+
+public sealed record ControllerConnectResult
+{
+    public bool Success { get; init; }
+    public string? ErrorCode { get; init; }
+    public string? ErrorMessage { get; init; }
+    public ControllerSessionInfo? Info { get; init; }
+
+    public static ControllerConnectResult Fail(string code, string? message = null) =>
+        new() { Success = false, ErrorCode = code, ErrorMessage = message ?? ControllerErrors.ToUserMessage(code) };
+
+    public static ControllerConnectResult Ok(ControllerSessionInfo info) =>
+        new() { Success = true, Info = info };
+}
+
+public static class ControllerErrors
+{
+    public const string InvalidRequest = "invalid_request";
+    public const string ConnectFailed = "connect_failed";
+    public const string RelayUnreachable = "relay_unreachable";
+    public const string Timeout = "timeout";
+    public const string Offline = "offline";
+    public const string HostBusy = "host_busy";
+    public const string ProtocolError = HandshakeErrors.ProtocolError;
+
+    public static string ToUserMessage(string? code, string? detail = null) => code switch
+    {
+        InvalidRequest => detail ?? "Check the remote ID or address and try again.",
+        ConnectFailed => detail ?? "Could not reach that device. Make sure Drishti Remote is open on the host and the address/port is correct.",
+        RelayUnreachable => detail ?? "Could not reach the relay server. Check the Relay URL in Settings and your internet connection.",
+        Timeout => detail ?? "The connection timed out. Check the address and network, then try again.",
+        Offline => "That device is offline or does not exist on this relay. Check the 9-digit ID and make sure the host is online.",
+        HostBusy => "That device already has the maximum number of active sessions. Try again in a moment.",
+        ProtocolError => "The remote device sent an unexpected response.",
+        _ => detail ?? HandshakeErrors.ToUserMessage(code),
+    };
+}
+
+/// <summary>
+/// One controller-side remote session. Connects over direct TCP or the relay, performs the
+/// end-to-end SRP handshake, exchanges session info, then raises frame/control/clipboard events
+/// from a background receive loop until the session closes.
+/// </summary>
+public sealed class ControllerService : IAsyncDisposable
+{
+    private readonly CancellationTokenSource _cts = new();
+    private SecureSession? _session;
+    private RelayClient? _relayClient;
+    private Task? _pump;
+    private int _closedRaised;
+
+    /// <summary>Raised on the receive loop for each decoded video frame.</summary>
+    public event Action<VideoFramePacket>? VideoFrameReceived;
+
+    /// <summary>Raised on the receive loop for pong, notice, error, and other host control messages.</summary>
+    public event Action<ControlMessage>? ControlReceived;
+
+    /// <summary>Raised on the receive loop when the host clipboard text arrives.</summary>
+    public event Action<string>? ClipboardReceived;
+
+    /// <summary>Raised exactly once when the session ends (reason: disconnected, host_closed, connection_lost, security_error, disposed).</summary>
+    public event Action<string>? Closed;
+
+    public ControllerSessionInfo? Info { get; private set; }
+
+    public bool IsConnected => _session is not null && !_session.IsClosed && Volatile.Read(ref _closedRaised) == 0;
+
+    public async Task<ControllerConnectResult> ConnectAsync(ControllerConnectRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (_session is not null)
+        {
+            throw new InvalidOperationException("This ControllerService is already connected.");
+        }
+
+        if (request.AuthMode != ControlTypes.AuthCode && request.AuthMode != ControlTypes.AuthPassword)
+        {
+            return ControllerConnectResult.Fail(ControllerErrors.InvalidRequest, "Choose either one-time code or password access.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Secret))
+        {
+            return ControllerConnectResult.Fail(HandshakeErrors.MissingCredentials);
+        }
+
+        if (request.AuthMode == ControlTypes.AuthCode && OneTimeCode.Normalize(request.Secret).Length != OneTimeCode.Length)
+        {
+            return ControllerConnectResult.Fail(HandshakeErrors.MissingCredentials, "Enter the complete 8-character security code shown on the remote device.");
+        }
+
+        var controllerName = string.IsNullOrWhiteSpace(request.ControllerName) ? "Controller" : request.ControllerName.Trim();
+        var target = request.Target?.Trim() ?? string.Empty;
+        ITransport? transport = null;
+
+        try
+        {
+            if (request.Mode == ConnectionMode.Direct)
+            {
+                if (!EndpointParser.TryParseDirectAddress(target, request.DirectPort, out var host, out var port))
+                {
+                    return ControllerConnectResult.Fail(ControllerErrors.InvalidRequest, "Enter a valid address, for example 192.168.1.20:47821.");
+                }
+
+                using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                connectCts.CancelAfter(request.ConnectTimeout);
+                try
+                {
+                    transport = await TcpTransport.ConnectAsync(host, port, connectCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    return ControllerConnectResult.Fail(ControllerErrors.Timeout, $"Timed out connecting to {host}:{port}. Check the address, port, and that the host is accepting connections.");
+                }
+                catch (SocketException ex)
+                {
+                    return ControllerConnectResult.Fail(ControllerErrors.ConnectFailed, $"Could not reach {host}:{port} ({ex.SocketErrorCode}). Make sure Drishti Remote is open on the host and accepting connections.");
+                }
+                catch (Exception ex) when (ex is ArgumentException or IOException)
+                {
+                    return ControllerConnectResult.Fail(ControllerErrors.ConnectFailed, $"Could not reach {host}:{port}. {ex.Message}");
+                }
+            }
+            else
+            {
+                if (!AppSettings.IsValidDeviceId(target))
+                {
+                    return ControllerConnectResult.Fail(ControllerErrors.InvalidRequest, "Enter the remote device's 9-digit ID.");
+                }
+
+                if (!EndpointParser.TryNormalizeRelayUrl(request.RelayUrl, out var relayUrl) || relayUrl is null)
+                {
+                    return ControllerConnectResult.Fail(ControllerErrors.RelayUnreachable, "The relay URL is invalid. Set ws://host:port or wss://host in Settings.");
+                }
+
+                var relay = new RelayClient(relayUrl, RelayClientRole.Controller);
+                _relayClient = relay;
+                using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                connectCts.CancelAfter(request.ConnectTimeout);
+                try
+                {
+                    await relay.ConnectAsync(connectCts.Token).ConfigureAwait(false);
+                    transport = await relay.OpenSessionAsync(target, controllerName, connectCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    await CleanupAsync().ConfigureAwait(false);
+                    return ControllerConnectResult.Fail(ControllerErrors.Timeout, "Timed out contacting the relay server. Check the Relay URL and try again.");
+                }
+                catch (RelayException ex)
+                {
+                    await CleanupAsync().ConfigureAwait(false);
+                    return ControllerConnectResult.Fail(ex.Code, ControllerErrors.ToUserMessage(ex.Code, ex.Message));
+                }
+                catch (Exception ex) when (ex is WebSocketException or IOException)
+                {
+                    await CleanupAsync().ConfigureAwait(false);
+                    return ControllerConnectResult.Fail(ControllerErrors.ConnectFailed, $"Could not connect through the relay. {ex.Message}");
+                }
+            }
+
+            // End-to-end SRP handshake + host approval.
+            var handshake = await SessionHandshake.ConnectAsControllerAsync(
+                transport,
+                request.Secret,
+                request.AuthMode,
+                controllerName,
+                cancellationToken,
+                approvalTimeout: request.ApprovalTimeout).ConfigureAwait(false);
+
+            if (!handshake.Success || handshake.Session is null)
+            {
+                await CleanupAsync().ConfigureAwait(false);
+                return ControllerConnectResult.Fail(handshake.ErrorCode ?? ControllerErrors.ConnectFailed, handshake.ErrorMessage);
+            }
+
+            var session = handshake.Session;
+            _session = session;
+
+            // Announce ourselves and wait for the host's session_info (displays, capabilities).
+            try
+            {
+                using var infoCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cts.Token);
+                infoCts.CancelAfter(TimeSpan.FromSeconds(12));
+                await session.SendControlAsync(new ControlMessage
+                {
+                    Type = ControlTypes.Hello,
+                    Name = controllerName,
+                    Version = "0.1.0",
+                    Platform = "windows",
+                }, infoCts.Token).ConfigureAwait(false);
+
+                ControlMessage? sessionInfo = null;
+                List<VideoFramePacket>? earlyFrames = null;
+                while (sessionInfo is null)
+                {
+                    var packet = await session.ReceiveAsync(infoCts.Token).ConfigureAwait(false);
+                    if (packet is null)
+                    {
+                        await CleanupAsync().ConfigureAwait(false);
+                        return ControllerConnectResult.Fail(HandshakeErrors.ConnectionClosed);
+                    }
+
+                    if (packet is SessionPacket.Control { Message.Type: ControlTypes.SessionInfo } control)
+                    {
+                        sessionInfo = control.Message;
+                    }
+                    else if (packet is SessionPacket.Control { Message.Type: ControlTypes.Error } error)
+                    {
+                        await CleanupAsync().ConfigureAwait(false);
+                        return ControllerConnectResult.Fail(ErrorCodeFromHost(error.Message), error.Message.Message);
+                    }
+                    else if (packet is SessionPacket.Video earlyVideo)
+                    {
+                        // Keep any frame that raced ahead of session_info instead of dropping it.
+                        (earlyFrames ??= []).Add(earlyVideo.Frame);
+                    }
+                }
+
+                if (earlyFrames is not null)
+                {
+                    foreach (var early in earlyFrames)
+                    {
+                        RaiseVideo(early);
+                    }
+                }
+
+                var displays = sessionInfo.Displays?.Where(d => d.Width > 0 && d.Height > 0).ToList() ?? [];
+                if (displays.Count == 0)
+                {
+                    displays.Add(new DisplayInfo { Index = 0, Name = "DISPLAY1", Width = 1920, Height = 1080, Primary = true });
+                }
+
+                displays = displays.OrderByDescending(d => d.Primary).ThenBy(d => d.X).ThenBy(d => d.Y).ToList();
+                for (var i = 0; i < displays.Count; i++)
+                {
+                    displays[i].Index = i;
+                }
+
+                var fallbackName = request.Mode == ConnectionMode.Relay ? target : target;
+                Info = new ControllerSessionInfo
+                {
+                    HostName = string.IsNullOrWhiteSpace(sessionInfo.HostName) ? fallbackName : sessionInfo.HostName!,
+                    Platform = sessionInfo.Platform,
+                    Displays = displays,
+                    SupportsClipboard = sessionInfo.SupportsClipboard ?? true,
+                    TransportKind = transport.Kind,
+                    Mode = request.Mode,
+                    Target = target,
+                    AuthMode = request.AuthMode,
+                };
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                await CleanupAsync().ConfigureAwait(false);
+                return ControllerConnectResult.Fail(ControllerErrors.Timeout, "Connected, but the remote device did not describe its session in time.");
+            }
+            catch (CryptographicException)
+            {
+                await CleanupAsync().ConfigureAwait(false);
+                return ControllerConnectResult.Fail(ControllerErrors.ProtocolError, "The session failed its security check. The connection may have been tampered with.");
+            }
+            catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or InvalidOperationException)
+            {
+                await CleanupAsync().ConfigureAwait(false);
+                return ControllerConnectResult.Fail(HandshakeErrors.ConnectionClosed);
+            }
+
+            _pump = Task.Run(() => PumpAsync(session, _cts.Token), CancellationToken.None);
+            return ControllerConnectResult.Ok(Info);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await CleanupAsync().ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            await CleanupAsync().ConfigureAwait(false);
+            return ControllerConnectResult.Fail(ControllerErrors.ConnectFailed, ex.Message);
+        }
+    }
+
+    private static string ErrorCodeFromHost(ControlMessage message) =>
+        !string.IsNullOrWhiteSpace(message.Reason) ? message.Reason! : ControllerErrors.ProtocolError;
+
+    private async Task PumpAsync(SecureSession session, CancellationToken ct)
+    {
+        var reason = "connection_lost";
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                var packet = await session.ReceiveAsync(ct).ConfigureAwait(false);
+                if (packet is null)
+                {
+                    reason = "host_closed";
+                    break;
+                }
+
+                switch (packet)
+                {
+                    case SessionPacket.Video video:
+                        RaiseVideo(video.Frame);
+                        break;
+
+                    case SessionPacket.ClipboardText clipboard:
+                        RaiseClipboard(clipboard.Text);
+                        break;
+
+                    case SessionPacket.Control control:
+                        if (control.Message.Type == ControlTypes.Disconnect)
+                        {
+                            reason = string.IsNullOrWhiteSpace(control.Message.Reason) ? "host_closed" : control.Message.Reason!;
+                            goto Done;
+                        }
+
+                        RaiseControl(control.Message);
+                        break;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            reason = "disconnected";
+        }
+        catch (CryptographicException)
+        {
+            reason = "security_error";
+        }
+        catch
+        {
+            reason = "connection_lost";
+        }
+
+    Done:
+        Finish(reason);
+    }
+
+    /// <summary>Sends an arbitrary encrypted control message. Returns false if the session has ended.</summary>
+    public async Task<bool> SendControlAsync(ControlMessage message, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        var session = _session;
+        if (session is null || session.IsClosed || Volatile.Read(ref _closedRaised) != 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            await session.SendControlAsync(message, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch
+        {
+            Finish("connection_lost");
+            return false;
+        }
+    }
+
+    public Task<bool> SetStreamAsync(int? quality = null, int? maxFps = null, double? scale = null, bool? paused = null, CancellationToken cancellationToken = default) =>
+        SendControlAsync(new ControlMessage
+        {
+            Type = ControlTypes.SetStream,
+            Quality = quality,
+            MaxFps = maxFps,
+            Scale = scale,
+            Paused = paused,
+        }, cancellationToken);
+
+    public Task<bool> SelectDisplayAsync(int index, CancellationToken cancellationToken = default) =>
+        SendControlAsync(new ControlMessage { Type = ControlTypes.SelectDisplay, Display = index }, cancellationToken);
+
+    public Task<bool> MouseMoveAsync(double nx, double ny, CancellationToken cancellationToken = default) =>
+        SendControlAsync(new ControlMessage { Type = ControlTypes.MouseMove, Nx = nx, Ny = ny }, cancellationToken);
+
+    public Task<bool> MouseButtonAsync(string button, bool down, double nx, double ny, CancellationToken cancellationToken = default) =>
+        SendControlAsync(new ControlMessage { Type = ControlTypes.MouseButton, Button = button, Down = down, Nx = nx, Ny = ny }, cancellationToken);
+
+    public Task<bool> MouseWheelAsync(int delta, CancellationToken cancellationToken = default) =>
+        SendControlAsync(new ControlMessage { Type = ControlTypes.MouseWheel, Delta = delta }, cancellationToken);
+
+    public Task<bool> KeyAsync(int virtualKey, bool down, bool extended = false, CancellationToken cancellationToken = default) =>
+        SendControlAsync(new ControlMessage { Type = ControlTypes.Key, Vk = virtualKey, Down = down, Extended = extended }, cancellationToken);
+
+    public Task<bool> TextAsync(string text, CancellationToken cancellationToken = default) =>
+        SendControlAsync(new ControlMessage { Type = ControlTypes.Text, Text = text }, cancellationToken);
+
+    public Task<bool> RequestClipboardAsync(CancellationToken cancellationToken = default) =>
+        SendControlAsync(new ControlMessage { Type = ControlTypes.ClipboardGet }, cancellationToken);
+
+    public Task<bool> SetClipboardAsync(string text, CancellationToken cancellationToken = default) =>
+        SendControlAsync(new ControlMessage { Type = ControlTypes.ClipboardSet, Text = text }, cancellationToken);
+
+    public Task<bool> PingAsync(int id, CancellationToken cancellationToken = default) =>
+        SendControlAsync(new ControlMessage
+        {
+            Type = ControlTypes.Ping,
+            Id = id,
+            TimestampMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+        }, cancellationToken);
+
+    /// <summary>Gracefully disconnects: tells the host and closes the transport.</summary>
+    public async Task DisconnectAsync()
+    {
+        var session = _session;
+        Finish("disconnected");
+        if (session is not null)
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                await session.CloseAsync("disconnect", cts.Token).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Best effort.
+            }
+        }
+
+        await CleanupAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Marks the session closed locally (idempotent) and notifies <see cref="Closed"/>.</summary>
+    private void Finish(string reason)
+    {
+        if (Interlocked.Exchange(ref _closedRaised, 1) != 0)
+        {
+            return;
+        }
+
+        var session = _session;
+        if (session is not null)
+        {
+            try
+            {
+                session.Abort();
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+
+        var relay = Interlocked.Exchange(ref _relayClient, null);
+        if (relay is not null)
+        {
+            _ = relay.DisposeAsync();
+        }
+
+        try
+        {
+            Closed?.Invoke(reason);
+        }
+        catch
+        {
+            // Subscriber failures must not break cleanup.
+        }
+    }
+
+    private async Task CleanupAsync()
+    {
+        var session = _session;
+        _session = null;
+        if (session is not null)
+        {
+            try
+            {
+                await session.DisposeAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+
+        var relay = Interlocked.Exchange(ref _relayClient, null);
+        if (relay is not null)
+        {
+            try
+            {
+                await relay.DisposeAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+    }
+
+    private void RaiseVideo(VideoFramePacket frame)
+    {
+        try
+        {
+            VideoFrameReceived?.Invoke(frame);
+        }
+        catch
+        {
+            // ignored
+        }
+    }
+
+    private void RaiseControl(ControlMessage message)
+    {
+        try
+        {
+            ControlReceived?.Invoke(message);
+        }
+        catch
+        {
+            // ignored
+        }
+    }
+
+    private void RaiseClipboard(string text)
+    {
+        try
+        {
+            ClipboardReceived?.Invoke(text);
+        }
+        catch
+        {
+            // ignored
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Finish("disposed");
+        try
+        {
+            _cts.Cancel();
+        }
+        catch
+        {
+            // ignored
+        }
+
+        var pump = _pump;
+        if (pump is not null)
+        {
+            try
+            {
+                await pump.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+
+        await CleanupAsync().ConfigureAwait(false);
+        _cts.Dispose();
+    }
+}

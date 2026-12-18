@@ -1,0 +1,135 @@
+using DrishtiRemote.Core.Net;
+using DrishtiRemote.Core.Protocol;
+using DrishtiRemote.Core.Security;
+using DrishtiRemote.Core.Session;
+using DrishtiRemote.Core.Storage;
+using DrishtiRemote.Core.Transport;
+
+namespace DrishtiRemote.Core.Services;
+
+public enum RelayConnectionState
+{
+    Disabled,
+    Connecting,
+    Online,
+    Error,
+}
+
+/// <summary>Snapshot of the host configuration, built from <see cref="AppSettings"/>.</summary>
+public sealed record HostOptions
+{
+    public string DeviceId { get; init; } = string.Empty;
+    public string DisplayName { get; init; } = "Windows PC";
+    public string RelayUrl { get; init; } = AppSettings.DefaultRelayUrl;
+    public bool AllowIncoming { get; init; } = true;
+    public bool AllowAttended { get; init; } = true;
+    public bool EnableRelay { get; init; } = true;
+    public bool EnableDirectListener { get; init; } = true;
+    public bool EnableLanDiscovery { get; init; } = true;
+    public int DirectPort { get; init; } = AppSettings.DefaultDirectPort;
+
+    /// <summary>Interface the direct TCP listener binds to. Defaults to all interfaces; tests use loopback.</summary>
+    public System.Net.IPAddress ListenAddress { get; init; } = System.Net.IPAddress.Any;
+    public SrpVerifier? UnattendedVerifier { get; init; }
+    public int DefaultJpegQuality { get; init; } = 72;
+    public int DefaultMaxFps { get; init; } = 18;
+    public double DefaultScale { get; init; } = 1.0;
+    public int LanDiscoveryPort { get; init; } = LanDiscoveryProtocol.DefaultUdpPort;
+    public TimeSpan CodeRotationInterval { get; init; } = TimeSpan.FromMinutes(5);
+    public TimeSpan ApprovalTimeout { get; init; } = TimeSpan.FromSeconds(60);
+    public string Platform { get; init; } = "windows";
+    public string Version { get; init; } = "0.1.0";
+
+    public static HostOptions FromSettings(AppSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return new HostOptions
+        {
+            DeviceId = settings.DeviceId,
+            DisplayName = settings.EffectiveDisplayName,
+            RelayUrl = settings.RelayUrl,
+            AllowIncoming = settings.AllowIncoming,
+            AllowAttended = settings.AllowAttended,
+            EnableRelay = settings.EnableRelay,
+            EnableDirectListener = settings.EnableDirectListener,
+            EnableLanDiscovery = settings.EnableLanDiscovery,
+            DirectPort = settings.DirectPort,
+            UnattendedVerifier = settings.UnattendedEnabled ? settings.GetUnattendedVerifier() : null,
+            DefaultJpegQuality = settings.DefaultJpegQuality,
+            DefaultMaxFps = settings.DefaultMaxFps,
+            DefaultScale = settings.DefaultScale,
+        };
+    }
+}
+
+public sealed record ActiveHostSession(
+    Guid Id,
+    string ControllerName,
+    string AuthMode,
+    TransportKind TransportKind,
+    DateTimeOffset ConnectedAtUtc)
+{
+    public bool IsUnattended => AuthMode == ControlTypes.AuthPassword;
+
+    public string TransportLabel => TransportKind == TransportKind.Relay ? "Relay" : "Direct";
+}
+
+public sealed record HostStatus
+{
+    public bool Running { get; init; }
+    public bool AcceptingConnections { get; init; }
+    public string DeviceId { get; init; } = string.Empty;
+    public string DisplayName { get; init; } = string.Empty;
+    public bool DirectListening { get; init; }
+    public int DirectPort { get; init; }
+    public string? DirectError { get; init; }
+    public RelayConnectionState RelayState { get; init; }
+    public string? RelayMessage { get; init; }
+    public bool LanDiscoveryActive { get; init; }
+    public string SecurityCode { get; init; } = string.Empty;
+    public DateTimeOffset SecurityCodeExpiresAtUtc { get; init; }
+    public IReadOnlyList<ActiveHostSession> Sessions { get; init; } = [];
+    public IReadOnlyList<DiscoveredDevice> LanDevices { get; init; } = [];
+}
+
+/// <summary>
+/// A pending host-approval request raised through <see cref="HostService.ConsentRequested"/>.
+/// The UI shows a dialog and calls <see cref="Allow"/> or <see cref="Deny"/>; the handshake
+/// denies automatically if the decision is not made before the approval timeout.
+/// </summary>
+public sealed class ConsentPrompt
+{
+    private readonly TaskCompletionSource<bool> _decision = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal ConsentPrompt(AuthContext context, DateTimeOffset expiresAtUtc)
+    {
+        ControllerName = context.ControllerName;
+        AuthMode = context.AuthMode;
+        TransportKind = context.TransportKind;
+        ExpiresAtUtc = expiresAtUtc;
+    }
+
+    public string ControllerName { get; }
+
+    public string AuthMode { get; }
+
+    public TransportKind TransportKind { get; }
+
+    public DateTimeOffset ExpiresAtUtc { get; }
+
+    public Task<bool> Decision => _decision.Task;
+
+    public bool IsCompleted => _decision.Task.IsCompleted;
+
+    public void Allow() => _decision.TrySetResult(true);
+
+    public void Deny() => _decision.TrySetResult(false);
+
+    internal async Task<bool> WaitForDecisionAsync(CancellationToken cancellationToken)
+    {
+        using var registration = cancellationToken.Register(
+            static state => ((TaskCompletionSource<bool>)state!).TrySetResult(false),
+            _decision);
+        return await _decision.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+}

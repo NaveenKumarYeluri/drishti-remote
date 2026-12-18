@@ -1,0 +1,947 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using DrishtiRemote.Core.Net;
+using DrishtiRemote.Core.Platform;
+using DrishtiRemote.Core.Protocol;
+using DrishtiRemote.Core.Security;
+using DrishtiRemote.Core.Session;
+using DrishtiRemote.Core.Storage;
+using DrishtiRemote.Core.Transport;
+
+namespace DrishtiRemote.Core.Services;
+
+/// <summary>
+/// The host side of Drishti Remote. Owns the direct TCP listener, the optional relay
+/// registration, LAN discovery, one-time-code rotation, consent prompts, and active sessions.
+/// Platform capabilities come from Core abstractions, so the service is fully testable with fakes.
+/// </summary>
+public sealed class HostService : IAsyncDisposable
+{
+    private const int MaxConcurrentHandshakes = 16;
+
+    private readonly IScreenCapture _capture;
+    private readonly IInputSink _input;
+    private readonly IClipboardAccess _clipboard;
+    private readonly SemaphoreSlim _lifecycle = new(1, 1);
+    private readonly object _gate = new();
+    private readonly ConcurrentDictionary<Guid, ActiveHostSession> _sessions = new();
+    private readonly ConcurrentDictionary<Guid, SecureSession> _liveSessions = new();
+
+    private HostOptions _options = new();
+    private CancellationTokenSource? _cts;
+    private TcpListener? _listener;
+    private Task? _acceptLoop;
+    private Task? _relayLoop;
+    private Task? _codeLoop;
+    private Task? _lanLoop;
+    private RelayClient? _relayClient;
+    private LanDiscoveryAnnouncer? _announcer;
+    private LanDiscoveryListener? _lanListener;
+    private SemaphoreSlim? _handshakeGate;
+
+    private bool _running;
+    private volatile bool _directListening;
+    private string? _directError;
+    private RelayConnectionState _relayState = RelayConnectionState.Disabled;
+    private string? _relayMessage;
+    private string _code = OneTimeCode.Generate();
+    private DateTimeOffset _codeExpiresAtUtc;
+    private DiscoveredDevice[] _lanDevices = [];
+    private bool _lanActive;
+
+    public HostService(IScreenCapture capture, IInputSink input, IClipboardAccess clipboard)
+    {
+        _capture = capture ?? throw new ArgumentNullException(nameof(capture));
+        _input = input ?? throw new ArgumentNullException(nameof(input));
+        _clipboard = clipboard ?? throw new ArgumentNullException(nameof(clipboard));
+    }
+
+    /// <summary>Raised (on a background thread) whenever status, sessions, code, or LAN devices change.</summary>
+    public event Action? StateChanged;
+
+    /// <summary>
+    /// Raised (on a background thread) when an attended connection passed SRP and needs host
+    /// approval. Subscribe before starting the service; if nobody handles the prompt it is denied.
+    /// </summary>
+    public event Action<ConsentPrompt>? ConsentRequested;
+
+    /// <summary>Raised when a session ends (or a connection attempt fails late). Persist via SettingsStore.</summary>
+    public event Action<SessionHistoryEntry>? HistoryRecorded;
+
+    public string CurrentCode
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _code;
+            }
+        }
+    }
+
+    public bool IsRunning
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _running;
+            }
+        }
+    }
+
+    public HostStatus Status
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return new HostStatus
+                {
+                    Running = _running,
+                    AcceptingConnections = _running && _options.AllowIncoming,
+                    DeviceId = _options.DeviceId,
+                    DisplayName = _options.DisplayName,
+                    DirectListening = _directListening,
+                    DirectPort = _options.DirectPort,
+                    DirectError = _directError,
+                    RelayState = _relayState,
+                    RelayMessage = _relayMessage,
+                    LanDiscoveryActive = _lanActive,
+                    SecurityCode = _code,
+                    SecurityCodeExpiresAtUtc = _codeExpiresAtUtc,
+                    Sessions = _sessions.Values.OrderBy(s => s.ConnectedAtUtc).ToArray(),
+                    LanDevices = _lanDevices,
+                };
+            }
+        }
+    }
+
+    public async Task StartAsync(HostOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        await _lifecycle.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await StopCoreAsync().ConfigureAwait(false);
+
+            var cts = new CancellationTokenSource();
+            lock (_gate)
+            {
+                _options = options;
+                _cts = cts;
+                _running = true;
+                _code = OneTimeCode.Generate();
+                _codeExpiresAtUtc = DateTimeOffset.UtcNow + options.CodeRotationInterval;
+                _handshakeGate = new SemaphoreSlim(MaxConcurrentHandshakes, MaxConcurrentHandshakes);
+                _directListening = false;
+                _directError = null;
+                _relayState = RelayConnectionState.Disabled;
+                _relayMessage = null;
+                _lanActive = false;
+                _lanDevices = [];
+            }
+
+            if (options.AllowIncoming)
+            {
+                if (options.EnableDirectListener)
+                {
+                    StartDirectListener(options, cts.Token);
+                }
+
+                if (options.EnableLanDiscovery)
+                {
+                    StartLan(options, cts.Token);
+                }
+
+                if (options.EnableRelay &&
+                    EndpointParser.TryNormalizeRelayUrl(options.RelayUrl, out var relayUrl) &&
+                    relayUrl is not null)
+                {
+                    var loop = Task.Run(() => RelayLoopAsync(relayUrl, options, cts.Token), CancellationToken.None);
+                    lock (_gate)
+                    {
+                        _relayLoop = loop;
+                    }
+                }
+            }
+
+            var codeLoop = Task.Run(() => CodeRotationLoopAsync(cts.Token), CancellationToken.None);
+            lock (_gate)
+            {
+                _codeLoop = codeLoop;
+            }
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+
+        NotifyStateChanged();
+    }
+
+    public async Task StopAsync()
+    {
+        await _lifecycle.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await StopCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+    }
+
+    private async Task StopCoreAsync()
+    {
+        CancellationTokenSource? cts;
+        TcpListener? listener;
+        RelayClient? relayClient;
+        LanDiscoveryAnnouncer? announcer;
+        LanDiscoveryListener? lanListener;
+        Task?[] tasks;
+
+        lock (_gate)
+        {
+            cts = _cts;
+            _cts = null;
+            listener = _listener;
+            _listener = null;
+            relayClient = _relayClient;
+            _relayClient = null;
+            announcer = _announcer;
+            _announcer = null;
+            lanListener = _lanListener;
+            _lanListener = null;
+            tasks = [_acceptLoop, _relayLoop, _codeLoop, _lanLoop];
+            _acceptLoop = null;
+            _relayLoop = null;
+            _codeLoop = null;
+            _lanLoop = null;
+            _handshakeGate = null;
+
+            foreach (var session in _liveSessions.Values)
+            {
+                try
+                {
+                    session.Abort();
+                }
+                catch
+                {
+                    // ignored
+                }
+            }
+
+            _liveSessions.Clear();
+            _sessions.Clear();
+            _running = false;
+            _directListening = false;
+            _directError = null;
+            _relayState = RelayConnectionState.Disabled;
+            _relayMessage = null;
+            _lanActive = false;
+            _lanDevices = [];
+        }
+
+        try
+        {
+            cts?.Cancel();
+        }
+        catch
+        {
+            // ignored
+        }
+
+        try
+        {
+            listener?.Stop();
+        }
+        catch
+        {
+            // ignored
+        }
+
+        if (relayClient is not null)
+        {
+            try
+            {
+                await relayClient.DisposeAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+
+        if (announcer is not null)
+        {
+            try
+            {
+                await announcer.DisposeAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+
+        if (lanListener is not null)
+        {
+            try
+            {
+                await lanListener.DisposeAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+
+        try
+        {
+            var pending = tasks.Where(t => t is not null).Select(t => t!).ToArray();
+            if (pending.Length > 0)
+            {
+                await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(4)).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            // Tasks may have ended with cancellation or a disposed socket.
+        }
+
+        try
+        {
+            cts?.Dispose();
+        }
+        catch
+        {
+            // ignored
+        }
+
+        NotifyStateChanged();
+    }
+
+    /// <summary>Generates a fresh one-time code immediately (e.g. the Refresh button in the UI).</summary>
+    public string RotateCode()
+    {
+        RotateCodeInternal();
+        return CurrentCode;
+    }
+
+    /// <summary>Ends every active host session (used by the "End session" banner button).</summary>
+    public void DisconnectAllSessions()
+    {
+        foreach (var session in _liveSessions.Values)
+        {
+            try
+            {
+                session.Abort();
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+    }
+
+    private void RotateCodeInternal()
+    {
+        lock (_gate)
+        {
+            _code = OneTimeCode.Generate();
+            _codeExpiresAtUtc = DateTimeOffset.UtcNow + _options.CodeRotationInterval;
+        }
+
+        NotifyStateChanged();
+    }
+
+    private async Task CodeRotationLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            TimeSpan delay;
+            lock (_gate)
+            {
+                delay = _codeExpiresAtUtc - DateTimeOffset.UtcNow;
+            }
+
+            if (delay < TimeSpan.FromMilliseconds(200))
+            {
+                delay = TimeSpan.FromMilliseconds(200);
+            }
+            else if (delay > TimeSpan.FromSeconds(15))
+            {
+                delay = TimeSpan.FromSeconds(15);
+            }
+
+            try
+            {
+                await Task.Delay(delay, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            var rotated = false;
+            lock (_gate)
+            {
+                if (DateTimeOffset.UtcNow >= _codeExpiresAtUtc)
+                {
+                    _code = OneTimeCode.Generate();
+                    _codeExpiresAtUtc = DateTimeOffset.UtcNow + _options.CodeRotationInterval;
+                    rotated = true;
+                }
+            }
+
+            if (rotated)
+            {
+                NotifyStateChanged();
+            }
+        }
+    }
+
+    private void StartDirectListener(HostOptions options, CancellationToken ct)
+    {
+        try
+        {
+            var listener = new TcpListener(options.ListenAddress, options.DirectPort);
+            listener.Start();
+            var acceptLoop = Task.Run(() => AcceptLoopAsync(listener, ct), CancellationToken.None);
+            lock (_gate)
+            {
+                _listener = listener;
+                _acceptLoop = acceptLoop;
+                _directListening = true;
+                _directError = null;
+            }
+        }
+        catch (SocketException ex)
+        {
+            lock (_gate)
+            {
+                _directListening = false;
+                _directError = $"Direct port {options.DirectPort} is unavailable ({ex.SocketErrorCode}). Relay connections may still work.";
+            }
+        }
+    }
+
+    private async Task AcceptLoopAsync(TcpListener listener, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            TcpClient client;
+            try
+            {
+                client = await listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+            catch (SocketException)
+            {
+                if (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                try
+                {
+                    await Task.Delay(50, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+
+                continue;
+            }
+
+            var transport = TcpTransport.FromConnectedClient(client);
+            _ = Task.Run(() => HandleIncomingAsync(transport, ct), CancellationToken.None);
+        }
+    }
+
+    private void StartLan(HostOptions options, CancellationToken ct)
+    {
+        try
+        {
+            var listener = new LanDiscoveryListener(excludeDeviceId: options.DeviceId, udpPort: options.LanDiscoveryPort);
+            listener.Start();
+
+            LanDiscoveryAnnouncer? announcer = null;
+            if (options.EnableDirectListener)
+            {
+                announcer = new LanDiscoveryAnnouncer(
+                    options.DeviceId,
+                    options.DisplayName,
+                    options.DirectPort,
+                    options.Version,
+                    options.Platform,
+                    options.LanDiscoveryPort);
+                announcer.Start();
+            }
+
+            var lanLoop = Task.Run(() => LanPollLoopAsync(listener, ct), CancellationToken.None);
+            lock (_gate)
+            {
+                _lanListener = listener;
+                _announcer = announcer;
+                _lanActive = true;
+                _lanLoop = lanLoop;
+            }
+        }
+        catch (SocketException)
+        {
+            lock (_gate)
+            {
+                _lanActive = false;
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidOperationException)
+        {
+            lock (_gate)
+            {
+                _lanActive = false;
+            }
+        }
+    }
+
+    private async Task LanPollLoopAsync(LanDiscoveryListener listener, CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
+                var devices = listener.GetDevices().ToArray();
+                var changed = false;
+                lock (_gate)
+                {
+                    if (_cts is not null && !DevicesEqual(_lanDevices, devices))
+                    {
+                        _lanDevices = devices;
+                        changed = true;
+                    }
+                }
+
+                if (changed)
+                {
+                    NotifyStateChanged();
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopped.
+        }
+        catch
+        {
+            // Discovery polling must never crash the host.
+        }
+    }
+
+    private static bool DevicesEqual(DiscoveredDevice[] left, DiscoveredDevice[] right)
+    {
+        if (left.Length != right.Length)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < left.Length; i++)
+        {
+            if (left[i].DeviceId != right[i].DeviceId ||
+                !left[i].Address.Equals(right[i].Address) ||
+                left[i].DirectPort != right[i].DirectPort ||
+                left[i].Name != right[i].Name)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private async Task RelayLoopAsync(Uri relayUrl, HostOptions options, CancellationToken ct)
+    {
+        var attempt = 0;
+        while (!ct.IsCancellationRequested)
+        {
+            SetRelayState(RelayConnectionState.Connecting, attempt == 0 ? "Connecting to relay…" : "Reconnecting to relay…");
+
+            var client = new RelayClient(relayUrl, RelayClientRole.Host, options.DeviceId, options.DisplayName, options.Platform, options.Version);
+            var closed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            client.ConnectionClosed += reason => closed.TrySetResult(reason);
+            client.SessionOpened += transport => _ = Task.Run(() => HandleIncomingAsync(transport, ct), CancellationToken.None);
+
+            lock (_gate)
+            {
+                if (_cts is null)
+                {
+                    return;
+                }
+
+                _relayClient = client;
+            }
+
+            try
+            {
+                await client.ConnectAndRegisterAsync(ct).ConfigureAwait(false);
+            }
+            catch (RelayException ex)
+            {
+                lock (_gate)
+                {
+                    if (ReferenceEquals(_relayClient, client))
+                    {
+                        _relayClient = null;
+                    }
+                }
+
+                await SafeDisposeAsync(client).ConfigureAwait(false);
+
+                if (ct.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                if (ex.Code == SignalTypes.ErrIdTaken)
+                {
+                    SetRelayState(RelayConnectionState.Error, "This device ID is already online on the relay. Generate a new ID in Settings, or stop the other instance.");
+                    return;
+                }
+
+                if (ex.Code is SignalTypes.ErrInvalidRequest or SignalTypes.ErrInvalidMessage)
+                {
+                    SetRelayState(RelayConnectionState.Error, ex.Message);
+                    return;
+                }
+
+                attempt++;
+                SetRelayState(RelayConnectionState.Connecting, ex.Message);
+                if (!await DelayBackoffAsync(attempt, ct).ConfigureAwait(false))
+                {
+                    return;
+                }
+
+                continue;
+            }
+            catch (OperationCanceledException)
+            {
+                await SafeDisposeAsync(client).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception ex)
+            {
+                lock (_gate)
+                {
+                    if (ReferenceEquals(_relayClient, client))
+                    {
+                        _relayClient = null;
+                    }
+                }
+
+                await SafeDisposeAsync(client).ConfigureAwait(false);
+                if (ct.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                attempt++;
+                SetRelayState(RelayConnectionState.Connecting, $"Relay error: {ex.Message}");
+                if (!await DelayBackoffAsync(attempt, ct).ConfigureAwait(false))
+                {
+                    return;
+                }
+
+                continue;
+            }
+
+            // Registered successfully.
+            attempt = 0;
+            SetRelayState(RelayConnectionState.Online, "Connected");
+
+            var reason = await closed.Task.ConfigureAwait(false);
+            lock (_gate)
+            {
+                if (ReferenceEquals(_relayClient, client))
+                {
+                    _relayClient = null;
+                }
+            }
+
+            await SafeDisposeAsync(client).ConfigureAwait(false);
+
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            SetRelayState(RelayConnectionState.Connecting, $"Relay connection lost ({reason}). Reconnecting…");
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+    }
+
+    private static async Task<bool> DelayBackoffAsync(int attempt, CancellationToken ct)
+    {
+        var seconds = Math.Min(15, 2 + attempt * 2);
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(seconds), ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    private void SetRelayState(RelayConnectionState state, string? message)
+    {
+        var changed = false;
+        lock (_gate)
+        {
+            if (!_running)
+            {
+                return;
+            }
+
+            if (_relayState != state || _relayMessage != message)
+            {
+                _relayState = state;
+                _relayMessage = message;
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            NotifyStateChanged();
+        }
+    }
+
+    private async Task HandleIncomingAsync(ITransport transport, CancellationToken serviceToken)
+    {
+        var gate = _handshakeGate;
+        if (gate is null)
+        {
+            await SafeDisposeAsync(transport).ConfigureAwait(false);
+            return;
+        }
+
+        var acquired = false;
+        try
+        {
+            acquired = await gate.WaitAsync(0, CancellationToken.None).ConfigureAwait(false);
+            if (!acquired)
+            {
+                await SafeDisposeAsync(transport).ConfigureAwait(false);
+                return;
+            }
+
+            HostOptions options;
+            lock (_gate)
+            {
+                options = _options;
+            }
+
+            if (!_running || !options.AllowIncoming)
+            {
+                return;
+            }
+
+            var authOptions = new HostAuthOptions
+            {
+                AllowAttended = options.AllowAttended,
+                OneTimeCodeProvider = () => CurrentCode,
+                AllowUnattended = options.UnattendedVerifier is not null,
+                UnattendedVerifier = options.UnattendedVerifier,
+            };
+
+            var result = await SessionHandshake.AcceptAsHostAsync(
+                transport,
+                authOptions,
+                ApproveAsync,
+                serviceToken,
+                approvalTimeout: options.ApprovalTimeout).ConfigureAwait(false);
+
+            gate.Release();
+            acquired = false;
+
+            if (!result.Success || result.Session is null)
+            {
+                if (!string.IsNullOrEmpty(result.ErrorCode) &&
+                    result.ErrorCode is not (HandshakeErrors.ConnectionClosed or HandshakeErrors.Timeout))
+                {
+                    RecordHistory("incoming", result.ControllerName, transport.Kind, result.AuthMode, result.ErrorCode!, 0);
+                }
+
+                await SafeDisposeAsync(transport).ConfigureAwait(false);
+                return;
+            }
+
+            if (result.AuthMode == ControlTypes.AuthCode)
+            {
+                // A successful attended session consumes the current one-time code.
+                RotateCodeInternal();
+            }
+
+            await RunHostSessionAsync(transport, result.Session, result, options, serviceToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await SafeDisposeAsync(transport).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (acquired)
+            {
+                gate.Release();
+            }
+        }
+    }
+
+    private async Task RunHostSessionAsync(
+        ITransport transport,
+        SecureSession session,
+        HostHandshakeResult result,
+        HostOptions options,
+        CancellationToken serviceToken)
+    {
+        var id = Guid.NewGuid();
+        var info = new ActiveHostSession(id, result.ControllerName, result.AuthMode, transport.Kind, DateTimeOffset.UtcNow);
+        _sessions[id] = info;
+        _liveSessions[id] = session;
+        NotifyStateChanged();
+
+        var outcome = "completed";
+        var started = DateTimeOffset.UtcNow;
+        try
+        {
+            var runner = new HostSessionRunner(session, options, _capture, _input, _clipboard);
+            outcome = await runner.RunAsync(serviceToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            outcome = "error";
+            try
+            {
+                session.Abort();
+                await session.DisposeAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+        finally
+        {
+            _sessions.TryRemove(id, out _);
+            _liveSessions.TryRemove(id, out _);
+            var duration = (int)Math.Max(0, (DateTimeOffset.UtcNow - started).TotalSeconds);
+            RecordHistory("incoming", info.ControllerName, transport.Kind, info.AuthMode, outcome, duration);
+            NotifyStateChanged();
+        }
+    }
+
+    private async Task<bool> ApproveAsync(AuthContext context, CancellationToken cancellationToken)
+    {
+        var handler = ConsentRequested;
+        if (handler is null)
+        {
+            return false;
+        }
+
+        TimeSpan timeout;
+        lock (_gate)
+        {
+            timeout = _options.ApprovalTimeout;
+        }
+
+        var prompt = new ConsentPrompt(context, DateTimeOffset.UtcNow + timeout);
+        try
+        {
+            handler(prompt);
+        }
+        catch
+        {
+            return false;
+        }
+
+        // Cancellation (approval timeout or host stop) completes the prompt as denied and throws
+        // OperationCanceledException so the handshake reports approval_timeout correctly.
+        return await prompt.WaitForDecisionAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private void RecordHistory(string direction, string peerName, TransportKind kind, string authMode, string outcome, int durationSeconds)
+    {
+        var handler = HistoryRecorded;
+        if (handler is null)
+        {
+            return;
+        }
+
+        var entry = new SessionHistoryEntry
+        {
+            Direction = direction,
+            PeerName = string.IsNullOrWhiteSpace(peerName) ? "Unknown device" : peerName,
+            Mode = kind == TransportKind.Relay ? "relay" : "direct",
+            AuthMode = authMode,
+            Outcome = outcome,
+            DurationSeconds = durationSeconds,
+        };
+
+        try
+        {
+            handler(entry);
+        }
+        catch
+        {
+            // History listeners must not disrupt session cleanup.
+        }
+    }
+
+    private void NotifyStateChanged()
+    {
+        try
+        {
+            StateChanged?.Invoke();
+        }
+        catch
+        {
+            // UI listeners must not break the host loop.
+        }
+    }
+
+    private static async Task SafeDisposeAsync(IAsyncDisposable disposable)
+    {
+        try
+        {
+            await disposable.DisposeAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            // ignored
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopAsync().ConfigureAwait(false);
+    }
+}
