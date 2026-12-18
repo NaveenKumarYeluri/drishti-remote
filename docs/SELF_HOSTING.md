@@ -1,0 +1,158 @@
+# Self-hosting the relay server
+
+Drishti Remote works without a server on a LAN (direct TCP + discovery). For connections across networks you run your own relay/rendezvous server. It is stateless, lightweight, and never sees decrypted session content.
+
+## Requirements
+
+- A Linux or Windows host with Docker, or the .NET 10 runtime if you run a published binary.
+- An inbound TCP port for WebSockets: `47800` by default.
+- For internet use, a DNS name and TLS certificate. Use `wss://` in the app.
+
+Resource target: ~30–80 MB RAM idle for the relay process. There is no database.
+
+## Option A: Docker Compose (recommended)
+
+From the repository root:
+
+```bash
+docker compose up -d --build
+docker compose logs -f
+```
+
+This builds `drishti-relay:0.1.0`, publishes port `47800`, and restarts the container unless stopped.
+
+Test it:
+
+```bash
+curl http://127.0.0.1:47800/healthz
+```
+
+Point the app's **Relay URL** at `ws://<server-ip>:47800` for a plain HTTP test.
+
+To update:
+
+```bash
+git pull
+docker compose build --pull
+docker compose up -d
+```
+
+## Option B: single binary
+
+Publish a self-contained server on any machine with the .NET 10 SDK:
+
+```bash
+dotnet publish src/DrishtiRemote.Server/DrishtiRemote.Server.csproj \
+  -c Release -r linux-x64 --self-contained true -o publish/server
+./publish/server/DrishtiRemote.Server
+```
+
+For Windows use `-r win-x64` and run `publish\server\DrishtiRemote.Server.exe`. Prebuilt archives are attached to GitHub releases.
+
+Configuration:
+
+- `DRISHTI_URLS` (or ASP.NET Core `urls`) controls the listen address. Default: `http://0.0.0.0:47800`.
+- `ASPNETCORE_URLS` is also honored by the runtime.
+- The app's Relay URL is separate: set it in Drishti Remote → Settings → Relay URL.
+
+Example systemd unit (`/etc/systemd/system/drishti-relay.service`):
+
+```ini
+[Unit]
+Description=Drishti Remote relay server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=drishti
+WorkingDirectory=/opt/drishti-relay
+Environment=DRISHTI_URLS=http://127.0.0.1:47800
+ExecStart=/opt/drishti-relay/DrishtiRemote.Server
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Then `systemctl enable --now drishti-relay`. Binding to `127.0.0.1` is intentional when a reverse proxy terminates TLS.
+
+## TLS with a reverse proxy
+
+Use a reverse proxy for HTTPS/WSS. Caddy is the simplest option; an example is in [`deploy/Caddyfile.example`](../deploy/Caddyfile.example):
+
+```caddyfile
+relay.example.com {
+    reverse_proxy 127.0.0.1:47800
+}
+```
+
+Caddy obtains certificates automatically and proxies WebSockets. Nginx needs explicit upgrade headers:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name relay.example.com;
+
+    # ssl_certificate / ssl_certificate_key ...
+
+    location / {
+        proxy_pass http://127.0.0.1:47800;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 3600s;
+    }
+}
+```
+
+Set the app's Relay URL to `wss://relay.example.com`.
+
+## Firewall and network
+
+- Allow inbound TCP `47800` (or `443` when using a TLS proxy) on the relay host.
+- The relay needs outbound internet only for updates/telemetry-free package pulls; it does not call out at runtime.
+- Hosts and controllers need outbound access to the relay URL. They do **not** need inbound ports when using the relay.
+- For direct connections instead, allow inbound TCP on the host's direct port (default `47821`) and share `host:port`.
+
+## Endpoints
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /` | Static landing page |
+| `GET /healthz` | JSON status with online host and active session counts |
+| `GET /api/info` | Server name, version, protocol version, counts |
+| `WS /ws/host` | Host registration and session frames |
+| `WS /ws/control` | Controller connect requests and session frames |
+
+## Scaling and limits
+
+A single process handles many hosts and sessions; it keeps only WebSocket state. Current server limits:
+
+- 8 active sessions per host.
+- 30 pending controller connects per minute per host.
+- 16 MiB maximum WebSocket message; 2 MiB maximum base64 text relay payload.
+- 20-second WebSocket keep-alive.
+
+For large deployments, run multiple relay instances behind a load balancer with sticky sessions, or run per-region relays and configure different Relay URLs per client. There is no shared state between instances yet.
+
+## Troubleshooting
+
+- **App shows "Relay error"** — confirm `curl /healthz` works on the server, the URL uses `ws://` or `wss://`, and no proxy strips the `Upgrade` header.
+- **"That device ID is already online"** — the host is registered twice (two app instances or a stale connection). Stop the duplicate or generate a new device ID in Settings.
+- **`connect_failed: offline`** — the host is not connected to the same relay or its relay URL differs.
+- **`host_busy`** — the host already has 8 sessions.
+- **`rate_limited`** — too many connect attempts in a minute; wait and retry.
+- **TLS issues** — browsers/apps reject self-signed certificates. Use a trusted certificate or a private CA installed on both machines.
+
+## Security notes
+
+- The relay is intentionally outside the trust boundary for session content. SRP-6a and AES-256-GCM run end-to-end between host and controller.
+- Still treat the relay host as security-sensitive: keep it patched, restrict SSH/admin access, and do not log request bodies.
+- The server does not require accounts or store session data. Anyone who knows a host's 9-digit ID can attempt a connection, but must pass SRP and (for attended sessions) obtain approval on the host.
+- Prefer `wss://` on untrusted networks so metadata and connection contents are protected in transit as well.

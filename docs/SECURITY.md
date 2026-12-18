@@ -1,0 +1,78 @@
+# Security
+
+Drishti Remote is an early-preview remote-access tool. The design uses modern, standard cryptography and keeps the relay outside the trust boundary for session content, but **the code has not had an independent security audit**. Do not rely on it as the only control protecting highly sensitive systems.
+
+## Reporting a vulnerability
+
+Please use **GitHub private security advisories** on `https://github.com/NaveenKumarYeluri/drishti-remote` ("Security" → "Report a vulnerability"). Do not open a public issue for an unpatched vulnerability.
+
+Include:
+
+- affected version/commit,
+- steps to reproduce or a proof of concept,
+- impact and any suggested fix.
+
+You will get an acknowledgement as soon as possible. Please allow time for a fix and coordinated disclosure before publishing details.
+
+## Supported versions
+
+Only the latest release and `main` are supported with security fixes during the preview period.
+
+## Threat model
+
+### Protected against
+
+- **Passive or active relay operators** trying to read or modify session traffic. The relay sees only SRP public values, a controller display name, session IDs, and opaque AES-GCM ciphertext.
+- **Offline password guessing from disk** for unattended access. Only a random salt and SRP verifier are stored; the password is never persisted.
+- **Replay, reordering, truncation, and tampering** of session packets. AES-256-GCM uses per-direction counters and implicit nonces; a mismatch closes the session.
+- **Unauthorized attended sessions.** A controller must know the current 8-character one-time code and the host user must explicitly approve the request.
+- **Code reuse after a session.** The one-time code rotates every 5 minutes and after each successful attended session.
+- **Wrong-host / man-in-the-middle during the handshake.** SRP mutual proofs (M1/M2) authenticate both sides; the controller verifies the host's M2 before trusting the session.
+
+### Not protected against
+
+- **A compromised host or controller endpoint.** Malware, keyloggers, screen capture by other software, or an attacker with the user's OS session can observe or control everything.
+- **A malicious host user** who approves a connection and then misuses it. Remote access is inherently consensual control.
+- **Denial of service.** The relay has basic rate limits and size caps, but is not hardened against volumetric attacks. Put it behind a provider with DDoS protection if exposed publicly.
+- **Traffic analysis.** The relay and network observers can see connection metadata (device IDs, timing, sizes), even though content is encrypted. Use `wss://` to protect metadata in transit.
+- **Weak unattended passwords.** SRP slows online guessing but a weak password can still be brute-forced. Use a long, unique password and enable unattended access only when necessary.
+- **UAC / secure desktop interaction.** Windows blocks input injection into UAC prompts and some secure desktops; elevation flows are not supported yet.
+- **Compromised dependencies or build pipeline.** The project builds from public sources in GitHub Actions, but supply-chain hardening (pinned actions by SHA, reproducible builds, code signing) is not complete.
+
+## Cryptographic design
+
+| Purpose | Primitive |
+|---|---|
+| Password-authenticated key exchange | SRP-6a, RFC 3526 2048-bit MODP group 14, SHA-256, identity `"drishti"` |
+| Session key derivation | HKDF-SHA256 with distinct `drishti/c2h/v1` and `drishti/h2c/v1` info strings |
+| Record encryption | AES-256-GCM, 16-byte tag, implicit nonce `00000000 || counter64_be`, separate keys/counters per direction |
+| One-time codes | 8 chars from a 32-char unambiguous alphabet (40 bits), 5-minute rotation |
+| Unattended verifier | SRP verifier `v = g^x mod N` with random 16-byte salt, stored in `settings.json` |
+| Randomness | `System.Security.Cryptography.RandomNumberGenerator` |
+
+The handshake is identical for direct and relayed sessions. Pre-handshake text frames are plaintext but contain no secret material; everything after `ok` is sealed.
+
+## Operational recommendations
+
+- Keep Windows and Drishti Remote updated.
+- Use the relay only over `wss://` outside your LAN.
+- Require approval for attended sessions and review the controller name and route before allowing.
+- Enable unattended access only on machines you physically control, with a long unique password, disk encryption, and automatic lock.
+- Restrict who can reach the relay port (firewall, VPN, or TLS reverse proxy).
+- Review **Sessions** history for unexpected incoming connections.
+- Rotate the device ID (Settings → Generate new ID) if it has been shared too widely.
+- Do not run the app as administrator unless required; input injection runs at the integrity level of the process, so elevated apps may ignore remote input.
+
+## Known limitations
+
+- No independent audit or formal verification.
+- No perfect forward secrecy for stored unattended verifiers beyond the per-session ephemeral SRP exchange; compromise of the verifier plus an active session could enable offline guessing.
+- Direct UDP hole punching and WebRTC transports are not implemented; across networks, traffic goes through the relay.
+- The relay has no account system or per-user authorization; access control is the device ID + SRP + host approval model.
+- Session recording, file transfer, and audio are not implemented.
+
+## Dependency and disclosure policy
+
+- Dependencies are pinned in project files and restored from NuGet during CI.
+- Security fixes are released as patch versions with notes in the GitHub release.
+- The project aims to follow coordinated disclosure and will credit reporters unless they prefer to remain anonymous.

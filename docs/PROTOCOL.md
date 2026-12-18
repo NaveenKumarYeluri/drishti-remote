@@ -1,0 +1,212 @@
+# Protocol (version 1)
+
+This document describes the Drishti Remote wire protocol as implemented in `DrishtiRemote.Core`. It is the reference for future Linux/Android clients and for reviewing security behavior.
+
+## Conventions
+
+- **Text frames** are UTF-8 JSON objects with camelCase property names. Null properties are omitted.
+- **Binary frames** carry session packets. All integer fields inside binary structures are little-endian unless explicitly stated.
+- **Base64** is standard base64 with padding.
+- All handshake and control message names are case-sensitive.
+- Session protocol version: **1**.
+- Limits: direct TCP frame ≤ 16 MiB, relay WebSocket message ≤ 16 MiB, base64 relay text ≤ 2 MiB, plaintext session packet ≤ 16 MiB, video dimensions ≤ 32768.
+
+## Direct TCP transport
+
+Direct and LAN connections use a length-prefixed TCP stream on the host's direct port (default **47821**). Every frame is:
+
+| Field | Size | Description |
+|---|---|---|
+| kind | 1 byte | `1` = UTF-8 text (handshake/signaling), `2` = binary (sealed session packet) |
+| length | 4 bytes | Payload length, unsigned big-endian |
+| payload | `length` bytes | Frame content |
+
+The TCP stream is ordered and reliable. Before the handshake completes, text frames are plaintext SRP messages; they contain no secret. After `ok`, all session content is sent in binary frames containing AES-GCM ciphertext.
+
+## Relay transport
+
+The relay uses two WebSocket endpoints on the server (default HTTP/WS port **47800**):
+
+- `/ws/host` — a persistent connection per hosting app.
+- `/ws/control` — a persistent connection per controlling app.
+
+JSON text messages use the `SignalMessage` envelope (`type` plus optional fields).
+
+### Host registration
+
+1. Host connects to `/ws/host` and sends:
+
+```json
+{ "type": "register", "deviceId": "123456789", "name": "Office PC", "platform": "windows", "version": "0.1.0" }
+```
+
+2. Server replies `registered` (with `deviceId`, `serverName`, `protocolVersion`) or `register_failed` with a code (`id_taken`, `invalid_request`, `message_too_large`, …).
+3. Host keeps the socket open, receives `incoming` offers, `relay` text messages, `peer_left` notifications, and `error` messages.
+
+### Controller connect
+
+1. Controller connects to `/ws/control` and sends:
+
+```json
+{ "type": "connect", "targetId": "123456789", "requestId": "<client-generated id>", "controllerName": "Alice" }
+```
+
+2. Server replies either:
+   - `session_created` with `requestId`, `sessionId` (32 hex chars), `hostName`; or
+   - `connect_failed` with `requestId`, `code`, `message`. Codes include `offline`, `host_busy`, `host_unreachable`, `rate_limited`, `server_busy`, `invalid_request`, `message_too_large`.
+3. On success the server also sends the host an `incoming` message with `sessionId` and `controllerName`. Both sides now begin the end-to-end handshake over the relay session.
+
+### Session frames over the relay
+
+Once paired, each side sends:
+
+- **Text handshake:** `{ "type": "relay", "sessionId": "<id>", "data": "<base64 of the text frame>" }`. The server forwards it to the peer as `{ "type": "relay", "sessionId": "...", "from": "host"|"controller", "data": "..." }`.
+- **Binary session packets:** `[16-byte session GUID][opaque sealed packet]`. The server routes by GUID and forwards the bytes unchanged. The GUID is the session ID (`Guid.ToString("N")` on the text channel, 16 raw bytes in binary).
+- **Close:** `{ "type": "close_session", "sessionId": "..." }`; the peer receives `peer_left` with `sessionId` and `reason`.
+
+The server only forwards between the two sockets registered for that session GUID. Frames for unknown sessions or from unpaired sockets are rejected. Limits: 8 active sessions per host, 30 pending connects per minute per host.
+
+## End-to-end handshake (SRP-6a)
+
+The same handshake runs over direct TCP and relayed sessions. `I` is the SRP identity `"drishti"`. The secret is either the current 8-character one-time code (normalized, case-insensitive, dashes/spaces ignored) or the unattended password.
+
+### 1. Controller → host: `hello`
+
+```json
+{ "t": "hello", "v": 1, "auth": "code", "name": "Controller name" }
+```
+
+- `auth` is `"code"` (attended) or `"password"` (unattended).
+- `name` is trimmed to 64 characters; empty becomes `"Controller"`.
+
+### 2. Host → controller: `challenge`
+
+```json
+{ "t": "challenge", "salt": "<base64 16 bytes>", "b": "<base64 256-byte SRP B>" }
+```
+
+For attended sessions the host derives a fresh verifier from the current one-time code with a fresh random salt. For unattended sessions it uses the stored salt/verifier.
+
+If the host is not accepting connections, or unattended access is disabled, it sends:
+
+```json
+{ "t": "error", "code": "connections_disabled" | "unattended_disabled", "message": "..." }
+```
+
+### 3. Controller → host: `proof`
+
+```json
+{ "t": "proof", "a": "<base64 256-byte SRP A>", "m1": "<base64 32-byte M1>" }
+```
+
+The host verifies M1. On failure it sends `{ "t": "error", "code": "auth_failed", ... }` and closes.
+
+### 4. Host → controller: `ok`
+
+```json
+{ "t": "ok", "m2": "<base64 32-byte M2>" }
+```
+
+The controller verifies M2. Both sides derive session keys and immediately switch to encrypted session packets.
+
+### SRP parameters
+
+- Group: RFC 3526 2048-bit MODP (group 14), generator `g = 2`, SHA-256.
+- `k = SHA256(N | PAD(g))`
+- `x = SHA256(salt | SHA256(I | ":" | P))`
+- `v = g^x mod N`
+- `A = g^a`, `B = k·v + g^b`
+- `u = SHA256(PAD(A) | PAD(B))`
+- `S = (B − k·g^x)^(a + u·x) mod N` (controller side; host computes the matching value)
+- `K = SHA256(PAD(S))`
+- `M1 = SHA256((SHA256(N) XOR SHA256(g)) | SHA256(I) | salt | PAD(A) | PAD(B) | K)`
+- `M2 = SHA256(PAD(A) | M1 | K)`
+- Directional AES-256 keys: `HKDF-SHA256(ikm=K, info="drishti/c2h/v1")` (controller→host) and `info="drishti/h2c/v1"` (host→controller).
+
+The one-time code is 8 characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (40 bits), displayed as `XXXX-XXXX`, rotated every 5 minutes and after each successful attended session.
+
+## Secure session packets
+
+Each binary frame payload is the AES-256-GCM encryption of:
+
+```
+[ kind:1 ][ payload ]
+```
+
+with a 16-byte authentication tag appended. Nonces are implicit and must match exactly:
+
+```
+nonce = 4 zero bytes || 8-byte big-endian send counter
+```
+
+Each direction has its own key and counter starting at 0. Frames must be delivered in order; a counter mismatch, tamper, or truncation raises a `CryptographicException` and closes the session. There is no separate nonce on the wire.
+
+### Packet kind 1 — video frame
+
+Payload layout (little-endian):
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | width (int32, > 0) |
+| 4 | 4 | height (int32, > 0) |
+| 8 | 4 | display x (int32) |
+| 12 | 4 | display y (int32) |
+| 16 | 1 | format (`0` = JPEG) |
+| 17 | 4 | frame id (int32) |
+| 21 | 8 | timestamp milliseconds (int64) |
+| 29 | … | JPEG bytes |
+
+### Packet kind 2 — control
+
+UTF-8 JSON `ControlMessage`, camelCase, nulls omitted.
+
+### Packet kind 3 — clipboard text
+
+UTF-8 plain text. Limited to the plaintext packet maximum.
+
+## Control messages
+
+Controller → host:
+
+| `type` | Fields | Meaning |
+|---|---|---|
+| `hello` | `name`, `version`, `platform` | Start the session; host replies with `session_info` |
+| `select_display` | `display` (index) | Switch captured monitor |
+| `set_stream` | `quality` 30–95, `maxFps` 5–30, `scale` 0.25–1.0, `paused?` | Change stream settings |
+| `mouse_move` | `nx`, `ny` (0..1 normalized to the display) | Move pointer |
+| `mouse_button` | `button` (`left`/`right`/`middle`), `down`, `nx?`, `ny?` | Press/release; coordinates optional |
+| `mouse_wheel` | `delta` (multiples of 120) | Scroll |
+| `key` | `vk` (Windows VK), `down`, `extended` | Key press/release |
+| `text` | `text` | Unicode text input |
+| `clipboard_get` | — | Request the host clipboard |
+| `clipboard_set` | `text` | Set the host clipboard |
+| `ping` | `id` | Latency probe |
+| `disconnect` | — | End the session |
+
+Host → controller:
+
+| `type` | Fields | Meaning |
+|---|---|---|
+| `session_info` | `hostName`, `platform`, `version`, `displays[]`, `supportsClipboard`, `viewOnly`, `protocolVersion` | Session metadata; video starts after this |
+| `accepted` | `viewOnly` | Approval succeeded (sent before `session_info`) |
+| `rejected` | `reason` | Approval denied/timed out (`rejected`, `approval_timeout`) |
+| `pong` | `id`, `hostTimeMs` | Latency response |
+| `clipboard` | `text` | Clipboard contents |
+| `notice` | `message`, `level?` | Transient UI notice |
+| `error` | `code`, `message` | Fatal or recoverable error |
+
+`session_info.displays[]` entries: `{ index, name, x, y, width, height, primary }`.
+
+## Timing and failure behavior
+
+- SRP handshake timeout: 20 seconds (host and controller).
+- Host approval timeout: 60 seconds in the app (the handshake layer defaults to 90 seconds); denial or timeout sends encrypted `rejected` with `reason` = `rejected` / `approval_timeout`.
+- Controller waits up to the approval timeout for `accepted`.
+- Relay reconnect uses exponential backoff and reports state on the Home page.
+- Invalid messages, oversized frames, failed decryption, or unexpected packets close the session; history records a failure reason.
+
+## Handshake error codes
+
+`invalid_request`, `version_unsupported`, `connections_disabled`, `unattended_disabled`, `auth_failed`, `rejected`, `approval_timeout`, `timeout`, `protocol_error`, `connection_closed`, `missing_credentials`.
+
+User-facing text is centralized in `HandshakeErrors.ToUserMessage`.

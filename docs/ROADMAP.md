@@ -1,0 +1,73 @@
+# Roadmap
+
+Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and tests work end-to-end. The roadmap below tracks what is done and what comes next.
+
+## Done
+
+### Core security and protocol
+- SRP-6a (RFC 3526 group 14, SHA-256) client/host sessions and stored verifiers.
+- AES-256-GCM `SecureChannel` with directional HKDF keys and counter nonces.
+- One-time codes (40 bits, 5-minute rotation + rotate after use).
+- Control message DTO/serializer, video frame codec, session packet codec.
+- Host and controller handshakes with mutual proofs, approval flow, and user-facing errors.
+- Direct TCP transport with length-prefixed text/binary framing.
+- WebSocket relay client and relay session transport.
+
+### Relay server
+- ASP.NET Core minimal API with `/ws/host`, `/ws/control`, `/healthz`, `/api/info`, landing page.
+- Host registration by 9-digit ID, controller connect pairing, text and binary forwarding keyed by session GUID.
+- Authorization: rejects relay attempts from unpaired sockets; size and rate limits.
+- Docker, docker-compose, and Caddy example.
+
+### LAN and Windows platform
+- UDP LAN discovery announcer/listener (broadcast + multicast, port 47825).
+- GDI `BitBlt` capture with cursor compositing, monitor enumeration, frame hashing to skip unchanged frames, resize, SkiaSharp JPEG encoding.
+- `SendInput` mouse, wheel, virtual keys with scan codes, extended keys, and Unicode text.
+- Win32 clipboard get/set with retries.
+- Start with Windows via current-user `Run` registry key.
+
+### Host/controller services (Core)
+- `HostService`: direct listener, LAN discovery, relay loop with backoff, OTP rotation, consent prompts, active sessions, history events, unattended handling.
+- `ControllerService`: direct/relay connect, handshake, hello/session_info, frame/control/clipboard events, typed send helpers.
+- Persistent settings, saved devices, history, stored unattended verifier.
+
+### Avalonia desktop app
+- Fluent theme with custom dark/light palettes, sidebar shell, five pages.
+- This PC: formatted device ID, rotating security code, copy/rotate, relay/direct/LAN chips, accept toggle, unattended status, active sessions, nearby LAN devices.
+- Connect: relay vs direct, code vs password, validation, saved devices, Enter to connect.
+- Sessions: history with direction, mode, auth, outcome, duration.
+- Settings: names, regenerate device ID, hosting toggles, relay URL + port validation, stream default sliders, theme, Start with Windows, unattended password set/remove.
+- Consent dialog with 60-second countdown and Deny default.
+- Viewer window: background JPEG decode with frame coalescing, live stats, presets, display selection, clipboard sync, text/keyboard/mouse input, fullscreen, disconnect and ended overlays.
+- About page with license and repository link.
+
+### Tests and tooling
+- xUnit coverage: SRP, OTP, SecureChannel, codecs, TCP transport, handshake, relay server, relay client, LAN discovery, endpoint parsing, settings, Windows input, and host/controller integration with fake platform services.
+- Resource-capped `scripts/build.ps1`.
+- GitHub Actions CI (Windows build + tests, server Docker image + health smoke test) and release workflow (app zip, server win/linux archives, GitHub release).
+
+## Next (post-preview priorities)
+
+1. **Interactive self-test matrix** on multiple Windows 10/11 machines and display scaling setups (100–200% DPI, multi-monitor, mixed monitors).
+2. **App-side automated tests** for view models and `VirtualKeys` mapping.
+3. **UX polish**: clearer first-run guidance, inline host approval window activation (flash/foreground), connection quality indicator, copy log/diagnostics.
+4. **Hardening**: pin GitHub Actions by commit SHA, code-sign the Windows app, dependency review, fuzzing of parsers and relay server, and an external security audit.
+5. **Networking**: UDP hole punching for direct P2P across NATs, relay fallback ordering, IPv6 support, configurable relay URL per saved device, HTTP proxy support.
+6. **Windows service / unattended mode**: run without an interactive desktop session (session 0 capture limitations), auto-start as a service, UAC elevation support.
+7. **Multi-platform**: Linux host/controller (X11/Wayland + uinput/Portal), Android client, shared UI core.
+
+## Later / ideas
+
+- File transfer and drag-and-drop.
+- Audio forwarding.
+- Chat and session recording.
+- Address book and groups, custom device names for saved devices.
+- H.264/AV1/hardware encoding and WebRTC transport.
+- Clipboard image/file support (currently text only).
+- Multiple simultaneous viewers on one host (view-only mode), controller-to-controller sessions.
+- Custom themes and localization.
+- SPAKE2/Noise upgrade path and post-quantum key exchange exploration.
+
+## How items get prioritized
+
+Security and correctness first (audit issues, crypto, relay authorization). Then real-world connectivity (NAT traversal, stability, reconnect). Then feature breadth (file transfer, audio, Linux/Android). Small, well-tested commits with conventional messages keep each step reviewable.
