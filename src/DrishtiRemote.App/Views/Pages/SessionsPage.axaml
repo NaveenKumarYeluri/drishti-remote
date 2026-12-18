@@ -1,0 +1,57 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="DrishtiRemote.App.Views.Pages.SessionsPage"
+             Foreground="{DynamicResource TextPrimaryBrush}">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="30,26,30,30" Spacing="18" MaxWidth="1000">
+
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+        <StackPanel Spacing="4">
+          <TextBlock Text="Sessions" Classes="h1" />
+          <TextBlock Text="A history of connections you hosted and joined on this PC. Newest sessions appear first." Classes="subtitle" />
+        </StackPanel>
+        <Button Grid.Column="1" Classes="secondary" Content="Clear history" Command="{Binding ClearCommand}"
+                VerticalAlignment="Center" />
+      </Grid>
+
+      <Border Classes="card" IsVisible="{Binding IsEmpty}" Padding="28">
+        <StackPanel Spacing="8" HorizontalAlignment="Center" Margin="0,26">
+          <TextBlock Text="&#xE81C;" Classes="glyph" FontSize="34" HorizontalAlignment="Center"
+                     Foreground="{DynamicResource TextMutedBrush}" />
+          <TextBlock Text="No sessions yet" Classes="h2" HorizontalAlignment="Center" />
+          <TextBlock Text="Connections you accept on this PC or start from Connect will be listed here with their outcome and duration."
+                     Classes="caption" HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="440" />
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card" Padding="8,6" IsVisible="{Binding HasItems}">
+        <ItemsControl ItemsSource="{Binding Items}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Border Padding="12,12" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,0,1">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="14">
+                  <Border Width="38" Height="38" CornerRadius="10" Background="{DynamicResource SurfaceAltBrush}" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Glyph}" Classes="glyph" FontSize="16" Foreground="{DynamicResource TextSecondaryBrush}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Border>
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="{Binding PeerName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding DetailLine}" Classes="caption" />
+                  </StackPanel>
+                  <Border Grid.Column="2" Classes="chip" Classes.online="{Binding IsSuccess}" Classes.error="{Binding IsFailure}" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding OutcomeLabel}" />
+                  </Border>
+                  <StackPanel Grid.Column="3" VerticalAlignment="Center" Spacing="2" MinWidth="82">
+                    <TextBlock Text="{Binding WhenText}" Classes="caption" HorizontalAlignment="Right" />
+                    <TextBlock Text="{Binding DurationText}" Classes="caption" HorizontalAlignment="Right" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Border>
+
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

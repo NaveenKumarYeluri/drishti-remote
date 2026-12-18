@@ -1,0 +1,404 @@
+using DrishtiRemote.Core.Net;
+using DrishtiRemote.Core.Storage;
+using DrishtiRemote.Platform.Windows;
+
+namespace DrishtiRemote.App.ViewModels;
+
+public sealed class SettingsViewModel : ObservableObject
+{
+    private readonly Func<AppSettings> _getSettings;
+    private readonly Func<Task> _applyAsync;
+    private readonly Action _saveOnly;
+
+    private bool _appliedStartWithWindows;
+
+    private string _deviceId = string.Empty;
+    private string _displayName = string.Empty;
+    private string _controllerName = string.Empty;
+    private string _relayUrl = string.Empty;
+    private string _directPortText = string.Empty;
+    private bool _allowIncoming = true;
+    private bool _allowAttended = true;
+    private bool _enableRelay = true;
+    private bool _enableDirectListener = true;
+    private bool _enableLanDiscovery = true;
+    private double _quality = 72;
+    private double _maxFps = 18;
+    private double _scalePercent = 100;
+    private string _selectedTheme = "Dark";
+    private bool _startWithWindows;
+    private bool _unattendedEnabled;
+    private string _newPassword = string.Empty;
+    private string _confirmPassword = string.Empty;
+    private string _statusMessage = string.Empty;
+    private bool _isStatusSuccess;
+    private bool _isStatusError;
+
+    public SettingsViewModel(Func<AppSettings> getSettings, Func<Task> applyAsync, Action saveOnly)
+    {
+        _getSettings = getSettings;
+        _applyAsync = applyAsync;
+        _saveOnly = saveOnly;
+
+        SaveCommand = new AsyncRelayCommand(SaveAsync, onError: ex => SetStatus($"Could not save settings: {ex.Message}", error: true));
+        SetPasswordCommand = new AsyncRelayCommand(SetPasswordAsync, onError: ex => SetStatus($"Could not update unattended access: {ex.Message}", error: true));
+        RemovePasswordCommand = new AsyncRelayCommand(RemovePasswordAsync, onError: ex => SetStatus($"Could not disable unattended access: {ex.Message}", error: true));
+        RegenerateDeviceIdCommand = new AsyncRelayCommand(RegenerateDeviceIdAsync, onError: ex => SetStatus($"Could not generate a new ID: {ex.Message}", error: true));
+
+        LoadFromSettings();
+    }
+
+    public AsyncRelayCommand SaveCommand { get; }
+    public AsyncRelayCommand SetPasswordCommand { get; }
+    public AsyncRelayCommand RemovePasswordCommand { get; }
+    public AsyncRelayCommand RegenerateDeviceIdCommand { get; }
+
+    public IReadOnlyList<string> Themes { get; } = ["Dark", "Light", "System"];
+
+    public string DeviceId
+    {
+        get => _deviceId;
+        private set
+        {
+            if (SetProperty(ref _deviceId, value))
+            {
+                OnPropertyChanged(nameof(FormattedDeviceId));
+            }
+        }
+    }
+
+    public string FormattedDeviceId => DeviceId.Length == 9
+        ? $"{DeviceId[..3]} {DeviceId[3..6]} {DeviceId[6..]}"
+        : DeviceId;
+
+    public string DisplayName
+    {
+        get => _displayName;
+        set => SetProperty(ref _displayName, value);
+    }
+
+    public string ControllerName
+    {
+        get => _controllerName;
+        set => SetProperty(ref _controllerName, value);
+    }
+
+    public string RelayUrl
+    {
+        get => _relayUrl;
+        set => SetProperty(ref _relayUrl, value);
+    }
+
+    public string DirectPortText
+    {
+        get => _directPortText;
+        set => SetProperty(ref _directPortText, value);
+    }
+
+    public bool AllowIncoming
+    {
+        get => _allowIncoming;
+        set => SetProperty(ref _allowIncoming, value);
+    }
+
+    public bool AllowAttended
+    {
+        get => _allowAttended;
+        set => SetProperty(ref _allowAttended, value);
+    }
+
+    public bool EnableRelay
+    {
+        get => _enableRelay;
+        set => SetProperty(ref _enableRelay, value);
+    }
+
+    public bool EnableDirectListener
+    {
+        get => _enableDirectListener;
+        set => SetProperty(ref _enableDirectListener, value);
+    }
+
+    public bool EnableLanDiscovery
+    {
+        get => _enableLanDiscovery;
+        set => SetProperty(ref _enableLanDiscovery, value);
+    }
+
+    public double Quality
+    {
+        get => _quality;
+        set
+        {
+            if (SetProperty(ref _quality, value))
+            {
+                OnPropertyChanged(nameof(QualityLabel));
+            }
+        }
+    }
+
+    public string QualityLabel => $"{Math.Round(Quality):0}";
+
+    public double MaxFps
+    {
+        get => _maxFps;
+        set
+        {
+            if (SetProperty(ref _maxFps, value))
+            {
+                OnPropertyChanged(nameof(MaxFpsLabel));
+            }
+        }
+    }
+
+    public string MaxFpsLabel => $"{Math.Round(MaxFps):0} fps";
+
+    public double ScalePercent
+    {
+        get => _scalePercent;
+        set
+        {
+            if (SetProperty(ref _scalePercent, value))
+            {
+                OnPropertyChanged(nameof(ScaleLabel));
+            }
+        }
+    }
+
+    public string ScaleLabel => $"{Math.Round(ScalePercent):0}%";
+
+    public string SelectedTheme
+    {
+        get => _selectedTheme;
+        set => SetProperty(ref _selectedTheme, value);
+    }
+
+    public bool StartWithWindows
+    {
+        get => _startWithWindows;
+        set => SetProperty(ref _startWithWindows, value);
+    }
+
+    public bool UnattendedEnabled
+    {
+        get => _unattendedEnabled;
+        private set
+        {
+            if (SetProperty(ref _unattendedEnabled, value))
+            {
+                OnPropertyChanged(nameof(UnattendedStatusText));
+            }
+        }
+    }
+
+    public string UnattendedStatusText => UnattendedEnabled
+        ? "Unattended access is ON. Anyone with the saved password can connect without approval."
+        : "Unattended access is OFF. Every connection requires the one-time code and your approval.";
+
+    public string NewPassword
+    {
+        get => _newPassword;
+        set => SetProperty(ref _newPassword, value);
+    }
+
+    public string ConfirmPassword
+    {
+        get => _confirmPassword;
+        set => SetProperty(ref _confirmPassword, value);
+    }
+
+    public string StatusMessage
+    {
+        get => _statusMessage;
+        private set
+        {
+            if (SetProperty(ref _statusMessage, value))
+            {
+                OnPropertyChanged(nameof(HasStatus));
+            }
+        }
+    }
+
+    public bool HasStatus => !string.IsNullOrEmpty(StatusMessage);
+
+    public bool IsStatusSuccess
+    {
+        get => _isStatusSuccess;
+        private set => SetProperty(ref _isStatusSuccess, value);
+    }
+
+    public bool IsStatusError
+    {
+        get => _isStatusError;
+        private set => SetProperty(ref _isStatusError, value);
+    }
+
+    /// <summary>Reloads all fields from the current settings (e.g. after the host was toggled from Home).</summary>
+    public void LoadFromSettings()
+    {
+        var s = _getSettings();
+        DeviceId = s.DeviceId;
+        DisplayName = s.DisplayName;
+        ControllerName = s.ControllerName;
+        RelayUrl = s.RelayUrl;
+        DirectPortText = s.DirectPort.ToString();
+        AllowIncoming = s.AllowIncoming;
+        AllowAttended = s.AllowAttended;
+        EnableRelay = s.EnableRelay;
+        EnableDirectListener = s.EnableDirectListener;
+        EnableLanDiscovery = s.EnableLanDiscovery;
+        Quality = s.DefaultJpegQuality;
+        MaxFps = s.DefaultMaxFps;
+        ScalePercent = Math.Round(s.DefaultScale * 100);
+        SelectedTheme = s.Theme;
+        StartWithWindows = s.StartWithWindows;
+        _appliedStartWithWindows = s.StartWithWindows;
+        UnattendedEnabled = s.UnattendedEnabled && s.GetUnattendedVerifier() is not null;
+    }
+
+    private async Task SaveAsync()
+    {
+        var s = _getSettings();
+
+        var displayName = (DisplayName ?? string.Empty).Trim();
+        if (displayName.Length == 0)
+        {
+            SetStatus("Display name cannot be empty. It is shown to people who connect to this PC.", error: true);
+            return;
+        }
+
+        if (displayName.Length > 64)
+        {
+            displayName = displayName[..64];
+        }
+
+        var relayInput = (RelayUrl ?? string.Empty).Trim();
+        var relayUrl = s.RelayUrl;
+        if (EnableRelay)
+        {
+            if (!EndpointParser.TryNormalizeRelayUrl(relayInput, out var parsed) || parsed is null)
+            {
+                SetStatus("Relay URL is not valid. Use a ws:// or wss:// address, for example ws://127.0.0.1:47800.", error: true);
+                return;
+            }
+
+            relayUrl = parsed.ToString().TrimEnd('/');
+        }
+        else if (EndpointParser.TryNormalizeRelayUrl(relayInput, out var parsedRelay) && parsedRelay is not null)
+        {
+            relayUrl = parsedRelay.ToString().TrimEnd('/');
+        }
+
+        var portText = (DirectPortText ?? string.Empty).Trim();
+        var port = s.DirectPort;
+        if (int.TryParse(portText, out var parsedPort) && parsedPort is >= 1024 and <= 65535)
+        {
+            port = parsedPort;
+        }
+        else if (EnableDirectListener)
+        {
+            SetStatus("Direct port must be a number between 1024 and 65535.", error: true);
+            return;
+        }
+
+        var theme = Themes.Contains(SelectedTheme) ? SelectedTheme : "Dark";
+
+        s.DisplayName = displayName;
+        s.ControllerName = (ControllerName ?? string.Empty).Trim();
+        s.AllowIncoming = AllowIncoming;
+        s.AllowAttended = AllowAttended;
+        s.EnableRelay = EnableRelay;
+        s.EnableDirectListener = EnableDirectListener;
+        s.EnableLanDiscovery = EnableLanDiscovery;
+        s.RelayUrl = relayUrl;
+        s.DirectPort = port;
+        s.DefaultJpegQuality = Math.Clamp((int)Math.Round(Quality), 30, 95);
+        s.DefaultMaxFps = Math.Clamp((int)Math.Round(MaxFps), 5, 30);
+        s.DefaultScale = Math.Clamp(Math.Round(ScalePercent), 25, 100) / 100.0;
+        s.Theme = theme;
+        s.StartWithWindows = StartWithWindows;
+
+        var warning = string.Empty;
+        if (StartWithWindows != _appliedStartWithWindows)
+        {
+            try
+            {
+                if (!StartupManager.SetEnabled(StartWithWindows))
+                {
+                    throw new InvalidOperationException("Windows did not accept the startup entry.");
+                }
+
+                _appliedStartWithWindows = StartWithWindows;
+            }
+            catch (Exception ex)
+            {
+                s.StartWithWindows = _appliedStartWithWindows;
+                warning = $" Windows startup could not be updated: {ex.Message}";
+            }
+        }
+
+        await _applyAsync();
+        LoadFromSettings();
+        if (warning.Length > 0)
+        {
+            SetStatus("Settings saved." + warning, error: true);
+        }
+        else
+        {
+            SetStatus("Settings saved and applied.", success: true);
+        }
+    }
+
+    private async Task SetPasswordAsync()
+    {
+        var password = NewPassword ?? string.Empty;
+        if (password.Length < 8)
+        {
+            SetStatus("Unattended password must be at least 8 characters.", error: true);
+            return;
+        }
+
+        if (!string.Equals(password, ConfirmPassword, StringComparison.Ordinal))
+        {
+            SetStatus("The two passwords do not match.", error: true);
+            return;
+        }
+
+        var s = _getSettings();
+        s.SetUnattendedPassword(password);
+        // Persist immediately so an unrelated validation error cannot lose the new verifier.
+        _saveOnly();
+        await _applyAsync();
+        NewPassword = string.Empty;
+        ConfirmPassword = string.Empty;
+        UnattendedEnabled = true;
+        SetStatus("Unattended access enabled. Only a salted verifier is stored on this PC.", success: true);
+    }
+
+    private async Task RemovePasswordAsync()
+    {
+        var s = _getSettings();
+        s.ClearUnattendedPassword();
+        _saveOnly();
+        await _applyAsync();
+        UnattendedEnabled = false;
+        SetStatus("Unattended access disabled. Approval is required for every connection again.", success: true);
+    }
+
+    private async Task RegenerateDeviceIdAsync()
+    {
+        var s = _getSettings();
+        s.DeviceId = AppSettings.GenerateDeviceId();
+        _saveOnly();
+        await _applyAsync();
+        DeviceId = s.DeviceId;
+        SetStatus("New device ID generated. Saved connections to the old ID will no longer reach this PC.", success: true);
+    }
+
+    private void SetStatus(string message, bool success = false, bool error = false)
+    {
+        StatusMessage = message;
+        IsStatusSuccess = success;
+        IsStatusError = error;
+    }
+}

@@ -1,5 +1,11 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/DrishtiRemote.Core/DrishtiRemote.Core.csproj" />
     <Project Path="src/DrishtiRemote.Platform.Windows/DrishtiRemote.Platform.Windows.csproj" />
+    <Project Path="src/DrishtiRemote.Server/DrishtiRemote.Server.csproj" />
+    <Project Path="src/DrishtiRemote.App/DrishtiRemote.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DrishtiRemote.Tests/DrishtiRemote.Tests.csproj" />
   </Folder>
 </Solution>

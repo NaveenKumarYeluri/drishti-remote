@@ -1,0 +1,128 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="DrishtiRemote.App.Views.Pages.ConnectPage"
+             Foreground="{DynamicResource TextPrimaryBrush}">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="30,26,30,30" Spacing="18" MaxWidth="960">
+
+      <StackPanel Spacing="4">
+        <TextBlock Text="Connect" Classes="h1" />
+        <TextBlock Text="Control another computer running Drishti Remote. Choose how to reach it, then enter its security code." Classes="subtitle" />
+      </StackPanel>
+
+      <!-- Connection form -->
+      <Border Classes="card">
+        <StackPanel Spacing="16">
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+            <Button Grid.Column="0" Classes="mode" Classes.active="{Binding IsRelayMode}" Command="{Binding SelectRelayModeCommand}">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                <Border Width="38" Height="38" CornerRadius="10" Background="{DynamicResource AccentSoftBrush}" VerticalAlignment="Top">
+                  <TextBlock Text="&#xE774;" Classes="glyph" FontSize="17" Foreground="{DynamicResource AccentTextBrush}"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel Grid.Column="1" Spacing="2">
+                  <TextBlock Text="Internet · Device ID" FontWeight="SemiBold" FontSize="14" />
+                  <TextBlock Text="Works across networks through the relay server using a 9-digit ID." Classes="caption" />
+                </StackPanel>
+              </Grid>
+            </Button>
+            <Button Grid.Column="1" Classes="mode" Classes.active="{Binding IsDirectMode}" Command="{Binding SelectDirectModeCommand}">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                <Border Width="38" Height="38" CornerRadius="10" Background="{DynamicResource SuccessSoftBrush}" VerticalAlignment="Top">
+                  <TextBlock Text="&#xE7F4;" Classes="glyph" FontSize="17" Foreground="{DynamicResource SuccessTextBrush}"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel Grid.Column="1" Spacing="2">
+                  <TextBlock Text="Local network · Direct" FontWeight="SemiBold" FontSize="14" />
+                  <TextBlock Text="Connects straight to the other PC's address. Lowest latency, no relay server." Classes="caption" />
+                </StackPanel>
+              </Grid>
+            </Button>
+          </Grid>
+
+          <StackPanel Spacing="6">
+            <TextBlock Text="{Binding TargetLabel}" Classes="label" />
+            <TextBox x:Name="TargetBox" Text="{Binding Target, Mode=TwoWay}" Watermark="{Binding TargetWatermark}"
+                     KeyDown="OnFieldKeyDown" />
+          </StackPanel>
+
+          <StackPanel Spacing="8">
+            <TextBlock Text="AUTHENTICATION" Classes="label" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Classes="pill" Classes.active="{Binding UseCode}" Command="{Binding SelectCodeCommand}" Content="One-time code" />
+              <Button Classes="pill" Classes.active="{Binding UsePassword}" Command="{Binding SelectPasswordCommand}" Content="Unattended password" />
+            </StackPanel>
+            <TextBox x:Name="SecretBox" Text="{Binding Secret, Mode=TwoWay}" Watermark="{Binding SecretWatermark}"
+                     PasswordChar="{Binding SecretMaskChar}" KeyDown="OnFieldKeyDown" />
+            <TextBlock Text="{Binding AuthHint}" Classes="caption" />
+          </StackPanel>
+
+          <StackPanel Spacing="6">
+            <TextBlock Text="Your name (shown to the host for approval)" Classes="label" />
+            <TextBox Text="{Binding ControllerName, Mode=TwoWay}" Watermark="Your name" KeyDown="OnFieldKeyDown" />
+          </StackPanel>
+
+          <Border Classes="errorBox" IsVisible="{Binding HasError}">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+              <TextBlock Text="&#xE7BA;" Classes="glyph" FontSize="15" VerticalAlignment="Top" Margin="0,2,0,0" />
+              <TextBlock Grid.Column="1" Text="{Binding Error}" />
+            </Grid>
+          </Border>
+
+          <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="14">
+            <Button Grid.Column="0" Classes="primary" Command="{Binding ConnectCommand}" MinWidth="140">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="&#xE72D;" Classes="glyph" FontSize="14" VerticalAlignment="Center" />
+                <TextBlock Text="Connect" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <ProgressBar Grid.Column="1" IsIndeterminate="True" IsVisible="{Binding IsBusy}" Width="120" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="2" Text="{Binding StatusText}" Classes="muted" VerticalAlignment="Center" />
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!-- Saved devices -->
+      <Border Classes="card" IsVisible="{Binding HasSavedDevices}">
+        <StackPanel Spacing="12">
+          <StackPanel Spacing="2">
+            <TextBlock Text="Saved devices" Classes="h2" />
+            <TextBlock Text="Recent computers you connected to. Use fills in the address; you still need a fresh code each time." Classes="caption" />
+          </StackPanel>
+          <ItemsControl ItemsSource="{Binding SavedDevices}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Classes="subtle" Margin="0,0,0,8">
+                  <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
+                    <Border Width="38" Height="38" CornerRadius="10" Background="{DynamicResource AccentSoftBrush}">
+                      <TextBlock Text="{Binding Glyph}" Classes="glyph" FontSize="16" Foreground="{DynamicResource AccentTextBrush}"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                      <TextBlock Text="{Binding Subtitle}" Classes="caption" />
+                    </StackPanel>
+                    <Button Grid.Column="2" Classes="secondary" Content="Use"
+                            Command="{Binding $parent[ItemsControl].DataContext.UseSavedDeviceCommand}"
+                            CommandParameter="{Binding}" />
+                    <Button Grid.Column="3" Classes="ghost" Content="Remove"
+                            Command="{Binding $parent[ItemsControl].DataContext.RemoveSavedDeviceCommand}"
+                            CommandParameter="{Binding}" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
+      <!-- Security note -->
+      <Border Classes="infoBox">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+          <TextBlock Text="&#xE72E;" Classes="glyph" FontSize="16" VerticalAlignment="Top" Margin="0,1,0,0" />
+          <TextBlock Grid.Column="1" Text="Connections are end-to-end encrypted with SRP-6a and AES-256-GCM. A relay server only forwards encrypted packets — it never sees your screen, code, or password." />
+        </Grid>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

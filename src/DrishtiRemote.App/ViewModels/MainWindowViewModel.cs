@@ -1,0 +1,392 @@
+using Avalonia;
+using Avalonia.Styling;
+using Avalonia.Threading;
+using DrishtiRemote.Core.Net;
+using DrishtiRemote.Core.Services;
+using DrishtiRemote.Core.Storage;
+
+namespace DrishtiRemote.App.ViewModels;
+
+public sealed class MainWindowViewModel : ObservableObject, IDisposable
+{
+    private static readonly string[] PageNames = ["Home", "Connect", "Sessions", "Settings", "About"];
+
+    private readonly SettingsStore _store;
+    private readonly AppSettings _settings;
+    private readonly HostService _host;
+    private readonly string _version;
+
+    private HostOptions? _activeHostOptions;
+    private string _selectedPage = "Home";
+    private object _currentPage;
+    private bool _hasActiveSession;
+    private string _activeSessionText = string.Empty;
+    private bool _disposed;
+
+    public MainWindowViewModel(SettingsStore store, AppSettings settings, HostService host, string version)
+    {
+        _store = store;
+        _settings = settings;
+        _host = host;
+        _version = version;
+
+        NavigateCommand = new RelayCommand(p =>
+        {
+            if (p is string page)
+            {
+                SelectedPage = page;
+            }
+        });
+
+        EndSessionsCommand = new RelayCommand(() => _host.DisconnectAllSessions(), () => HasActiveSession);
+
+        Connect = new ConnectViewModel(
+            () => _settings,
+            SaveSettingsQuietly,
+            OnControllerConnected);
+
+        Home = new HomeViewModel(
+            host,
+            goToConnect: () => SelectedPage = "Connect",
+            connectToLanDevice: device =>
+            {
+                SelectedPage = "Connect";
+                Connect.PrefillDirect(device.EndPointText);
+            },
+            setAllowIncoming: SetAllowIncoming);
+
+        Sessions = new SessionsViewModel(ClearHistory);
+        Settings = new SettingsViewModel(() => _settings, ApplySettingsAsync, SaveSettingsQuietly);
+        About = new AboutViewModel(version);
+
+        _currentPage = Home;
+
+        host.StateChanged += OnHostStateChanged;
+        host.ConsentRequested += OnHostConsentRequested;
+        host.HistoryRecorded += OnHostHistoryRecorded;
+
+        Sessions.Refresh(_settings.History);
+    }
+
+    /// <summary>Raised on the UI thread when an attended connection needs host approval.</summary>
+    public event Action<ConsentPrompt>? ConsentRequested;
+
+    /// <summary>Raised on the UI thread when a controller session was established and a viewer should open.</summary>
+    public event Action<ViewerViewModel>? ViewerRequested;
+
+    public HomeViewModel Home { get; }
+    public ConnectViewModel Connect { get; }
+    public SessionsViewModel Sessions { get; }
+    public SettingsViewModel Settings { get; }
+    public AboutViewModel About { get; }
+
+    public RelayCommand NavigateCommand { get; }
+    public RelayCommand EndSessionsCommand { get; }
+
+    public string SelectedPage
+    {
+        get => _selectedPage;
+        set
+        {
+            if (string.IsNullOrEmpty(value) || !PageNames.Contains(value))
+            {
+                return;
+            }
+
+            if (!SetProperty(ref _selectedPage, value))
+            {
+                return;
+            }
+
+            CurrentPage = value switch
+            {
+                "Connect" => Connect,
+                "Sessions" => Sessions,
+                "Settings" => Settings,
+                "About" => About,
+                _ => Home,
+            };
+
+            if (value == "Sessions")
+            {
+                Sessions.Refresh(_settings.History);
+            }
+            else if (value == "Settings")
+            {
+                Settings.LoadFromSettings();
+            }
+            else if (value == "Home")
+            {
+                RefreshHostUi();
+            }
+
+            OnPropertyChanged(nameof(IsHomeSelected));
+            OnPropertyChanged(nameof(IsConnectSelected));
+            OnPropertyChanged(nameof(IsSessionsSelected));
+            OnPropertyChanged(nameof(IsSettingsSelected));
+            OnPropertyChanged(nameof(IsAboutSelected));
+        }
+    }
+
+    public object CurrentPage
+    {
+        get => _currentPage;
+        private set => SetProperty(ref _currentPage, value);
+    }
+
+    public bool IsHomeSelected => SelectedPage == "Home";
+    public bool IsConnectSelected => SelectedPage == "Connect";
+    public bool IsSessionsSelected => SelectedPage == "Sessions";
+    public bool IsSettingsSelected => SelectedPage == "Settings";
+    public bool IsAboutSelected => SelectedPage == "About";
+
+    public bool HasActiveSession
+    {
+        get => _hasActiveSession;
+        private set
+        {
+            if (SetProperty(ref _hasActiveSession, value))
+            {
+                EndSessionsCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public string ActiveSessionText
+    {
+        get => _activeSessionText;
+        private set => SetProperty(ref _activeSessionText, value);
+    }
+
+    /// <summary>Applies theme, starts hosting, and loads initial state. Call once from the UI thread.</summary>
+    public async Task StartAsync()
+    {
+        try
+        {
+            SaveSettingsQuietly();
+            ApplyTheme();
+            RefreshHostUi();
+            var options = BuildHostOptions();
+            await _host.StartAsync(options);
+            _activeHostOptions = options;
+            RefreshHostUi();
+        }
+        catch (Exception ex)
+        {
+            Home.Refresh(_host.Status, _settings.AllowIncoming, _settings.UnattendedEnabled);
+            System.Diagnostics.Debug.WriteLine($"Host start failed: {ex}");
+        }
+    }
+
+    /// <summary>Saves the current settings, applies the theme, and restarts hosting only if hosting options changed.</summary>
+    public async Task ApplySettingsAsync()
+    {
+        _store.Save(_settings);
+        ApplyTheme();
+        Connect.SyncFromSettings();
+        Settings.LoadFromSettings();
+
+        var options = BuildHostOptions();
+        if (!_host.IsRunning || !HostOptionsEqual(_activeHostOptions, options))
+        {
+            await _host.StartAsync(options);
+            _activeHostOptions = options;
+        }
+
+        RefreshHostUi();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _host.StateChanged -= OnHostStateChanged;
+        _host.ConsentRequested -= OnHostConsentRequested;
+        _host.HistoryRecorded -= OnHostHistoryRecorded;
+        try
+        {
+            _host.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(4));
+        }
+        catch
+        {
+            // Process is exiting.
+        }
+    }
+
+    private HostOptions BuildHostOptions() => HostOptions.FromSettings(_settings) with { Version = _version };
+
+    private void ApplyTheme()
+    {
+        var app = Application.Current;
+        if (app is null)
+        {
+            return;
+        }
+
+        app.RequestedThemeVariant = _settings.Theme switch
+        {
+            "Light" => ThemeVariant.Light,
+            "Dark" => ThemeVariant.Dark,
+            _ => ThemeVariant.Default,
+        };
+    }
+
+    private void SetAllowIncoming(bool allow)
+    {
+        var previous = _settings.AllowIncoming;
+        _settings.AllowIncoming = allow;
+        _ = ApplyAllowIncomingAsync(previous);
+    }
+
+    private async Task ApplyAllowIncomingAsync(bool previous)
+    {
+        try
+        {
+            await ApplySettingsAsync();
+            Settings.LoadFromSettings();
+        }
+        catch (Exception ex)
+        {
+            _settings.AllowIncoming = previous;
+            Settings.LoadFromSettings();
+            RefreshHostUi();
+            System.Diagnostics.Debug.WriteLine($"Could not update AllowIncoming: {ex}");
+        }
+    }
+
+    private void OnControllerConnected(ControllerService controller, ControllerSessionInfo info, ControllerConnectRequest request)
+    {
+        var viewer = new ViewerViewModel(controller, info, _settings, RecordHistory);
+        var handler = ViewerRequested;
+        if (handler is null)
+        {
+            _ = viewer.DisposeAsync();
+            return;
+        }
+
+        handler(viewer);
+    }
+
+    private void RecordHistory(SessionHistoryEntry entry)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            _settings.AddHistory(entry);
+            SaveSettingsQuietly();
+            Sessions.Refresh(_settings.History);
+        });
+    }
+
+    private void ClearHistory()
+    {
+        _settings.History.Clear();
+        SaveSettingsQuietly();
+        Sessions.Refresh(_settings.History);
+    }
+
+    private void SaveSettingsQuietly()
+    {
+        try
+        {
+            _store.Save(_settings);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Could not save settings: {ex.Message}");
+        }
+    }
+
+    private void OnHostStateChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(RefreshHostUi);
+    }
+
+    private void OnHostConsentRequested(ConsentPrompt prompt)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            var handler = ConsentRequested;
+            if (handler is null || _disposed)
+            {
+                prompt.Deny();
+                return;
+            }
+
+            handler(prompt);
+        });
+    }
+
+    private void OnHostHistoryRecorded(SessionHistoryEntry entry) => RecordHistory(entry);
+
+    private void RefreshHostUi()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var status = _host.Status;
+        var unattended = _settings.UnattendedEnabled && _settings.GetUnattendedVerifier() is not null;
+        Home.Refresh(status, _settings.AllowIncoming, unattended);
+
+        var sessions = status.Sessions;
+        HasActiveSession = sessions.Count > 0;
+        if (sessions.Count == 1)
+        {
+            var s = sessions[0];
+            ActiveSessionText = $"{s.ControllerName} is controlling this PC via {s.TransportLabel.ToLowerInvariant()} ({AuthLabel(s.AuthMode)}).";
+        }
+        else if (sessions.Count > 1)
+        {
+            ActiveSessionText = $"{sessions.Count} remote sessions are active on this PC: {string.Join(", ", sessions.Select(s => s.ControllerName))}.";
+        }
+        else
+        {
+            ActiveSessionText = string.Empty;
+        }
+    }
+
+    private static string AuthLabel(string authMode) => authMode == "password" ? "unattended password" : "one-time code";
+
+    private static bool HostOptionsEqual(HostOptions? left, HostOptions? right)
+    {
+        if (left is null || right is null)
+        {
+            return false;
+        }
+
+        return left.DeviceId == right.DeviceId &&
+               left.DisplayName == right.DisplayName &&
+               left.RelayUrl == right.RelayUrl &&
+               left.AllowIncoming == right.AllowIncoming &&
+               left.AllowAttended == right.AllowAttended &&
+               left.EnableRelay == right.EnableRelay &&
+               left.EnableDirectListener == right.EnableDirectListener &&
+               left.EnableLanDiscovery == right.EnableLanDiscovery &&
+               left.DirectPort == right.DirectPort &&
+               left.DefaultJpegQuality == right.DefaultJpegQuality &&
+               left.DefaultMaxFps == right.DefaultMaxFps &&
+               Math.Abs(left.DefaultScale - right.DefaultScale) < 0.0001 &&
+               left.Version == right.Version &&
+               VerifiersEqual(left.UnattendedVerifier, right.UnattendedVerifier);
+    }
+
+    private static bool VerifiersEqual(Core.Security.SrpVerifier? left, Core.Security.SrpVerifier? right)
+    {
+        if (left is null || right is null)
+        {
+            return left is null && right is null;
+        }
+
+        return left.Salt.AsSpan().SequenceEqual(right.Salt) && left.Verifier.AsSpan().SequenceEqual(right.Verifier);
+    }
+}

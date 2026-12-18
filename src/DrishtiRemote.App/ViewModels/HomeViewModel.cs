@@ -1,0 +1,443 @@
+using System.Collections.ObjectModel;
+using Avalonia.Threading;
+using DrishtiRemote.Core.Net;
+using DrishtiRemote.Core.Services;
+using DrishtiRemote.Platform.Windows;
+
+namespace DrishtiRemote.App.ViewModels;
+
+public sealed class HomeViewModel : ObservableObject
+{
+    private static readonly WindowsClipboard Clipboard = new();
+
+    private readonly HostService _host;
+    private readonly Action _goToConnect;
+    private readonly Action<DiscoveredDevice> _connectToLanDevice;
+    private readonly Action<bool> _setAllowIncoming;
+    private readonly DispatcherTimer _timer;
+
+    private bool _syncing;
+    private bool _allowIncoming = true;
+    private string _deviceId = string.Empty;
+    private string _securityCode = string.Empty;
+    private DateTimeOffset _codeExpiresAtUtc;
+    private string _codeExpiresText = string.Empty;
+    private bool _relayDisabled;
+    private bool _relayConnecting;
+    private bool _relayOnline;
+    private bool _relayError;
+    private string _relayStateText = "Relay off";
+    private string _relayDetail = string.Empty;
+    private bool _directOnline;
+    private bool _directDisabledOrError;
+    private string _directStateText = "Direct off";
+    private string _directDetail = string.Empty;
+    private bool _lanOnline;
+    private string _lanStateText = "LAN off";
+    private string _lanDetail = string.Empty;
+    private bool _unattendedEnabled;
+    private string _unattendedText = "Approval required for every connection.";
+    private string _notice = string.Empty;
+    private bool _hasActiveSessions;
+    private string _activeSessionsSummary = string.Empty;
+
+    public HomeViewModel(
+        HostService host,
+        Action goToConnect,
+        Action<DiscoveredDevice> connectToLanDevice,
+        Action<bool> setAllowIncoming)
+    {
+        _host = host;
+        _goToConnect = goToConnect;
+        _connectToLanDevice = connectToLanDevice;
+        _setAllowIncoming = setAllowIncoming;
+
+        CopyDeviceIdCommand = new RelayCommand(CopyDeviceId);
+        CopyCodeCommand = new RelayCommand(CopyCode);
+        RefreshCodeCommand = new RelayCommand(RefreshCode);
+        EndAllSessionsCommand = new RelayCommand(() => _host.DisconnectAllSessions(), () => HasActiveSessions);
+        GoToConnectCommand = new RelayCommand(() => _goToConnect());
+        ConnectToLanDeviceCommand = new RelayCommand(p =>
+        {
+            if (p is DiscoveredDevice device)
+            {
+                _connectToLanDevice(device);
+            }
+        });
+
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _timer.Tick += (_, _) => UpdateCountdown();
+        _timer.Start();
+    }
+
+    public RelayCommand CopyDeviceIdCommand { get; }
+    public RelayCommand CopyCodeCommand { get; }
+    public RelayCommand RefreshCodeCommand { get; }
+    public RelayCommand EndAllSessionsCommand { get; }
+    public RelayCommand GoToConnectCommand { get; }
+    public RelayCommand ConnectToLanDeviceCommand { get; }
+
+    public string DeviceId
+    {
+        get => _deviceId;
+        private set
+        {
+            if (SetProperty(ref _deviceId, value))
+            {
+                OnPropertyChanged(nameof(FormattedDeviceId));
+            }
+        }
+    }
+
+    /// <summary>Device ID grouped as 3-3-3 for easier reading.</summary>
+    public string FormattedDeviceId => DeviceId.Length == 9
+        ? $"{DeviceId[..3]} {DeviceId[3..6]} {DeviceId[6..]}"
+        : DeviceId;
+
+    public string SecurityCode
+    {
+        get => _securityCode;
+        private set => SetProperty(ref _securityCode, value);
+    }
+
+    public string CodeExpiresText
+    {
+        get => _codeExpiresText;
+        private set => SetProperty(ref _codeExpiresText, value);
+    }
+
+    public bool AllowIncoming
+    {
+        get => _allowIncoming;
+        set
+        {
+            if (SetProperty(ref _allowIncoming, value))
+            {
+                OnPropertyChanged(nameof(IsPaused));
+                if (!_syncing)
+                {
+                    _setAllowIncoming(value);
+                }
+            }
+        }
+    }
+
+    public bool IsPaused => !AllowIncoming;
+
+    public bool RelayDisabled
+    {
+        get => _relayDisabled;
+        private set => SetProperty(ref _relayDisabled, value);
+    }
+
+    public bool RelayConnecting
+    {
+        get => _relayConnecting;
+        private set => SetProperty(ref _relayConnecting, value);
+    }
+
+    public bool RelayOnline
+    {
+        get => _relayOnline;
+        private set => SetProperty(ref _relayOnline, value);
+    }
+
+    public bool RelayError
+    {
+        get => _relayError;
+        private set => SetProperty(ref _relayError, value);
+    }
+
+    public string RelayStateText
+    {
+        get => _relayStateText;
+        private set => SetProperty(ref _relayStateText, value);
+    }
+
+    public string RelayDetail
+    {
+        get => _relayDetail;
+        private set => SetProperty(ref _relayDetail, value);
+    }
+
+    public bool DirectOnline
+    {
+        get => _directOnline;
+        private set => SetProperty(ref _directOnline, value);
+    }
+
+    public bool DirectProblem
+    {
+        get => _directDisabledOrError;
+        private set => SetProperty(ref _directDisabledOrError, value);
+    }
+
+    public string DirectStateText
+    {
+        get => _directStateText;
+        private set => SetProperty(ref _directStateText, value);
+    }
+
+    public string DirectDetail
+    {
+        get => _directDetail;
+        private set => SetProperty(ref _directDetail, value);
+    }
+
+    public bool LanOnline
+    {
+        get => _lanOnline;
+        private set => SetProperty(ref _lanOnline, value);
+    }
+
+    public string LanStateText
+    {
+        get => _lanStateText;
+        private set => SetProperty(ref _lanStateText, value);
+    }
+
+    public string LanDetail
+    {
+        get => _lanDetail;
+        private set => SetProperty(ref _lanDetail, value);
+    }
+
+    public bool UnattendedEnabled
+    {
+        get => _unattendedEnabled;
+        private set => SetProperty(ref _unattendedEnabled, value);
+    }
+
+    public string UnattendedText
+    {
+        get => _unattendedText;
+        private set => SetProperty(ref _unattendedText, value);
+    }
+
+    public string Notice
+    {
+        get => _notice;
+        private set
+        {
+            if (SetProperty(ref _notice, value))
+            {
+                OnPropertyChanged(nameof(HasNotice));
+            }
+        }
+    }
+
+    public bool HasNotice => !string.IsNullOrEmpty(Notice);
+
+    public ObservableCollection<ActiveHostSession> ActiveSessions { get; } = [];
+
+    public bool HasActiveSessions
+    {
+        get => _hasActiveSessions;
+        private set => SetProperty(ref _hasActiveSessions, value);
+    }
+
+    public string ActiveSessionsSummary
+    {
+        get => _activeSessionsSummary;
+        private set => SetProperty(ref _activeSessionsSummary, value);
+    }
+
+    public ObservableCollection<DiscoveredDevice> LanDevices { get; } = [];
+
+    public bool HasLanDevices => LanDevices.Count > 0;
+
+    public bool NoLanDevices => LanDevices.Count == 0;
+
+    /// <summary>Updates every host-derived property. Must be called on the UI thread.</summary>
+    public void Refresh(HostStatus status, bool allowIncoming, bool unattendedEnabled)
+    {
+        _syncing = true;
+        try
+        {
+            DeviceId = status.DeviceId;
+            SecurityCode = status.SecurityCode;
+            _codeExpiresAtUtc = status.SecurityCodeExpiresAtUtc;
+            UpdateCountdown();
+            AllowIncoming = allowIncoming;
+        }
+        finally
+        {
+            _syncing = false;
+        }
+
+        // Relay chip
+        RelayDisabled = false;
+        RelayConnecting = false;
+        RelayOnline = false;
+        RelayError = false;
+        switch (status.RelayState)
+        {
+            case RelayConnectionState.Online:
+                RelayOnline = true;
+                RelayStateText = "Relay online";
+                break;
+            case RelayConnectionState.Connecting:
+                RelayConnecting = true;
+                RelayStateText = "Relay connecting";
+                break;
+            case RelayConnectionState.Error:
+                RelayError = true;
+                RelayStateText = "Relay error";
+                break;
+            default:
+                RelayDisabled = true;
+                RelayStateText = "Relay off";
+                break;
+        }
+
+        RelayDetail = status.RelayState switch
+        {
+            RelayConnectionState.Online => "Other devices can reach this PC from anywhere using its ID.",
+            RelayConnectionState.Connecting => string.IsNullOrWhiteSpace(status.RelayMessage) ? "Contacting the relay server…" : status.RelayMessage!,
+            RelayConnectionState.Error => status.RelayMessage ?? "The relay reported an error.",
+            _ => status.Running && allowIncoming
+                ? "Relay disabled in Settings. Only direct and LAN connections are accepted."
+                : "Relay is not active.",
+        };
+
+        // Direct listener chip
+        if (status.DirectListening)
+        {
+            DirectOnline = true;
+            DirectProblem = false;
+            DirectStateText = "Direct ready";
+            DirectDetail = $"Listening for direct connections on TCP port {status.DirectPort}.";
+        }
+        else if (!string.IsNullOrEmpty(status.DirectError))
+        {
+            DirectOnline = false;
+            DirectProblem = true;
+            DirectStateText = "Direct error";
+            DirectDetail = status.DirectError!;
+        }
+        else
+        {
+            DirectOnline = false;
+            DirectProblem = true;
+            DirectStateText = "Direct off";
+            DirectDetail = "Direct TCP listener is disabled in Settings.";
+        }
+
+        // LAN discovery chip
+        if (status.LanDiscoveryActive)
+        {
+            LanOnline = true;
+            LanStateText = "LAN discovery on";
+            LanDetail = "Nearby Drishti Remote devices on this network are listed below.";
+        }
+        else
+        {
+            LanOnline = false;
+            LanStateText = "LAN discovery off";
+            LanDetail = "LAN discovery is disabled in Settings.";
+        }
+
+        UnattendedEnabled = unattendedEnabled;
+        UnattendedText = unattendedEnabled
+            ? "Unattended access is ON — the saved password allows connections without approval."
+            : "Every connection needs the one-time code and your approval.";
+
+        SyncCollection(ActiveSessions, status.Sessions);
+        HasActiveSessions = ActiveSessions.Count > 0;
+        ActiveSessionsSummary = ActiveSessions.Count == 1
+            ? $"{ActiveSessions[0].ControllerName} connected via {ActiveSessions[0].TransportLabel.ToLowerInvariant()}"
+            : $"{ActiveSessions.Count} remote sessions active";
+
+        SyncCollection(LanDevices, status.LanDevices);
+        OnPropertyChanged(nameof(HasLanDevices));
+        OnPropertyChanged(nameof(NoLanDevices));
+        EndAllSessionsCommand.RaiseCanExecuteChanged();
+    }
+
+    private static void SyncCollection<T>(ObservableCollection<T> target, IReadOnlyList<T> source)
+    {
+        // Rebuild only when the sequence actually differs so the UI does not flicker on every tick.
+        if (target.Count == source.Count)
+        {
+            var same = true;
+            for (var i = 0; i < source.Count; i++)
+            {
+                if (!EqualityComparer<T>.Default.Equals(target[i], source[i]))
+                {
+                    same = false;
+                    break;
+                }
+            }
+
+            if (same)
+            {
+                return;
+            }
+        }
+
+        target.Clear();
+        foreach (var item in source)
+        {
+            target.Add(item);
+        }
+    }
+
+    private void UpdateCountdown()
+    {
+        if (_codeExpiresAtUtc == default)
+        {
+            CodeExpiresText = string.Empty;
+            return;
+        }
+
+        var remaining = _codeExpiresAtUtc - DateTimeOffset.UtcNow;
+        if (remaining < TimeSpan.Zero)
+        {
+            remaining = TimeSpan.Zero;
+        }
+
+        var total = (int)Math.Ceiling(remaining.TotalSeconds);
+        CodeExpiresText = total <= 0 ? "Rotating…" : $"New code in {total / 60}:{total % 60:00}";
+    }
+
+    private void CopyDeviceId()
+    {
+        if (CopyToClipboard(DeviceId))
+        {
+            Notice = "Device ID copied to clipboard.";
+        }
+    }
+
+    private void CopyCode()
+    {
+        if (CopyToClipboard(SecurityCode))
+        {
+            Notice = "Security code copied to clipboard.";
+        }
+    }
+
+    private void RefreshCode()
+    {
+        var code = _host.RotateCode();
+        SecurityCode = code;
+        Notice = "New security code generated. The previous code no longer works.";
+    }
+
+    private bool CopyToClipboard(string text)
+    {
+        try
+        {
+            if (Clipboard.SetText(text))
+            {
+                return true;
+            }
+        }
+        catch
+        {
+            // Clipboard may be locked by another process.
+        }
+
+        Notice = "Could not access the clipboard. Try again.";
+        return false;
+    }
+}

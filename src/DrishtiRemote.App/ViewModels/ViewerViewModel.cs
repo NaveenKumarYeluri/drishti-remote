@@ -1,0 +1,658 @@
+using System.Collections.ObjectModel;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using DrishtiRemote.Core.Protocol;
+using DrishtiRemote.Core.Services;
+using DrishtiRemote.Core.Storage;
+using DrishtiRemote.Platform.Windows;
+
+namespace DrishtiRemote.App.ViewModels;
+
+public sealed class DisplayChoice
+{
+    public int Index { get; init; }
+    public string Label { get; init; } = string.Empty;
+}
+
+public sealed record StreamPreset(string Name, int Quality, int MaxFps, double Scale);
+
+/// <summary>
+/// Drives one viewer window: decodes incoming JPEG frames on a background thread, keeps
+/// latency/clipboard timers, and forwards mouse/keyboard/text input to the host.
+/// </summary>
+public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
+{
+    private const int MaxClipboardCharsToSend = 512 * 1024;
+
+    private static readonly WindowsClipboard Clipboard = new();
+
+    private static readonly StreamPreset[] StreamPresets =
+    [
+        new("Balanced", 72, 18, 1.0),
+        new("High quality", 90, 24, 1.0),
+        new("Text & office", 82, 10, 1.0),
+        new("Low bandwidth", 45, 10, 0.75),
+    ];
+
+    private readonly ControllerService _controller;
+    private readonly ControllerSessionInfo _info;
+    private readonly AppSettings _settings;
+    private readonly Action<SessionHistoryEntry> _recordHistory;
+    private readonly DateTimeOffset _startedAt = DateTimeOffset.UtcNow;
+
+    private readonly DispatcherTimer _statsTimer;
+    private readonly DispatcherTimer _pingTimer;
+    private readonly DispatcherTimer _clipboardTimer;
+    private readonly object _frameLock = new();
+
+    private VideoFramePacket? _pendingFrame;
+    private bool _decodeRunning;
+    private Bitmap? _videoSource;
+    private int _disposed;
+    private int _historyRecorded;
+    private int _framesThisSecond;
+    private int _fps;
+    private int _pingMs;
+    private int _pingCounter;
+    private int _pendingPingId = -1;
+    private long _pingSentAtTicks;
+    private string? _lastClipboardText;
+    private string? _appliedFromHostText;
+    private long _clipboardAppliedTick;
+    private bool _initializing = true;
+    private bool _isConnected = true;
+    private bool _showOverlay;
+    private string _overlayTitle = string.Empty;
+    private string _overlayMessage = string.Empty;
+    private bool _isFullscreen;
+    private string _statsText = "Waiting for video…";
+    private string _noticeText = string.Empty;
+    private string? _selectedPreset;
+    private DisplayChoice? _selectedDisplay;
+    private double _lastMoveNx = double.NaN;
+    private double _lastMoveNy = double.NaN;
+
+    public ViewerViewModel(
+        ControllerService controller,
+        ControllerSessionInfo info,
+        AppSettings settings,
+        Action<SessionHistoryEntry> recordHistory)
+    {
+        _controller = controller;
+        _info = info;
+        _settings = settings;
+        _recordHistory = recordHistory;
+
+        HostName = info.HostName;
+        TransportLabel = info.Mode == ConnectionMode.Direct ? "Direct connection" : "Relay connection";
+        AuthLabel = info.AuthMode == ControlTypes.AuthPassword ? "Unattended password" : "One-time code";
+
+        for (var i = 0; i < info.Displays.Count; i++)
+        {
+            var display = info.Displays[i];
+            var name = display.Primary ? "Primary display" : $"Display {i + 1}";
+            Displays.Add(new DisplayChoice
+            {
+                Index = display.Index,
+                Label = $"{name} · {display.Width}×{display.Height}",
+            });
+        }
+
+        if (Displays.Count == 0)
+        {
+            Displays.Add(new DisplayChoice { Index = 0, Label = "Primary display" });
+        }
+
+        _selectedDisplay = Displays[0];
+        _initializing = false;
+
+        controller.VideoFrameReceived += OnFrame;
+        controller.ControlReceived += OnControl;
+        controller.ClipboardReceived += OnClipboard;
+        controller.Closed += OnClosed;
+
+        _statsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _statsTimer.Tick += (_, _) => OnStatsTick();
+        _pingTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _pingTimer.Tick += (_, _) => SendPing();
+        _clipboardTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+        _clipboardTimer.Tick += (_, _) => PollLocalClipboard();
+    }
+
+    public string HostName { get; }
+    public string TransportLabel { get; }
+    public string AuthLabel { get; }
+    public string WindowTitle => $"Drishti Remote — {HostName}";
+    public string HeaderTitle => HostName;
+    public string HeaderSubtitle => $"{TransportLabel} · {AuthLabel}";
+
+    public ObservableCollection<DisplayChoice> Displays { get; } = [];
+
+    public IReadOnlyList<string> PresetNames { get; } = StreamPresets.Select(p => p.Name).ToArray();
+
+    public bool HasMultipleDisplays => Displays.Count > 1;
+
+    public int FrameWidth { get; private set; }
+
+    public int FrameHeight { get; private set; }
+
+    public Bitmap? VideoSource
+    {
+        get => _videoSource;
+        private set => SetProperty(ref _videoSource, value);
+    }
+
+    public DisplayChoice? SelectedDisplay
+    {
+        get => _selectedDisplay;
+        set
+        {
+            if (value is null || !SetProperty(ref _selectedDisplay, value))
+            {
+                return;
+            }
+
+            if (!_initializing && IsConnected)
+            {
+                _ = _controller.SelectDisplayAsync(value.Index);
+                _lastMoveNx = double.NaN;
+                _lastMoveNy = double.NaN;
+            }
+        }
+    }
+
+    public string? SelectedPreset
+    {
+        get => _selectedPreset;
+        set
+        {
+            if (!SetProperty(ref _selectedPreset, value) || value is null || _initializing || !IsConnected)
+            {
+                return;
+            }
+
+            var preset = StreamPresets.FirstOrDefault(p => p.Name == value);
+            if (preset is not null)
+            {
+                _ = _controller.SetStreamAsync(preset.Quality, preset.MaxFps, preset.Scale);
+            }
+        }
+    }
+
+    public bool IsConnected
+    {
+        get => _isConnected;
+        private set => SetProperty(ref _isConnected, value);
+    }
+
+    public bool ShowOverlay
+    {
+        get => _showOverlay;
+        private set
+        {
+            if (SetProperty(ref _showOverlay, value))
+            {
+                OnPropertyChanged(nameof(IsVideoVisible));
+            }
+        }
+    }
+
+    public bool IsVideoVisible => !ShowOverlay;
+
+    public string OverlayTitle
+    {
+        get => _overlayTitle;
+        private set => SetProperty(ref _overlayTitle, value);
+    }
+
+    public string OverlayMessage
+    {
+        get => _overlayMessage;
+        private set => SetProperty(ref _overlayMessage, value);
+    }
+
+    public bool IsFullscreen
+    {
+        get => _isFullscreen;
+        set
+        {
+            if (SetProperty(ref _isFullscreen, value))
+            {
+                OnPropertyChanged(nameof(IsToolbarVisible));
+            }
+        }
+    }
+
+    public bool IsToolbarVisible => !IsFullscreen;
+
+    public string StatsText
+    {
+        get => _statsText;
+        private set => SetProperty(ref _statsText, value);
+    }
+
+    public string NoticeText
+    {
+        get => _noticeText;
+        private set
+        {
+            if (SetProperty(ref _noticeText, value))
+            {
+                OnPropertyChanged(nameof(HasNotice));
+            }
+        }
+    }
+
+    public bool HasNotice => !string.IsNullOrEmpty(NoticeText);
+
+    /// <summary>Starts timers and sends the initial stream/clipboard/ping requests. Call on the UI thread.</summary>
+    public void Start()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            // Snapshot the local clipboard so connecting does not immediately overwrite the host's clipboard.
+            _lastClipboardText = Clipboard.GetText();
+        }
+        catch
+        {
+            _lastClipboardText = null;
+        }
+
+        _statsTimer.Start();
+        _pingTimer.Start();
+        _clipboardTimer.Start();
+
+        SendPing();
+        _ = _controller.SetStreamAsync(_settings.DefaultJpegQuality, _settings.DefaultMaxFps, _settings.DefaultScale);
+        if (_info.SupportsClipboard)
+        {
+            _ = _controller.RequestClipboardAsync();
+        }
+    }
+
+    public void SendMouseMove(double nx, double ny)
+    {
+        if (!IsConnected)
+        {
+            return;
+        }
+
+        if (!double.IsNaN(_lastMoveNx) && Math.Abs(nx - _lastMoveNx) < 0.0004 && Math.Abs(ny - _lastMoveNy) < 0.0004)
+        {
+            return;
+        }
+
+        _lastMoveNx = nx;
+        _lastMoveNy = ny;
+        _ = _controller.MouseMoveAsync(nx, ny);
+    }
+
+    public void SendMouseButton(string button, bool down, double nx, double ny)
+    {
+        if (!IsConnected)
+        {
+            return;
+        }
+
+        _lastMoveNx = double.NaN;
+        _lastMoveNy = double.NaN;
+        _ = _controller.MouseButtonAsync(button, down, nx, ny);
+    }
+
+    public void SendMouseWheel(int delta)
+    {
+        if (!IsConnected || delta == 0)
+        {
+            return;
+        }
+
+        _ = _controller.MouseWheelAsync(delta);
+    }
+
+    public void SendKey(int virtualKey, bool down, bool extended)
+    {
+        if (!IsConnected)
+        {
+            return;
+        }
+
+        _ = _controller.KeyAsync(virtualKey, down, extended);
+    }
+
+    public void SendText(string text)
+    {
+        if (!IsConnected || string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        _ = _controller.TextAsync(text);
+    }
+
+    public async Task DisconnectAsync()
+    {
+        StopTimers();
+        RecordHistory("disconnected");
+        await _controller.DisconnectAsync();
+    }
+
+    private void SendPing()
+    {
+        if (!IsConnected || Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        var id = Interlocked.Increment(ref _pingCounter);
+        _pendingPingId = id;
+        _pingSentAtTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+        _ = _controller.PingAsync(id);
+    }
+
+    private void OnStatsTick()
+    {
+        if (!IsConnected)
+        {
+            return;
+        }
+
+        _fps = Interlocked.Exchange(ref _framesThisSecond, 0);
+        if (FrameWidth > 0 && FrameHeight > 0)
+        {
+            StatsText = _pingMs > 0
+                ? $"{FrameWidth}×{FrameHeight} · {_fps} fps · {_pingMs} ms"
+                : $"{FrameWidth}×{FrameHeight} · {_fps} fps";
+        }
+    }
+
+    private void PollLocalClipboard()
+    {
+        if (!IsConnected || Volatile.Read(ref _disposed) != 0 || !_info.SupportsClipboard)
+        {
+            return;
+        }
+
+        // Give the host's clipboard update a moment to land in the local clipboard before comparing.
+        if (Environment.TickCount64 - _clipboardAppliedTick < 1200)
+        {
+            return;
+        }
+
+        string? local;
+        try
+        {
+            local = Clipboard.GetText();
+        }
+        catch
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(local) || local.Length > MaxClipboardCharsToSend || local == _lastClipboardText)
+        {
+            return;
+        }
+
+        _lastClipboardText = local;
+        if (local == _appliedFromHostText)
+        {
+            return;
+        }
+
+        _ = _controller.SetClipboardAsync(local);
+    }
+
+    private void OnFrame(VideoFramePacket frame)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        bool startDecode;
+        lock (_frameLock)
+        {
+            _pendingFrame = frame;
+            startDecode = !_decodeRunning;
+            if (startDecode)
+            {
+                _decodeRunning = true;
+            }
+        }
+
+        if (startDecode)
+        {
+            _ = Task.Run(DecodeLoopAsync);
+        }
+    }
+
+    private void DecodeLoopAsync()
+    {
+        while (true)
+        {
+            VideoFramePacket? frame;
+            lock (_frameLock)
+            {
+                frame = _pendingFrame;
+                _pendingFrame = null;
+                if (frame is null)
+                {
+                    _decodeRunning = false;
+                    return;
+                }
+            }
+
+            Bitmap? bitmap = null;
+            try
+            {
+                using var stream = new MemoryStream(frame.Data);
+                bitmap = new Bitmap(stream);
+            }
+            catch
+            {
+                // A corrupt or truncated frame is skipped; the next frame replaces it.
+            }
+
+            if (bitmap is null)
+            {
+                continue;
+            }
+
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                bitmap.Dispose();
+                lock (_frameLock)
+                {
+                    _pendingFrame = null;
+                    _decodeRunning = false;
+                }
+
+                return;
+            }
+
+            var width = frame.Width > 0 ? frame.Width : bitmap.PixelSize.Width;
+            var height = frame.Height > 0 ? frame.Height : bitmap.PixelSize.Height;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    bitmap.Dispose();
+                    return;
+                }
+
+                var old = VideoSource;
+                VideoSource = bitmap;
+                old?.Dispose();
+                FrameWidth = width;
+                FrameHeight = height;
+                Interlocked.Increment(ref _framesThisSecond);
+            });
+        }
+    }
+
+    private void OnControl(ControlMessage message)
+    {
+        switch (message.Type)
+        {
+            case ControlTypes.Pong:
+                if (message.Id == _pendingPingId)
+                {
+                    var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(_pingSentAtTicks);
+                    _pingMs = (int)Math.Clamp(elapsed.TotalMilliseconds, 0, 9999);
+                    _pendingPingId = -1;
+                }
+
+                break;
+
+            case ControlTypes.Notice:
+                var text = message.Message ?? message.Reason;
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    Dispatcher.UIThread.Post(() => NoticeText = text!);
+                }
+
+                break;
+        }
+    }
+
+    private void OnClipboard(string text)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            _appliedFromHostText = text;
+            _clipboardAppliedTick = Environment.TickCount64;
+            _lastClipboardText = text;
+            try
+            {
+                Clipboard.SetText(text);
+            }
+            catch
+            {
+                // Local clipboard may be locked; ignore.
+            }
+        });
+    }
+
+    private void OnClosed(string reason)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            IsConnected = false;
+            StopTimers();
+            (OverlayTitle, OverlayMessage) = reason switch
+            {
+                "disconnected" => ("Session ended", "You disconnected from the remote PC."),
+                "host_closed" => ("Session ended", "The remote PC ended the session."),
+                "security_error" => ("Connection closed", "The session failed its security check and was closed."),
+                "disposed" => ("Session ended", "The viewer was closed."),
+                _ => ("Connection lost", "The connection to the remote PC was interrupted."),
+            };
+
+            ShowOverlay = true;
+            RecordHistory(reason);
+        });
+    }
+
+    private void StopTimers()
+    {
+        _statsTimer.Stop();
+        _pingTimer.Stop();
+        _clipboardTimer.Stop();
+    }
+
+    private void RecordHistory(string reason)
+    {
+        if (Interlocked.Exchange(ref _historyRecorded, 1) != 0)
+        {
+            return;
+        }
+
+        var outcome = reason switch
+        {
+            "disconnected" or "host_closed" or "disposed" => "completed",
+            "security_error" => "security_error",
+            _ => "connection_lost",
+        };
+
+        var duration = (int)Math.Max(0, (DateTimeOffset.UtcNow - _startedAt).TotalSeconds);
+        var entry = new SessionHistoryEntry
+        {
+            Direction = "outgoing",
+            PeerName = _info.HostName,
+            Mode = _info.Mode == ConnectionMode.Direct ? "direct" : "relay",
+            AuthMode = _info.AuthMode,
+            Outcome = outcome,
+            DurationSeconds = duration,
+        };
+
+        try
+        {
+            _recordHistory(entry);
+        }
+        catch
+        {
+            // History persistence must never break viewer shutdown.
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        _controller.VideoFrameReceived -= OnFrame;
+        _controller.ControlReceived -= OnControl;
+        _controller.ClipboardReceived -= OnClipboard;
+        _controller.Closed -= OnClosed;
+
+        StopTimers();
+        RecordHistory("disposed");
+
+        try
+        {
+            await _controller.DisposeAsync();
+        }
+        catch
+        {
+            // ignored
+        }
+
+        void ReleaseBitmap()
+        {
+            lock (_frameLock)
+            {
+                _pendingFrame = null;
+            }
+
+            var old = VideoSource;
+            VideoSource = null;
+            old?.Dispose();
+        }
+
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            ReleaseBitmap();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(ReleaseBitmap);
+        }
+    }
+}

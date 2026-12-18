@@ -1,0 +1,116 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:DrishtiRemote.App.ViewModels"
+        xmlns:pages="using:DrishtiRemote.App.Views.Pages"
+        x:Class="DrishtiRemote.App.Views.MainWindow"
+        Title="Drishti Remote"
+        Width="1200" Height="780"
+        MinWidth="980" MinHeight="640"
+        WindowStartupLocation="CenterScreen"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        Background="{DynamicResource AppBackgroundBrush}">
+  <Window.DataTemplates>
+    <DataTemplate DataType="vm:HomeViewModel">
+      <pages:HomePage />
+    </DataTemplate>
+    <DataTemplate DataType="vm:ConnectViewModel">
+      <pages:ConnectPage />
+    </DataTemplate>
+    <DataTemplate DataType="vm:SessionsViewModel">
+      <pages:SessionsPage />
+    </DataTemplate>
+    <DataTemplate DataType="vm:SettingsViewModel">
+      <pages:SettingsPage />
+    </DataTemplate>
+    <DataTemplate DataType="vm:AboutViewModel">
+      <pages:AboutPage />
+    </DataTemplate>
+  </Window.DataTemplates>
+
+  <Grid ColumnDefinitions="252,*">
+    <!-- Sidebar -->
+    <Border Grid.Column="0"
+            Background="{DynamicResource SidebarBackgroundBrush}"
+            BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="0,0,1,0">
+      <DockPanel LastChildFill="True">
+        <StackPanel DockPanel.Dock="Top" Margin="18,24,18,22" Orientation="Horizontal" Spacing="12">
+          <Border Width="42" Height="42" CornerRadius="12">
+            <Border.Background>
+              <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                <GradientStop Color="#6366F1" Offset="0" />
+                <GradientStop Color="#8B5CF6" Offset="1" />
+              </LinearGradientBrush>
+            </Border.Background>
+            <TextBlock Text="दृ" FontSize="21" FontWeight="Bold" Foreground="White"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <StackPanel VerticalAlignment="Center" Spacing="1">
+            <TextBlock Text="Drishti Remote" FontSize="16" FontWeight="Bold" />
+            <TextBlock Text="See and control, anywhere" Classes="caption" />
+          </StackPanel>
+        </StackPanel>
+
+        <Border DockPanel.Dock="Bottom" Margin="14,10,14,16" Classes="subtle" Padding="12">
+          <StackPanel Spacing="5">
+            <TextBlock Text="THIS PC" Classes="label" />
+            <TextBlock Text="{Binding Home.FormattedDeviceId}" Classes="mono" FontSize="15" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding Home.UnattendedText}" Classes="caption" />
+          </StackPanel>
+        </Border>
+
+        <StackPanel Margin="12,4,12,0" Spacing="4">
+          <Button Classes="nav" Classes.active="{Binding IsHomeSelected}"
+                  Command="{Binding NavigateCommand}" CommandParameter="Home">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <TextBlock Text="&#xE80F;" Classes="glyph" FontSize="16" VerticalAlignment="Center" />
+              <TextBlock Text="This PC" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Classes="nav" Classes.active="{Binding IsConnectSelected}"
+                  Command="{Binding NavigateCommand}" CommandParameter="Connect">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <TextBlock Text="&#xE72D;" Classes="glyph" FontSize="16" VerticalAlignment="Center" />
+              <TextBlock Text="Connect" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Classes="nav" Classes.active="{Binding IsSessionsSelected}"
+                  Command="{Binding NavigateCommand}" CommandParameter="Sessions">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <TextBlock Text="&#xE81C;" Classes="glyph" FontSize="16" VerticalAlignment="Center" />
+              <TextBlock Text="Sessions" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Classes="nav" Classes.active="{Binding IsSettingsSelected}"
+                  Command="{Binding NavigateCommand}" CommandParameter="Settings">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <TextBlock Text="&#xE713;" Classes="glyph" FontSize="16" VerticalAlignment="Center" />
+              <TextBlock Text="Settings" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Classes="nav" Classes.active="{Binding IsAboutSelected}"
+                  Command="{Binding NavigateCommand}" CommandParameter="About">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <TextBlock Text="&#xE946;" Classes="glyph" FontSize="16" VerticalAlignment="Center" />
+              <TextBlock Text="About" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <!-- Content -->
+    <Grid Grid.Column="1" RowDefinitions="Auto,*">
+      <Border Grid.Row="0" Classes="banner" IsVisible="{Binding HasActiveSession}">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+          <Ellipse Width="10" Height="10" Fill="{DynamicResource DangerBrush}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Text="{Binding ActiveSessionText}"
+                     Foreground="{DynamicResource BannerTextBrush}" FontWeight="SemiBold"
+                     VerticalAlignment="Center" TextWrapping="Wrap" />
+          <Button Grid.Column="2" Classes="danger" Content="End session" Command="{Binding EndSessionsCommand}" />
+        </Grid>
+      </Border>
+      <ContentControl Grid.Row="1" Content="{Binding CurrentPage}" />
+    </Grid>
+  </Grid>
+</Window>

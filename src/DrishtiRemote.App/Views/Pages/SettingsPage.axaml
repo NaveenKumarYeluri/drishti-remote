@@ -1,0 +1,193 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="DrishtiRemote.App.Views.Pages.SettingsPage"
+             Foreground="{DynamicResource TextPrimaryBrush}">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="30,26,30,30" Spacing="18" MaxWidth="980">
+
+      <StackPanel Spacing="4">
+        <TextBlock Text="Settings" Classes="h1" />
+        <TextBlock Text="Hosting, security, and streaming defaults. Changes apply when you select Save settings." Classes="subtitle" />
+      </StackPanel>
+
+      <!-- This device -->
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <TextBlock Text="This device" Classes="h2" />
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
+            <StackPanel Grid.Column="0" Spacing="6">
+              <TextBlock Text="DISPLAY NAME" Classes="label" />
+              <TextBox Text="{Binding DisplayName, Mode=TwoWay}" Watermark="Name shown to other devices" />
+              <TextBlock Text="Shown to controllers, in consent requests, and to devices on your network." Classes="caption" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="6">
+              <TextBlock Text="YOUR CONTROLLER NAME" Classes="label" />
+              <TextBox Text="{Binding ControllerName, Mode=TwoWay}" Watermark="Defaults to your Windows user name" />
+              <TextBlock Text="Shown on the remote PC while you are connected. Leave empty to use your Windows user name." Classes="caption" />
+            </StackPanel>
+          </Grid>
+          <StackPanel Spacing="6">
+            <TextBlock Text="DEVICE ID" Classes="label" />
+            <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="12">
+              <Border Classes="subtle" Padding="14,8">
+                <TextBlock Text="{Binding FormattedDeviceId}" Classes="mono" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+              </Border>
+              <Button Grid.Column="1" Classes="secondary" Content="Generate new ID" Command="{Binding RegenerateDeviceIdCommand}" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="2" Text="Changing the ID disconnects the relay registration and makes the old ID unreachable." Classes="caption" VerticalAlignment="Center" />
+            </Grid>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <!-- Hosting & network -->
+      <Border Classes="card">
+        <StackPanel Spacing="16">
+          <TextBlock Text="Hosting &amp; network" Classes="h2" />
+
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <StackPanel Spacing="2">
+              <TextBlock Text="Accept incoming connections" FontWeight="SemiBold" />
+              <TextBlock Text="Master switch for this PC. Turn it off to block every new connection." Classes="caption" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="1" IsChecked="{Binding AllowIncoming, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
+          </Grid>
+
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <StackPanel Spacing="2">
+              <TextBlock Text="Allow attended sessions" FontWeight="SemiBold" />
+              <TextBlock Text="People with the current one-time code can ask to connect; you approve each request." Classes="caption" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="1" IsChecked="{Binding AllowAttended, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
+          </Grid>
+
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <StackPanel Spacing="2">
+              <TextBlock Text="Register on the relay server" FontWeight="SemiBold" />
+              <TextBlock Text="Required for connections over the internet using your 9-digit device ID." Classes="caption" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnableRelay, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
+          </Grid>
+
+          <StackPanel Spacing="6" Margin="0,0,0,4">
+            <TextBlock Text="RELAY URL" Classes="label" />
+            <TextBox Text="{Binding RelayUrl, Mode=TwoWay}" Watermark="ws://127.0.0.1:47800" MaxWidth="420" HorizontalAlignment="Left" MinWidth="380" />
+            <TextBlock Text="Address of your self-hosted Drishti relay (ws:// or wss://). Only needed when the relay is enabled." Classes="caption" />
+          </StackPanel>
+
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+            <StackPanel Grid.Column="1" Spacing="2">
+              <TextBlock Text="Direct TCP listener" FontWeight="SemiBold" />
+              <TextBlock Text="Accepts direct connections on your LAN, or over the internet if you forward the port." Classes="caption" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="2" IsChecked="{Binding EnableDirectListener, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
+          </Grid>
+
+          <StackPanel Spacing="6">
+            <TextBlock Text="DIRECT PORT" Classes="label" />
+            <TextBox Text="{Binding DirectPortText, Mode=TwoWay}" Width="140" HorizontalAlignment="Left" />
+            <TextBlock Text="TCP port between 1024 and 65535. Default is 47821." Classes="caption" />
+          </StackPanel>
+
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <StackPanel Spacing="2">
+              <TextBlock Text="Local network discovery" FontWeight="SemiBold" />
+              <TextBlock Text="Announces this PC on your network and lists other Drishti Remote devices automatically." Classes="caption" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnableLanDiscovery, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!-- Stream defaults -->
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <StackPanel Spacing="2">
+            <TextBlock Text="Default stream quality" Classes="h2" />
+            <TextBlock Text="New incoming sessions start with these values. You can still change quality, frame rate, and scale live from the viewer." Classes="caption" />
+          </StackPanel>
+          <Grid ColumnDefinitions="150,*,64" ColumnSpacing="12">
+            <TextBlock Text="JPEG quality" Classes="muted" VerticalAlignment="Center" />
+            <Slider Grid.Column="1" Minimum="30" Maximum="95" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding Quality, Mode=TwoWay}" />
+            <TextBlock Grid.Column="2" Text="{Binding QualityLabel}" Classes="mono" VerticalAlignment="Center" HorizontalAlignment="Right" />
+          </Grid>
+          <Grid ColumnDefinitions="150,*,64" ColumnSpacing="12">
+            <TextBlock Text="Frame rate" Classes="muted" VerticalAlignment="Center" />
+            <Slider Grid.Column="1" Minimum="5" Maximum="30" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding MaxFps, Mode=TwoWay}" />
+            <TextBlock Grid.Column="2" Text="{Binding MaxFpsLabel}" Classes="mono" VerticalAlignment="Center" HorizontalAlignment="Right" />
+          </Grid>
+          <Grid ColumnDefinitions="150,*,64" ColumnSpacing="12">
+            <TextBlock Text="Resolution scale" Classes="muted" VerticalAlignment="Center" />
+            <Slider Grid.Column="1" Minimum="25" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" Value="{Binding ScalePercent, Mode=TwoWay}" />
+            <TextBlock Grid.Column="2" Text="{Binding ScaleLabel}" Classes="mono" VerticalAlignment="Center" HorizontalAlignment="Right" />
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!-- Unattended access -->
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <StackPanel Spacing="2">
+            <TextBlock Text="Unattended access" Classes="h2" />
+            <TextBlock Text="Allow connecting with a saved password instead of a one-time code and approval." Classes="caption" />
+          </StackPanel>
+
+          <Border Classes="subtle">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+              <Border Classes="chip" Classes.online="{Binding UnattendedEnabled}" VerticalAlignment="Top">
+                <TextBlock Text="Unattended" />
+              </Border>
+              <TextBlock Grid.Column="1" Text="{Binding UnattendedStatusText}" Classes="muted" FontSize="13" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+
+          <Border Classes="errorBox">
+            <TextBlock Text="Only enable this on a PC you keep physically secure. Anyone with the password can control it without you present. The password itself is never stored — only a salted SRP verifier." />
+          </Border>
+
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+            <TextBox Grid.Column="0" Text="{Binding NewPassword, Mode=TwoWay}" PasswordChar="&#x25CF;"
+                     Watermark="New password (at least 8 characters)" />
+            <TextBox Grid.Column="1" Text="{Binding ConfirmPassword, Mode=TwoWay}" PasswordChar="&#x25CF;"
+                     Watermark="Confirm password" />
+          </Grid>
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Classes="primary" Content="Enable / change password" Command="{Binding SetPasswordCommand}" />
+            <Button Classes="dangerOutline" Content="Disable unattended access" Command="{Binding RemovePasswordCommand}"
+                    IsVisible="{Binding UnattendedEnabled}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <!-- Appearance & startup -->
+      <Border Classes="card">
+        <StackPanel Spacing="16">
+          <TextBlock Text="Appearance &amp; startup" Classes="h2" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <StackPanel Spacing="2">
+              <TextBlock Text="Theme" FontWeight="SemiBold" />
+              <TextBlock Text="Choose a fixed dark or light look, or follow the Windows app theme." Classes="caption" />
+            </StackPanel>
+            <ComboBox Grid.Column="1" ItemsSource="{Binding Themes}" SelectedItem="{Binding SelectedTheme, Mode=TwoWay}" Width="160" VerticalAlignment="Center" />
+          </Grid>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <StackPanel Spacing="2">
+              <TextBlock Text="Start with Windows" FontWeight="SemiBold" />
+              <TextBlock Text="Launch Drishti Remote when you sign in to Windows (current user only, no admin required)." Classes="caption" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="1" IsChecked="{Binding StartWithWindows, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!-- Save -->
+      <Border Classes="card">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16">
+          <Button Grid.Column="0" Classes="primary" Content="Save settings" Command="{Binding SaveCommand}" MinWidth="150" />
+          <TextBlock Grid.Column="1" Text="{Binding StatusMessage}" Classes="statusText"
+                     Classes.success="{Binding IsStatusSuccess}" Classes.error="{Binding IsStatusError}" VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

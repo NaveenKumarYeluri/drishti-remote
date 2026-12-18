@@ -1,0 +1,92 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="DrishtiRemote.App.Views.Pages.AboutPage"
+             Foreground="{DynamicResource TextPrimaryBrush}">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="30,26,30,30" Spacing="18" MaxWidth="920">
+
+      <StackPanel Spacing="4">
+        <TextBlock Text="About" Classes="h1" />
+        <TextBlock Text="Drishti Remote — open-source remote desktop built with .NET and Avalonia." Classes="subtitle" />
+      </StackPanel>
+
+      <Border Classes="card">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="18">
+          <Border Width="68" Height="68" CornerRadius="18" VerticalAlignment="Top">
+            <Border.Background>
+              <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                <GradientStop Color="#6366F1" Offset="0" />
+                <GradientStop Color="#8B5CF6" Offset="1" />
+              </LinearGradientBrush>
+            </Border.Background>
+            <TextBlock Text="दृ" FontSize="32" FontWeight="Bold" Foreground="White"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <StackPanel Grid.Column="1" Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <TextBlock Text="Drishti Remote" Classes="h1" />
+              <Border Classes="chip accent" VerticalAlignment="Center">
+                <TextBlock Text="{Binding VersionText}" />
+              </Border>
+            </StackPanel>
+            <TextBlock TextWrapping="Wrap" Classes="muted" FontSize="13.5"
+                       Text="दृष्टि (Drishti) means vision. Drishti Remote lets you view and control another Windows PC over your local network or across the internet, with end-to-end encryption and a hybrid connection model: zero-config LAN discovery, direct TCP, and an optional self-hosted relay for 9-digit ID connections." />
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Button Classes="secondary" Command="{Binding OpenRepositoryCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Text="&#xE774;" Classes="glyph" FontSize="14" VerticalAlignment="Center" />
+                  <TextBlock Text="View on GitHub" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+            </StackPanel>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <TextBlock Text="Security by design" Classes="h2" />
+          <StackPanel Spacing="10">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+              <TextBlock Text="&#xE72E;" Classes="glyph" FontSize="15" Foreground="{DynamicResource SuccessTextBrush}" Margin="0,2,0,0" />
+              <TextBlock Grid.Column="1" TextWrapping="Wrap" Classes="muted" FontSize="13.5" Text="End-to-end encryption: SRP-6a password-authenticated key exchange (RFC 3526 group 14, SHA-256) derives AES-256-GCM session keys that only the two endpoints know." />
+            </Grid>
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+              <TextBlock Text="&#xE72E;" Classes="glyph" FontSize="15" Foreground="{DynamicResource SuccessTextBrush}" Margin="0,2,0,0" />
+              <TextBlock Grid.Column="1" TextWrapping="Wrap" Classes="muted" FontSize="13.5" Text="Attended sessions use a one-time code that rotates every 5 minutes and after each connection, plus explicit host approval before any screen data is sent." />
+            </Grid>
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+              <TextBlock Text="&#xE72E;" Classes="glyph" FontSize="15" Foreground="{DynamicResource SuccessTextBrush}" Margin="0,2,0,0" />
+              <TextBlock Grid.Column="1" TextWrapping="Wrap" Classes="muted" FontSize="13.5" Text="Unattended access is opt-in and stores only a salted SRP verifier, never the plaintext password." />
+            </Grid>
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+              <TextBlock Text="&#xE72E;" Classes="glyph" FontSize="15" Foreground="{DynamicResource SuccessTextBrush}" Margin="0,2,0,0" />
+              <TextBlock Grid.Column="1" TextWrapping="Wrap" Classes="muted" FontSize="13.5" Text="The relay server only matches 9-digit IDs and forwards already-encrypted frames. It never sees your screen, input, code, or password." />
+            </Grid>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card">
+        <StackPanel Spacing="10">
+          <TextBlock Text="License" Classes="h2" />
+          <TextBlock TextWrapping="Wrap" Classes="muted" FontSize="13.5"
+                     Text="Drishti Remote is free software licensed under the GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later). You are free to use, study, share, and modify it. If you modify it and let others use it over a network, you must make the modified source available under the same license." />
+          <TextBlock TextWrapping="Wrap" Classes="caption"
+                     Text="This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE." />
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card">
+        <StackPanel Spacing="10">
+          <TextBlock Text="Built with" Classes="h2" />
+          <TextBlock TextWrapping="Wrap" Classes="muted" FontSize="13.5"
+                     Text=".NET 10 · Avalonia UI 11 · SkiaSharp · ASP.NET Core (self-hosted relay server) · xUnit" />
+          <TextBlock TextWrapping="Wrap" Classes="caption"
+                     Text="Windows capture uses GDI BitBlt with cursor composition and SkiaSharp JPEG encoding; input is injected through Win32 SendInput." />
+        </StackPanel>
+      </Border>
+
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

@@ -1,0 +1,368 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using DrishtiRemote.App.Services;
+using DrishtiRemote.App.ViewModels;
+using DrishtiRemote.Core.Protocol;
+
+namespace DrishtiRemote.App.Views;
+
+public partial class ViewerWindow : Window
+{
+    private readonly ViewerViewModel _viewModel;
+    private readonly Dictionary<Key, (int VirtualKey, bool Extended)> _downKeys = new();
+    private readonly HashSet<Key> _pressedKeys = new();
+    private bool _disposed;
+
+    public ViewerWindow(ViewerViewModel viewModel)
+    {
+        _viewModel = viewModel;
+        InitializeComponent();
+        DataContext = viewModel;
+
+        // Tunnel handlers forward remote input before toolbar controls can consume it.
+        AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, OnPreviewKeyUp, RoutingStrategies.Tunnel);
+        AddHandler(TextInputEvent, OnPreviewTextInput, RoutingStrategies.Tunnel);
+
+        // Losing focus (e.g. Alt+Tab) must not leave keys stuck down on the remote host.
+        Deactivated += (_, _) => ReleaseAllKeys();
+    }
+
+    protected override void OnOpened(EventArgs e)
+    {
+        base.OnOpened(e);
+        Surface.Focus();
+        _viewModel.Start();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        if (!_disposed)
+        {
+            _disposed = true;
+            _ = _viewModel.DisposeAsync();
+        }
+
+        base.OnClosed(e);
+    }
+
+    // ----- Keyboard -----
+
+    private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var key = e.Key;
+        if (key == Key.F11)
+        {
+            ToggleFullscreen();
+            e.Handled = true;
+            return;
+        }
+
+        if (key == Key.Escape && _viewModel.IsFullscreen)
+        {
+            SetFullscreen(false);
+            e.Handled = true;
+            return;
+        }
+
+        if (key == Key.None)
+        {
+            return;
+        }
+
+        _pressedKeys.Add(key);
+
+        if (VirtualKeys.IsModifierKey(key))
+        {
+            // Send modifiers (Ctrl/Alt/Shift/Win) so shortcuts stay held on the host.
+            if (VirtualKeys.TryGetVirtualKey(key, out var modVk, out var modExt))
+            {
+                SendKeyDownOnce(key, modVk, modExt);
+            }
+
+            e.Handled = true;
+            return;
+        }
+
+        var ctrl = false;
+        var alt = false;
+        var win = false;
+        foreach (var pressed in _pressedKeys)
+        {
+            ctrl |= VirtualKeys.IsControlKey(pressed);
+            alt |= VirtualKeys.IsAltKey(pressed);
+            win |= VirtualKeys.IsWindowsKey(pressed);
+        }
+
+        // Ctrl+Alt together is AltGr on many layouts: let TextInput deliver the character.
+        var shortcut = (ctrl && !alt) || (alt && !ctrl) || win;
+        if (VirtualKeys.IsTextKey(key) && !shortcut)
+        {
+            // The character arrives through TextInput; swallow the key so focused controls do not react.
+            e.Handled = true;
+            return;
+        }
+
+        if (VirtualKeys.TryGetVirtualKey(key, out var vk, out var extended))
+        {
+            if (SendKeyDownOnce(key, vk, extended))
+            {
+                e.Handled = true;
+            }
+        }
+        else if (VirtualKeys.IsTextKey(key))
+        {
+            e.Handled = true;
+        }
+    }
+
+    private void OnPreviewKeyUp(object? sender, KeyEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var key = e.Key;
+        if (key == Key.F11)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        _pressedKeys.Remove(key);
+
+        if (_downKeys.Remove(key, out var entry))
+        {
+            _viewModel.SendKey(entry.VirtualKey, false, entry.Extended);
+            e.Handled = true;
+        }
+        else if (VirtualKeys.IsTextKey(key) || VirtualKeys.IsModifierKey(key))
+        {
+            e.Handled = true;
+        }
+    }
+
+    private void OnPreviewTextInput(object? sender, TextInputEventArgs e)
+    {
+        if (_disposed || string.IsNullOrEmpty(e.Text))
+        {
+            return;
+        }
+
+        // Ignore Ctrl+letter shortcuts; AltGr (Ctrl+Alt) still produces text.
+        var ctrl = false;
+        var alt = false;
+        foreach (var pressed in _pressedKeys)
+        {
+            ctrl |= VirtualKeys.IsControlKey(pressed);
+            alt |= VirtualKeys.IsAltKey(pressed);
+        }
+
+        if (ctrl && !alt)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        var text = e.Text;
+        if (text.Any(char.IsControl))
+        {
+            var filtered = new string(text.Where(c => !char.IsControl(c)).ToArray());
+            if (filtered.Length == 0)
+            {
+                e.Handled = true;
+                return;
+            }
+
+            text = filtered;
+        }
+
+        _viewModel.SendText(text);
+        e.Handled = true;
+    }
+
+    private bool SendKeyDownOnce(Key key, int virtualKey, bool extended)
+    {
+        if (!_downKeys.TryAdd(key, (virtualKey, extended)))
+        {
+            return false;
+        }
+
+        _viewModel.SendKey(virtualKey, true, extended);
+        return true;
+    }
+
+    private void ReleaseAllKeys()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _pressedKeys.Clear();
+        foreach (var entry in _downKeys.Values)
+        {
+            _viewModel.SendKey(entry.VirtualKey, false, entry.Extended);
+        }
+
+        _downKeys.Clear();
+    }
+
+    // ----- Mouse -----
+
+    private void OnPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_disposed || !_viewModel.IsVideoVisible)
+        {
+            return;
+        }
+
+        if (TryMapPoint(e.GetPosition(Surface), clamp: false, out var nx, out var ny))
+        {
+            _viewModel.SendMouseMove(nx, ny);
+        }
+    }
+
+    private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (_disposed || !_viewModel.IsVideoVisible)
+        {
+            return;
+        }
+
+        Surface.Focus();
+        var point = e.GetCurrentPoint(Surface);
+        var button = point.Properties.PointerUpdateKind switch
+        {
+            PointerUpdateKind.LeftButtonPressed => MouseButtons.Left,
+            PointerUpdateKind.RightButtonPressed => MouseButtons.Right,
+            PointerUpdateKind.MiddleButtonPressed => MouseButtons.Middle,
+            _ => null,
+        };
+
+        if (button is not null && TryMapPoint(point.Position, clamp: true, out var nx, out var ny))
+        {
+            _viewModel.SendMouseButton(button, true, nx, ny);
+            e.Handled = true;
+        }
+    }
+
+    private void OnPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_disposed || !_viewModel.IsVideoVisible)
+        {
+            return;
+        }
+
+        var point = e.GetCurrentPoint(Surface);
+        var button = point.Properties.PointerUpdateKind switch
+        {
+            PointerUpdateKind.LeftButtonReleased => MouseButtons.Left,
+            PointerUpdateKind.RightButtonReleased => MouseButtons.Right,
+            PointerUpdateKind.MiddleButtonReleased => MouseButtons.Middle,
+            _ => null,
+        };
+
+        if (button is not null && TryMapPoint(point.Position, clamp: true, out var nx, out var ny))
+        {
+            _viewModel.SendMouseButton(button, false, nx, ny);
+            e.Handled = true;
+        }
+    }
+
+    private void OnPointerWheelChanged(object? sender, PointerWheelEventArgs e)
+    {
+        if (_disposed || !_viewModel.IsVideoVisible)
+        {
+            return;
+        }
+
+        var delta = (int)Math.Round(e.Delta.Y * 120);
+        if (delta != 0)
+        {
+            _viewModel.SendMouseWheel(delta);
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>Maps a point on the letterboxed image surface to normalized (0..1) display coordinates.</summary>
+    private bool TryMapPoint(Point point, bool clamp, out double nx, out double ny)
+    {
+        nx = 0;
+        ny = 0;
+        var frameWidth = _viewModel.FrameWidth;
+        var frameHeight = _viewModel.FrameHeight;
+        var boundsW = Surface.Bounds.Width;
+        var boundsH = Surface.Bounds.Height;
+        if (frameWidth <= 0 || frameHeight <= 0 || boundsW <= 0 || boundsH <= 0)
+        {
+            return false;
+        }
+
+        var scale = Math.Min(boundsW / frameWidth, boundsH / frameHeight);
+        var renderedW = frameWidth * scale;
+        var renderedH = frameHeight * scale;
+        var offsetX = (boundsW - renderedW) / 2.0;
+        var offsetY = (boundsH - renderedH) / 2.0;
+
+        var x = (point.X - offsetX) / renderedW;
+        var y = (point.Y - offsetY) / renderedH;
+
+        if (clamp)
+        {
+            nx = Math.Clamp(x, 0, 1);
+            ny = Math.Clamp(y, 0, 1);
+            return true;
+        }
+
+        if (x is < 0 or > 1 || y is < 0 or > 1)
+        {
+            return false;
+        }
+
+        nx = x;
+        ny = y;
+        return true;
+    }
+
+    // ----- Toolbar -----
+
+    private void OnFullscreenClick(object? sender, RoutedEventArgs e) => ToggleFullscreen();
+
+    private void OnDisconnectClick(object? sender, RoutedEventArgs e) => _ = DisconnectSafelyAsync();
+
+    private async Task DisconnectSafelyAsync()
+    {
+        try
+        {
+            await _viewModel.DisconnectAsync();
+        }
+        catch
+        {
+            // The session is already gone; the overlay reflects it.
+        }
+        finally
+        {
+            Surface.Focus();
+        }
+    }
+
+    private void OnCloseWindowClick(object? sender, RoutedEventArgs e) => Close();
+
+    private void ToggleFullscreen() => SetFullscreen(!_viewModel.IsFullscreen);
+
+    private void SetFullscreen(bool fullscreen)
+    {
+        _viewModel.IsFullscreen = fullscreen;
+        WindowState = fullscreen ? WindowState.FullScreen : WindowState.Normal;
+        Surface.Focus();
+    }
+}

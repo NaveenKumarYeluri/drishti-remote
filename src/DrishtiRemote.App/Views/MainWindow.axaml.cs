@@ -1,0 +1,66 @@
+using Avalonia.Controls;
+using DrishtiRemote.App.ViewModels;
+using DrishtiRemote.Core.Services;
+
+namespace DrishtiRemote.App.Views;
+
+public partial class MainWindow : Window
+{
+    private readonly MainWindowViewModel _viewModel;
+    private readonly Queue<ConsentPrompt> _consentQueue = new();
+    private bool _showingConsent;
+
+    public MainWindow(MainWindowViewModel viewModel)
+    {
+        _viewModel = viewModel;
+        InitializeComponent();
+        DataContext = viewModel;
+
+        _viewModel.ConsentRequested += OnConsentRequested;
+        _viewModel.ViewerRequested += OnViewerRequested;
+    }
+
+    private void OnConsentRequested(ConsentPrompt prompt)
+    {
+        _consentQueue.Enqueue(prompt);
+        if (!_showingConsent)
+        {
+            _ = ShowQueuedConsentsAsync();
+        }
+    }
+
+    private async Task ShowQueuedConsentsAsync()
+    {
+        _showingConsent = true;
+        try
+        {
+            while (_consentQueue.Count > 0)
+            {
+                var prompt = _consentQueue.Dequeue();
+                if (prompt.IsCompleted)
+                {
+                    continue;
+                }
+
+                var dialog = new ConsentDialog(prompt);
+                await dialog.ShowDialog(this);
+
+                // Closing the dialog without pressing Allow denies the request.
+                if (!prompt.IsCompleted)
+                {
+                    prompt.Deny();
+                }
+            }
+        }
+        finally
+        {
+            _showingConsent = false;
+        }
+    }
+
+    private void OnViewerRequested(ViewerViewModel viewer)
+    {
+        var window = new ViewerWindow(viewer);
+        window.Show(this);
+    }
+}

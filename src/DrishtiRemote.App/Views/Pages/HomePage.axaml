@@ -1,0 +1,175 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="DrishtiRemote.App.Views.Pages.HomePage"
+             Foreground="{DynamicResource TextPrimaryBrush}">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="30,26,30,30" Spacing="18">
+
+      <!-- Header -->
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+        <StackPanel Spacing="4">
+          <TextBlock Text="This PC" Classes="h1" />
+          <TextBlock Text="Let someone connect to this computer. Share the device ID and the current security code." Classes="subtitle" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <TextBlock Text="Accept connections" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <ToggleSwitch IsChecked="{Binding AllowIncoming, Mode=TwoWay}" OnContent="" OffContent="" />
+          </StackPanel>
+          <Button Classes="primary" Command="{Binding GoToConnectCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock Text="&#xE72D;" Classes="glyph" FontSize="14" VerticalAlignment="Center" />
+              <TextBlock Text="Connect to a device" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
+      </Grid>
+
+      <Border Classes="infoBox" IsVisible="{Binding HasNotice}">
+        <TextBlock Text="{Binding Notice}" />
+      </Border>
+      <Border Classes="errorBox" IsVisible="{Binding IsPaused}">
+        <TextBlock Text="Incoming connections are paused. Nobody can connect to this PC until you turn Accept connections back on." />
+      </Border>
+
+      <!-- Device ID + security code -->
+      <Grid ColumnDefinitions="*,*" ColumnSpacing="18">
+        <Border Grid.Column="0" Classes="card">
+          <StackPanel Spacing="12">
+            <TextBlock Text="YOUR DEVICE ID" Classes="label" />
+            <Border Background="{DynamicResource CodeBackgroundBrush}" CornerRadius="12" Padding="16,14">
+              <TextBlock Text="{Binding FormattedDeviceId}" Classes="code" FontSize="34" LetterSpacing="2" />
+            </Border>
+            <TextBlock Text="Share this 9-digit ID with the person connecting to you. It works from anywhere when the relay is online."
+                       Classes="caption" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Classes="secondary" Command="{Binding CopyDeviceIdCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Text="&#xE8C8;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
+                  <TextBlock Text="Copy ID" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+              <Button Classes="ghost" Content="How do I connect?" Command="{Binding GoToConnectCommand}" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
+              <Border Classes="chip" Classes.online="{Binding RelayOnline}" Classes.warn="{Binding RelayConnecting}" Classes.error="{Binding RelayError}">
+                <TextBlock Text="{Binding RelayStateText}" />
+              </Border>
+              <Border Classes="chip" Classes.online="{Binding DirectOnline}" Classes.warn="{Binding DirectProblem}">
+                <TextBlock Text="{Binding DirectStateText}" />
+              </Border>
+              <Border Classes="chip" Classes.online="{Binding LanOnline}">
+                <TextBlock Text="{Binding LanStateText}" />
+              </Border>
+            </StackPanel>
+            <StackPanel Spacing="4" Margin="0,2,0,0">
+              <TextBlock Text="{Binding RelayDetail}" Classes="caption" />
+              <TextBlock Text="{Binding DirectDetail}" Classes="caption" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <Border Grid.Column="1" Classes="card">
+          <StackPanel Spacing="12">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="SECURITY CODE" Classes="label" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Text="{Binding CodeExpiresText}" Classes="caption" VerticalAlignment="Center" />
+            </Grid>
+            <Border Background="{DynamicResource CodeBackgroundBrush}" CornerRadius="12" Padding="16,14">
+              <TextBlock Text="{Binding SecurityCode}" Classes="code" FontSize="34" LetterSpacing="3" />
+            </Border>
+            <TextBlock Text="The person connecting enters this one-time code, then you approve the request. It rotates every 5 minutes and after each session."
+                       Classes="caption" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Classes="secondary" Command="{Binding CopyCodeCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Text="&#xE8C8;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
+                  <TextBlock Text="Copy code" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+              <Button Classes="secondary" Command="{Binding RefreshCodeCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Text="&#xE72C;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
+                  <TextBlock Text="New code" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+            </StackPanel>
+            <Border Classes="subtle" Padding="12,10">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <TextBlock Text="&#xE72E;" Classes="glyph" FontSize="15" VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                <TextBlock Grid.Column="1" Text="{Binding UnattendedText}" Classes="caption" VerticalAlignment="Center" />
+              </Grid>
+            </Border>
+          </StackPanel>
+        </Border>
+      </Grid>
+
+      <!-- Active sessions -->
+      <Border Classes="card" IsVisible="{Binding HasActiveSessions}">
+        <StackPanel Spacing="12">
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel Spacing="2">
+              <TextBlock Text="Active sessions" Classes="h2" />
+              <TextBlock Text="These people can currently see your screen and use your mouse and keyboard." Classes="caption" />
+            </StackPanel>
+            <Button Grid.Column="1" Classes="dangerOutline" Content="Disconnect all" Command="{Binding EndAllSessionsCommand}" VerticalAlignment="Center" />
+          </Grid>
+          <ItemsControl ItemsSource="{Binding ActiveSessions}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Classes="subtle" Margin="0,0,0,8">
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                    <Border Width="36" Height="36" CornerRadius="10" Background="{DynamicResource DangerSoftBrush}">
+                      <TextBlock Text="&#xE7F4;" Classes="glyph" FontSize="16" Foreground="{DynamicResource DangerTextBrush}"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                      <TextBlock Text="{Binding ControllerName}" FontWeight="SemiBold" />
+                      <TextBlock Text="{Binding Subtitle}" Classes="caption" />
+                    </StackPanel>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
+      <!-- Nearby LAN devices -->
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <StackPanel Spacing="2">
+            <TextBlock Text="Nearby devices" Classes="h2" />
+            <TextBlock Text="Other Drishti Remote PCs discovered on your local network. Select Connect to fill in their direct address." Classes="caption" />
+          </StackPanel>
+          <TextBlock Text="No devices found yet. Open Drishti Remote on another PC on this network and it will appear here automatically."
+                     Classes="muted" IsVisible="{Binding NoLanDevices}" />
+          <ItemsControl ItemsSource="{Binding LanDevices}" IsVisible="{Binding HasLanDevices}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Classes="subtle" Margin="0,0,0,8">
+                  <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
+                    <Border Width="38" Height="38" CornerRadius="10" Background="{DynamicResource AccentSoftBrush}">
+                      <TextBlock Text="&#xE7F4;" Classes="glyph" FontSize="17" Foreground="{DynamicResource AccentTextBrush}"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                      <TextBlock Text="{Binding DeviceId}" Classes="caption" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="2" Text="{Binding EndPointText}" Classes="mono caption" VerticalAlignment="Center" />
+                    <Button Grid.Column="3" Classes="secondary" Content="Connect"
+                            Command="{Binding $parent[ItemsControl].DataContext.ConnectToLanDeviceCommand}"
+                            CommandParameter="{Binding}" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>
