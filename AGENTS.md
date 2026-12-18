@@ -10,8 +10,8 @@ Last updated: 2026-12-18
 
 - **Now:** Windows 10/11 desktop app (host + controller in one app) with modern UI.
 - **Later:** Linux and Android clients/hosts with the same core protocol.
-- **License:** GNU Affero General Public License v3.0 (AGPL-3.0). Chosen to keep the client and self-hosted server open, including when offered as a network service.
-- **Repository:** `https://github.com/NaveenKumarYeluri/drishti-remote` (to be created/pushed once the first working build passes; GitHub CLI is authenticated as `NaveenKumarYeluri`).
+- **License:** GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later). Chosen to keep the client and self-hosted server open, including when offered as a network service.
+- **Repository:** `https://github.com/NaveenKumarYeluri/drishti-remote` (not yet created/pushed; GitHub CLI is authenticated as `NaveenKumarYeluri`).
 
 ### Product goals / modern features
 - Remote screen viewing and mouse/keyboard control over LAN or internet.
@@ -57,14 +57,27 @@ AGENTS.md                              This file
 README.md, LICENSE, docs/              User/developer documentation
 scripts/build.ps1                      Resource-capped local build helper
 src/
-  DrishtiRemote.Core/                  net10.0 shared core: SRP, AES-GCM channel, transports, relay client, LAN discovery, protocol, handshake, settings models
-  DrishtiRemote.Platform.Windows/      net10.0-windows Win32 screen capture, input injection, clipboard, startup
+  DrishtiRemote.Core/                  net10.0 shared core:
+    Security/                          Srp, SrpVerifier, OneTimeCode, SecureChannel, Hkdf
+    Protocol/                          ControlMessage, SessionPackets, codecs
+    Transport/                         ITransport, TcpTransport, RelayClient, RelaySessionTransport
+    Session/                           SessionHandshake (host + controller), HandshakeErrors
+    Net/                               LanDiscovery, EndpointParser
+    Services/                          HostService, HostOptions, HostSessionRunner, ControllerService
+    Storage/                           AppSettings, SettingsStore
+  DrishtiRemote.Platform.Windows/      net10.0-windows Win32 screen capture (GDI+SkiaSharp), SendInput injection, clipboard, startup
   DrishtiRemote.Server/                net10.0 ASP.NET Core relay/rendezvous server (WebSockets)
-  DrishtiRemote.App/                   net10.0-windows Avalonia desktop UI
+  DrishtiRemote.App/                   net10.0-windows Avalonia desktop UI (AssemblyName DrishtiRemote):
+    Program.cs, App.axaml(.cs)         DPI setup, settings/host/view-model composition
+    Styles/Theme.axaml                 Fluent theme overrides, Dark/Light ThemeDictionaries, button/card/chip styles
+    ViewModels/                        MainWindow, Home, Connect, Sessions, Settings, About, Viewer (+ ObservableObject/RelayCommand)
+    Views/                             MainWindow, ConsentDialog, ViewerWindow
+    Views/Pages/                       HomePage, ConnectPage, SessionsPage, SettingsPage, AboutPage
+    Services/                          AppInfo, VirtualKeys (Avalonia Key -> Windows VK mapping)
 tests/
-  DrishtiRemote.Tests/                 xUnit tests (crypto, protocol, integration)
-.github/workflows/                     ci.yml, release.yml
-docs/                                  ARCHITECTURE.md, PROTOCOL.md, SELF_HOSTING.md, SECURITY.md, ROADMAP.md
+  DrishtiRemote.Tests/                 xUnit tests (crypto, protocol, server, integration with fake platform services)
+.github/workflows/                     ci.yml, release.yml (planned)
+docs/                                  ARCHITECTURE.md, PROTOCOL.md, SELF_HOSTING.md, SECURITY.md, ROADMAP.md (planned)
 ```
 
 ## 5. Architecture (implemented design)
@@ -116,46 +129,64 @@ docs/                                  ARCHITECTURE.md, PROTOCOL.md, SELF_HOSTIN
 - Clipboard: Win32 `CF_UNICODETEXT` get/set with retries.
 - Startup: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 
+### 5.7 Core services
+- `HostService`: starts a direct TCP listener, LAN discovery announcer/listener, and a persistent relay loop (with backoff); owns rotating OTP (5 min + after each attended session), active sessions, unattended verifier handling, consent prompts (`ConsentPrompt.Decision`, 60 s timeout, Deny default), and session history events. Raises `StateChanged`, `ConsentRequested`, `HistoryRecorded`.
+- `HostSessionRunner`: per-session host pump. Starts video only after `session_info` is sent; handles control, input, clipboard polling, clipboard set, ping/pong, stream/display changes.
+- `ControllerService`: connects direct or via relay, runs the SRP handshake, sends `hello` and waits for `session_info` (preserving early frames), then exposes events (`VideoFrameReceived`, `ControlReceived`, `ClipboardReceived`, `Closed`) and typed send helpers.
+- `HostOptions.FromSettings(AppSettings)` maps persisted settings to hosting options; `MainWindowViewModel` only restarts hosting when host-relevant options changed.
+- `AppSettings`/`SettingsStore`: `%APPDATA%\DrishtiRemote\settings.json` (device ID, display/controller name, relay URL, ports, toggles, stream defaults, theme, startup, saved devices (max 12), history, stored unattended SRP verifier).
+
+### 5.8 Avalonia app
+- Fluent theme (`RequestedThemeVariant` Dark/Light/Default from settings) + `Styles/Theme.axaml` custom Dark/Light brushes, typography classes, cards, chips, buttons (`primary`, `secondary`, `ghost`, `danger`, `dangerOutline`, `nav`, `mode`, `pill`). Sidebar uses "Segoe MDL2 Assets" glyphs; no icon file.
+- `MainWindow`: sidebar (This PC, Connect, Sessions, Settings, About), sidebar device summary footer, active-session banner with End session, `ContentControl` + `DataTemplate` page mapping. Owns queued modal `ConsentDialog`s (allow/deny, 200 ms countdown, closes on timeout/cancel) and opens non-modal `ViewerWindow`.
+- `HomeViewModel`/`HomePage`: formatted device ID, security code with 1 s countdown, copy/rotate commands, relay/direct/LAN status chips + details, Accept connections toggle, unattended status, active sessions list, nearby LAN devices with one-click prefill to Connect.
+- `ConnectViewModel`/`ConnectPage`: Relay (9-digit ID) vs Direct (host:port) mode cards, one-time code vs unattended password, controller name, Enter-to-connect, error/status, saved recent devices.
+- `SessionsViewModel`/`SessionsPage`: history rows (direction, peer, mode, auth, outcome chip, duration, local time), clear history.
+- `SettingsViewModel`/`SettingsPage`: device/display/controller names, regenerate device ID, hosting toggles, relay URL + direct port validation, stream default sliders (JPEG 30-95, FPS 5-30, scale 25-100%), theme, Start with Windows (registry via `StartupManager`, rolled back with warning on failure), unattended password set/remove (min 8 chars, confirmation; stores only SRP verifier), save/apply with success/error status.
+- `ViewerViewModel`/`ViewerWindow`: background JPEG decode with pending-frame coalescing (`Bitmap`), live stats (resolution/fps/ping), stream presets (Balanced 72q/18fps/1.0, High quality 90q/24fps/1.0, Text & office 82q/10fps/1.0, Low bandwidth 45q/10fps/0.75), display selection, clipboard sync with echo suppression (700 ms polling), remote notice toast, ended/lost overlay, disconnect. Input: tunnel `KeyDown`/`KeyUp`/`TextInput`; printable text via `TextAsync`, shortcuts/modifiers/navigation keys via VK `KeyAsync` (extended flag); F11 toggles fullscreen, Esc exits fullscreen; AltGr text passes through; all held keys released on window deactivation; mouse coords mapped from letterboxed image rect to 0..1; wheel delta ×120.
+- `ConnectViewModel` saves successful targets to `SavedDevices`; `ViewerViewModel` records outgoing history once; `MainWindowViewModel` persists incoming/outgoing history and refreshes Sessions.
+
 ## 6. Roadmap / status checklist
 
 ### Phase 0 — Skeleton
 - [x] Install portable .NET 10 SDK (10.0.405) at `%USERPROFILE%\.dotnet`
 - [x] Create solution + core/server/platform/tests projects
-- [ ] Add Avalonia app project
-- [ ] Add `scripts/build.ps1`, Git repo, `.gitignore`, `global.json`
+- [x] Add Avalonia app project
+- [x] Add `scripts/build.ps1`, Git repo, `.gitignore`, `global.json`
 
 ### Phase 1 — Core security & protocol
-- [ ] `Srp` (client/host/verifier)
-- [ ] `SecureChannel` (AES-GCM, directional keys, counters)
-- [ ] `ControlMessage` DTO + serializer + `SessionPacketCodec` / `VideoFrameCodec`
-- [ ] `ITransport`, `TcpTransport`
-- [ ] `SessionHandshake` (host + controller)
-- [ ] Unit tests for SRP, channel, codecs
+- [x] `Srp` (client/host/verifier)
+- [x] `SecureChannel` (AES-GCM, directional keys, counters)
+- [x] `ControlMessage` DTO + serializer + `SessionPacketCodec` / `VideoFrameCodec`
+- [x] `ITransport`, `TcpTransport`
+- [x] `SessionHandshake` (host + controller)
+- [x] Unit tests for SRP, channel, codecs
 
 ### Phase 2 — Server
-- [ ] `RelayHub` + WS endpoints + health/info + landing page
-- [ ] `RelayClient` + `RelaySessionTransport` in Core
-- [ ] Tests for relay routing and unauthorized relay rejection
+- [x] `RelayHub` + WS endpoints + health/info + landing page
+- [x] `RelayClient` + `RelaySessionTransport` in Core
+- [x] Tests for relay routing and unauthorized relay rejection
 
 ### Phase 3 — LAN + Windows platform
-- [ ] LAN discovery announcer/listener
-- [ ] Screen capture (monitors, cursor, JPEG, resize, frame hash)
-- [ ] Input injection (mouse, wheel, keys, Unicode text)
-- [ ] Clipboard + startup manager
+- [x] LAN discovery announcer/listener
+- [x] Screen capture (monitors, cursor, JPEG, resize, frame hash)
+- [x] Input injection (mouse, wheel, keys, Unicode text)
+- [x] Clipboard + startup manager
 
 ### Phase 4 — Avalonia app
-- [ ] App project, theme resources, icon, manifest
-- [ ] Settings/session history persistence
-- [ ] HostService: direct listener, relay loop, OTP rotation, consent, sessions, banner
-- [ ] ControllerService: direct + relay connect, handshake
-- [ ] Main window + sidebar + pages (Home, Connect, Sessions, Settings, About)
-- [ ] Consent dialog + active-session banner + viewer window with input/clipboard/fullscreen
-- [ ] End-to-end self-test (same PC via localhost relay and direct)
+- [x] App project, theme resources, manifest (vector/glyph branding, no icon file)
+- [x] Settings/session history persistence
+- [x] HostService: direct listener, relay loop, OTP rotation, consent, sessions, banner
+- [x] ControllerService: direct + relay connect, handshake
+- [x] Main window + sidebar + pages (Home, Connect, Sessions, Settings, About)
+- [x] Consent dialog + active-session banner + viewer window with input/clipboard/fullscreen
+- [ ] End-to-end manual self-test on the owner's PC (same PC via localhost relay and direct) — service-level integration tests cover the full flow with fakes; app smoke-launch verified
+- [ ] App-side unit tests (e.g. `VirtualKeys` mapping) — optional; test project currently targets net10.0
 
 ### Phase 5 — CI, docs, release
 - [ ] GitHub Actions `ci.yml` (build + test + server Docker build)
 - [ ] GitHub Actions `release.yml` (Windows app zip, server win/linux binaries, GitHub release)
-- [ ] README, LICENSE (AGPL-3.0), SECURITY, ARCHITECTURE, PROTOCOL, SELF_HOSTING, ROADMAP, CONTRIBUTING
+- [ ] README, LICENSE (AGPL-3.0-or-later), SECURITY, ARCHITECTURE, PROTOCOL, SELF_HOSTING, ROADMAP, CONTRIBUTING
 - [ ] Dockerfile + docker-compose + Caddy example
 - [ ] Create/push GitHub repo, verify Actions run, publish v0.1.0 pre-release
 
@@ -179,7 +210,10 @@ $env:DOTNET_gcServer='0'
 & "$env:USERPROFILE\.dotnet\dotnet.exe" build DrishtiRemote.slnx -m:2 -p:UseSharedCompilation=false
 
 # Tests only
-& "$env:USERPROFILE\.dotnet\dotnet.exe" test tests/DrishtiRemote.Tests -m:2 -p:UseSharedCompilation=false --no-restore
+powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Target test -Project tests/DrishtiRemote.Tests
+
+# Build a single project (e.g. the Avalonia app)
+powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Target build -Project src/DrishtiRemote.App
 ```
 
 Run server locally:
@@ -193,11 +227,12 @@ Run app locally (after build):
 & "$env:USERPROFILE\.dotnet\dotnet.exe" run --project src/DrishtiRemote.App -c Debug --no-build
 ```
 
-App data: `%APPDATA%\DrishtiRemote\settings.json`; logs: `%LOCALAPPDATA%\DrishtiRemote\logs\`.
+App data: `%APPDATA%\DrishtiRemote\settings.json` (logs directory not implemented yet).
 
 ## 8. Current status / notes for next AI
 
-- Workspace was empty at start; no git repo yet.
-- Installed portable .NET SDK 10.0.405. `dotnet new sln` produced `DrishtiRemote.slnx` (new solution format).
-- Projects currently created: `DrishtiRemote.Core`, `DrishtiRemote.Server`, `DrishtiRemote.Platform.Windows` (template target is `net10.0`; must be changed to `net10.0-windows`), `DrishtiRemote.Tests`. `DrishtiRemote.App` not created yet.
-- No application code written yet at the time of this entry. Next step: write Core security/protocol code, build with capped workers, add tests.
+- Git repo initialized on `main`; 21 commits through `feat(app): add Avalonia desktop app...`. No remote yet.
+- All 5 projects build cleanly (0 warnings) with the capped build; full test suite: **131 passed, 0 failed**.
+- App smoke-launched via `dotnet src/DrishtiRemote.App/bin/Debug/net10.0-windows/DrishtiRemote.dll` for 10 s: stayed running, created default `settings.json`, no stderr output. Manual interactive E2E (consent dialog, viewer input/clipboard, theme switch, LAN list, relay via local server) not yet performed.
+- App build notes: `NoWarn` includes `AVLN3001` (windows are constructed in code with view models, never via the runtime XAML loader). No `Panel.ZIndex`; visual order is document order. `WindowsClipboard` is an instance class (`new WindowsClipboard()`); view models keep a static instance for copy/sync.
+- Next steps: CI/release workflows (`.github/workflows/`), docs + LICENSE (AGPL-3.0-or-later) + README, Dockerfile/docker-compose/Caddy for the server, create/push GitHub repo, verify Actions, publish v0.1.0 pre-release. Manual E2E self-test still pending.
