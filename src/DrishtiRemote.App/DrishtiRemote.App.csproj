@@ -7,11 +7,17 @@
     <AssemblyName>DrishtiRemote</AssemblyName>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\branding\drishti.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
     <ApplicationTitle>Drishti Remote</ApplicationTitle>
     <!-- Windows that take a view model are created in code, never via the runtime XAML loader. -->
     <NoWarn>$(NoWarn);AVLN3001</NoWarn>
   </PropertyGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="..\..\assets\branding\drishti.ico" Link="Assets\drishti.ico" />
+    <AvaloniaResource Include="..\..\assets\branding\drishti-256.png" Link="Assets\drishti-256.png" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.2" />

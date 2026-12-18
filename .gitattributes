@@ -10,5 +10,6 @@ deploy/* text eol=lf
 *.jpg binary
 *.jpeg binary
 *.ico binary
+*.svg text eol=lf
 *.zip binary
 *.nupkg binary

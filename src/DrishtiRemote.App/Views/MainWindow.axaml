@@ -4,6 +4,7 @@
         xmlns:pages="using:DrishtiRemote.App.Views.Pages"
         x:Class="DrishtiRemote.App.Views.MainWindow"
         Title="Drishti Remote"
+        Icon="avares://DrishtiRemote/Assets/drishti.ico"
         Width="1200" Height="780"
         MinWidth="980" MinHeight="640"
         WindowStartupLocation="CenterScreen"
@@ -35,16 +36,8 @@
             BorderThickness="0,0,1,0">
       <DockPanel LastChildFill="True">
         <StackPanel DockPanel.Dock="Top" Margin="18,24,18,22" Orientation="Horizontal" Spacing="12">
-          <Border Width="42" Height="42" CornerRadius="12">
-            <Border.Background>
-              <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
-                <GradientStop Color="#6366F1" Offset="0" />
-                <GradientStop Color="#8B5CF6" Offset="1" />
-              </LinearGradientBrush>
-            </Border.Background>
-            <TextBlock Text="दृ" FontSize="21" FontWeight="Bold" Foreground="White"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-          </Border>
+          <Image Width="42" Height="42" VerticalAlignment="Center"
+                 Source="avares://DrishtiRemote/Assets/drishti-256.png" />
           <StackPanel VerticalAlignment="Center" Spacing="1">
             <TextBlock Text="Drishti Remote" FontSize="16" FontWeight="Bold" />
             <TextBlock Text="See and control, anywhere" Classes="caption" />

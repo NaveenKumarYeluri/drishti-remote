@@ -12,16 +12,8 @@
 
       <Border Classes="card">
         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="18">
-          <Border Width="68" Height="68" CornerRadius="18" VerticalAlignment="Top">
-            <Border.Background>
-              <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
-                <GradientStop Color="#6366F1" Offset="0" />
-                <GradientStop Color="#8B5CF6" Offset="1" />
-              </LinearGradientBrush>
-            </Border.Background>
-            <TextBlock Text="दृ" FontSize="32" FontWeight="Bold" Foreground="White"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-          </Border>
+          <Image Width="68" Height="68" VerticalAlignment="Top"
+                 Source="avares://DrishtiRemote/Assets/drishti-256.png" />
           <StackPanel Grid.Column="1" Spacing="8">
             <StackPanel Orientation="Horizontal" Spacing="12">
               <TextBlock Text="Drishti Remote" Classes="h1" />

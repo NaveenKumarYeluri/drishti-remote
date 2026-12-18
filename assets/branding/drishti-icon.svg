@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Drishti Remote">
+  <defs>
+    <clipPath id="tileClip">
+      <rect x="12" y="12" width="232" height="232" rx="56" />
+    </clipPath>
+    <linearGradient id="tile" x1="10" y1="6" x2="240" y2="254" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6366F1" />
+      <stop offset="1" stop-color="#8B5CF6" />
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#tileClip)">
+    <rect x="12" y="12" width="232" height="232" rx="56" fill="url(#tile)" />
+    <ellipse cx="120" cy="46" rx="150" ry="110" fill="#FFFFFF" opacity="0.10" />
+    <rect x="13.5" y="13.5" width="229" height="229" rx="54.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.165" stroke-width="3" />
+  </g>
+  <path d="M50 128 C78 88 104 70 128 70 C152 70 178 88 206 128 C178 168 152 186 128 186 C104 186 78 168 50 128 Z" fill="#FFFFFF" />
+  <circle cx="128" cy="128" r="36" fill="#3730A3" />
+  <circle cx="128" cy="128" r="22" fill="#1E1B4B" />
+  <circle cx="139.5" cy="115.5" r="7.5" fill="#FFFFFF" />
+  <circle cx="115" cy="143" r="3" fill="#C7D2FE" opacity="0.75" />
+</svg>
