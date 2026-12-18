@@ -14,6 +14,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\DrishtiRemote.Core\DrishtiRemote.Core.csproj" />
     <ProjectReference Include="..\..\src\DrishtiRemote.Server\DrishtiRemote.Server.csproj" />
   </ItemGroup>
