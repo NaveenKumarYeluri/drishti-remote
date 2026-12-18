@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using DrishtiRemote.App.Services;
 using DrishtiRemote.App.ViewModels;
 using DrishtiRemote.Core.Protocol;
@@ -336,6 +337,42 @@ public partial class ViewerWindow : Window
     }
 
     // ----- Toolbar -----
+
+    private async void OnSendFileClick(object? sender, RoutedEventArgs e)
+    {
+        if (!_viewModel.CanSendFile)
+        {
+            return;
+        }
+
+        try
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Send a file to the remote PC",
+                AllowMultiple = false,
+            });
+
+            var file = files.Count > 0 ? files[0] : null;
+            if (file is null)
+            {
+                return;
+            }
+
+            var localPath = file.TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(localPath))
+            {
+                _viewModel.ShowFileError("This file cannot be read from local disk.");
+                return;
+            }
+
+            await _viewModel.SendFileAsync(localPath);
+        }
+        catch (Exception ex)
+        {
+            _viewModel.ShowFileError(ex.Message);
+        }
+    }
 
     private void OnFullscreenClick(object? sender, RoutedEventArgs e) => ToggleFullscreen();
 

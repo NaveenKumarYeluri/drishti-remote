@@ -43,6 +43,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private readonly DispatcherTimer _statsTimer;
     private readonly DispatcherTimer _pingTimer;
     private readonly DispatcherTimer _clipboardTimer;
+    private readonly DispatcherTimer _noticeTimer;
     private readonly object _frameLock = new();
 
     private VideoFramePacket? _pendingFrame;
@@ -71,6 +72,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private DisplayChoice? _selectedDisplay;
     private double _lastMoveNx = double.NaN;
     private double _lastMoveNy = double.NaN;
+    private bool _isSendingFile;
 
     public ViewerViewModel(
         ControllerService controller,
@@ -117,6 +119,12 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         _pingTimer.Tick += (_, _) => SendPing();
         _clipboardTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
         _clipboardTimer.Tick += (_, _) => PollLocalClipboard();
+        _noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _noticeTimer.Tick += (_, _) =>
+        {
+            _noticeTimer.Stop();
+            NoticeText = string.Empty;
+        };
     }
 
     public string HostName { get; }
@@ -182,8 +190,20 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     public bool IsConnected
     {
         get => _isConnected;
-        private set => SetProperty(ref _isConnected, value);
+        private set
+        {
+            if (SetProperty(ref _isConnected, value))
+            {
+                OnPropertyChanged(nameof(CanSendFile));
+            }
+        }
     }
+
+    public bool SupportsFileTransfer => _info.SupportsFileTransfer;
+
+    public bool IsSendingFile => _isSendingFile;
+
+    public bool CanSendFile => IsConnected && SupportsFileTransfer && !_isSendingFile;
 
     public bool ShowOverlay
     {
@@ -339,6 +359,77 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         StopTimers();
         RecordHistory("disconnected");
         await _controller.DisconnectAsync();
+    }
+
+    /// <summary>Sends a local file to the host and shows progress/completion in the viewer notice toast.</summary>
+    public async Task SendFileAsync(string localPath)
+    {
+        if (!CanSendFile)
+        {
+            return;
+        }
+
+        _isSendingFile = true;
+        _noticeTimer.Stop();
+        OnPropertyChanged(nameof(IsSendingFile));
+        OnPropertyChanged(nameof(CanSendFile));
+
+        var displayName = Path.GetFileName(localPath);
+        try
+        {
+            NoticeText = $"Sending {displayName}…";
+            var progress = new Progress<FileTransferProgress>(p => Dispatcher.UIThread.Post(() =>
+            {
+                if (IsConnected && IsSendingFile)
+                {
+                    NoticeText = $"Sending {p.FileName} · {p.Percent:0}%";
+                }
+            }));
+
+            var result = await _controller.SendFileAsync(localPath, progress);
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            if (result.Success)
+            {
+                var saved = string.IsNullOrWhiteSpace(result.SavedFileName) ? displayName : result.SavedFileName!;
+                ShowTransientNotice($"File sent: {saved}");
+            }
+            else
+            {
+                ShowTransientNotice($"File not sent: {result.ErrorMessage}");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                ShowTransientNotice($"File not sent: {ex.Message}");
+            }
+        }
+        finally
+        {
+            _isSendingFile = false;
+            OnPropertyChanged(nameof(IsSendingFile));
+            OnPropertyChanged(nameof(CanSendFile));
+        }
+    }
+
+    public void ShowFileError(string message)
+    {
+        if (Volatile.Read(ref _disposed) == 0)
+        {
+            ShowTransientNotice($"File not sent: {message}");
+        }
+    }
+
+    private void ShowTransientNotice(string text)
+    {
+        NoticeText = text;
+        _noticeTimer.Stop();
+        _noticeTimer.Start();
     }
 
     private void SendPing()
@@ -513,7 +604,13 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
                 var text = message.Message ?? message.Reason;
                 if (!string.IsNullOrWhiteSpace(text))
                 {
-                    Dispatcher.UIThread.Post(() => NoticeText = text!);
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (Volatile.Read(ref _disposed) == 0)
+                        {
+                            ShowTransientNotice(text);
+                        }
+                    });
                 }
 
                 break;
@@ -573,6 +670,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         _statsTimer.Stop();
         _pingTimer.Stop();
         _clipboardTimer.Stop();
+        _noticeTimer.Stop();
     }
 
     private void RecordHistory(string reason)
