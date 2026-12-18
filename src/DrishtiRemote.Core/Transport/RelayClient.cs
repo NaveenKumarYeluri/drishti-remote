@@ -64,7 +64,7 @@ public sealed class RelayClient : IAsyncDisposable
             throw new ArgumentException("Host role requires a device ID.", nameof(deviceId));
         }
 
-        _url = url;
+        _url = BuildEndpoint(url, role);
         _role = role;
         _deviceId = deviceId ?? string.Empty;
         _name = string.IsNullOrWhiteSpace(name) ? "Windows PC" : name.Trim();
@@ -121,6 +121,26 @@ public sealed class RelayClient : IAsyncDisposable
     {
         EnsureRole(RelayClientRole.Controller);
         await ConnectSocketAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Relay URLs are configured as the server base (ws://host:47800); each role appends its own
+    /// WebSocket endpoint. Callers that already pass /ws/host or /ws/control are normalized too.
+    /// </summary>
+    private static Uri BuildEndpoint(Uri url, RelayClientRole role)
+    {
+        var path = url.AbsolutePath.TrimEnd('/');
+        foreach (var suffix in new[] { "/ws/host", "/ws/control" })
+        {
+            if (path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                path = path[..^suffix.Length];
+                break;
+            }
+        }
+
+        var rolePath = role == RelayClientRole.Host ? "/ws/host" : "/ws/control";
+        return new UriBuilder(url) { Path = path + rolePath }.Uri;
     }
 
     private async Task ConnectSocketAsync(CancellationToken cancellationToken)
