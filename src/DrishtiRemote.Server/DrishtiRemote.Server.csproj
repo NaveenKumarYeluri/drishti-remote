@@ -12,6 +12,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="..\..\assets\branding\drishti-icon.svg" Link="Assets\favicon.svg" LogicalName="DrishtiRemote.Server.Assets.favicon.svg" />
+    <EmbeddedResource Include="..\..\assets\branding\drishti.ico" Link="Assets\favicon.ico" LogicalName="DrishtiRemote.Server.Assets.favicon.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="DrishtiRemote.Tests" />
   </ItemGroup>
 

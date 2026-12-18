@@ -8,6 +8,9 @@ public static class RelayServerEndpoints
 {
     public const string Version = "0.1.0";
 
+    private static readonly byte[] FaviconSvg = LoadBrandAsset("DrishtiRemote.Server.Assets.favicon.svg");
+    private static readonly byte[] FaviconIco = LoadBrandAsset("DrishtiRemote.Server.Assets.favicon.ico");
+
     public static void MapRelayEndpoints(this WebApplication app)
     {
         app.UseWebSockets(new WebSocketOptions
@@ -35,6 +38,8 @@ public static class RelayServerEndpoints
             ActiveSessions = hub.ActiveSessions,
         }));
 
+        app.MapGet("/favicon.svg", () => Results.Bytes(FaviconSvg, "image/svg+xml"));
+        app.MapGet("/favicon.ico", () => Results.Bytes(FaviconIco, "image/x-icon"));
         app.MapGet("/", () => Results.Content(LandingHtml, "text/html; charset=utf-8"));
 
         app.Map("/ws/host", async context =>
@@ -66,6 +71,15 @@ public static class RelayServerEndpoints
         });
     }
 
+    private static byte[] LoadBrandAsset(string resourceName)
+    {
+        using var stream = typeof(RelayServerEndpoints).Assembly.GetManifestResourceStream(resourceName)
+            ?? throw new InvalidOperationException($"Missing embedded brand asset '{resourceName}'.");
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
+    }
+
     private static readonly string LandingHtml = $$"""
         <!doctype html>
         <html lang="en">
@@ -73,10 +87,14 @@ public static class RelayServerEndpoints
           <meta charset="utf-8">
           <meta name="viewport" content="width=device-width,initial-scale=1">
           <title>Drishti Relay</title>
+          <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+          <link rel="alternate icon" href="/favicon.ico">
           <style>
             :root { color-scheme: dark; }
             body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: radial-gradient(1000px 600px at 20% 0%, #1e2a5e 0%, #090d1c 55%, #060912 100%); color: #eef2ff; font-family: "Segoe UI", system-ui, sans-serif; }
             main { max-width: 680px; padding: 48px 28px; }
+            .brand { display: flex; align-items: center; gap: 12px; }
+            .brand img { width: 38px; height: 38px; border-radius: 10px; }
             .badge { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: #7dd3fc; border: 1px solid #1e3a5f; border-radius: 999px; padding: 6px 12px; background: rgba(14, 116, 144, .12); }
             h1 { font-size: 44px; line-height: 1.05; margin: 24px 0 14px; letter-spacing: -0.03em; }
             h1 span { color: #8b8cff; }
@@ -92,7 +110,10 @@ public static class RelayServerEndpoints
         </head>
         <body>
           <main>
-            <div class="badge">● Relay online</div>
+            <div class="brand">
+              <img src="/favicon.svg" alt="">
+              <div class="badge">● Relay online</div>
+            </div>
             <h1>Drishti <span>Relay</span></h1>
             <p>This is a self-hosted rendezvous and encrypted relay service for Drishti Remote. It introduces devices by ID and forwards end-to-end encrypted session packets. It never sees your screen, input, security codes, or passwords.</p>
             <div class="grid">

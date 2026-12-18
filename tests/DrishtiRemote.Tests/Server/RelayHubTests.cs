@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using DrishtiRemote.Core.Protocol;
 using DrishtiRemote.Tests.Server;
@@ -55,6 +56,27 @@ public class RelayHubTests : IClassFixture<RelayServerFixture>
         Assert.NotNull(info);
         Assert.Equal(SignalTypes.Info, info!.Type);
         Assert.True(info.OnlineHosts >= 1);
+    }
+
+    [Fact]
+    public async Task BrandAssets_AreServed()
+    {
+        using var http = new HttpClient();
+        var svgResponse = await http.GetAsync($"{_fixture.HttpUrl}/favicon.svg");
+        Assert.Equal(HttpStatusCode.OK, svgResponse.StatusCode);
+        Assert.Equal("image/svg+xml", svgResponse.Content.Headers.ContentType?.MediaType);
+        var svg = await svgResponse.Content.ReadAsStringAsync();
+        Assert.Contains("<svg", svg, StringComparison.Ordinal);
+
+        var icoResponse = await http.GetAsync($"{_fixture.HttpUrl}/favicon.ico");
+        Assert.Equal(HttpStatusCode.OK, icoResponse.StatusCode);
+        Assert.Equal("image/x-icon", icoResponse.Content.Headers.ContentType?.MediaType);
+        var ico = await icoResponse.Content.ReadAsByteArrayAsync();
+        Assert.True(ico.Length > 6);
+        Assert.Equal(new byte[] { 0, 0, 1, 0 }, ico.Take(4).ToArray());
+
+        var landing = await http.GetStringAsync($"{_fixture.HttpUrl}/");
+        Assert.Contains("/favicon.svg", landing, StringComparison.Ordinal);
     }
 
     [Fact]
