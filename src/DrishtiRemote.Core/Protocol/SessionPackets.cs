@@ -1,0 +1,175 @@
+using System.Buffers.Binary;
+using System.Text;
+
+namespace DrishtiRemote.Core.Protocol;
+
+public enum PacketKind : byte
+{
+    VideoFrame = 1,
+    Control = 2,
+    Clipboard = 3,
+}
+
+public sealed record DisplayInfo
+{
+    public int Index { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public bool Primary { get; set; }
+
+    public string Label => $"{(Primary ? "Primary" : "Display " + (Index + 1))} — {Width}×{Height}";
+}
+
+public sealed record VideoFramePacket
+{
+    public const byte FormatJpeg = 0;
+    public const int HeaderSize = 29; // 4+4+4+4+1+4+8
+
+    public int Width { get; init; }
+    public int Height { get; init; }
+    public int X { get; init; }
+    public int Y { get; init; }
+    public byte Format { get; init; } = FormatJpeg;
+    public int FrameId { get; init; }
+    public long TimestampMs { get; init; }
+    public byte[] Data { get; init; } = [];
+
+    public byte[] Encode()
+    {
+        if (Width <= 0 || Height <= 0)
+        {
+            throw new ArgumentException("Frame dimensions must be positive.");
+        }
+
+        if (Format != FormatJpeg)
+        {
+            throw new NotSupportedException($"Unsupported frame format {Format}.");
+        }
+
+        var output = new byte[HeaderSize + Data.Length];
+        var span = output.AsSpan();
+        BinaryPrimitives.WriteInt32LittleEndian(span[0..], Width);
+        BinaryPrimitives.WriteInt32LittleEndian(span[4..], Height);
+        BinaryPrimitives.WriteInt32LittleEndian(span[8..], X);
+        BinaryPrimitives.WriteInt32LittleEndian(span[12..], Y);
+        span[16] = Format;
+        BinaryPrimitives.WriteInt32LittleEndian(span[17..], FrameId);
+        BinaryPrimitives.WriteInt64LittleEndian(span[21..], TimestampMs);
+        Data.CopyTo(span[HeaderSize..]);
+        return output;
+    }
+
+    public static bool TryDecode(ReadOnlySpan<byte> payload, out VideoFramePacket? frame)
+    {
+        frame = null;
+        if (payload.Length < HeaderSize)
+        {
+            return false;
+        }
+
+        var width = BinaryPrimitives.ReadInt32LittleEndian(payload[0..]);
+        var height = BinaryPrimitives.ReadInt32LittleEndian(payload[4..]);
+        if (width <= 0 || height <= 0 || width > 32768 || height > 32768)
+        {
+            return false;
+        }
+
+        var x = BinaryPrimitives.ReadInt32LittleEndian(payload[8..]);
+        var y = BinaryPrimitives.ReadInt32LittleEndian(payload[12..]);
+        var format = payload[16];
+        var frameId = BinaryPrimitives.ReadInt32LittleEndian(payload[17..]);
+        var timestamp = BinaryPrimitives.ReadInt64LittleEndian(payload[21..]);
+        var data = payload[HeaderSize..].ToArray();
+
+        frame = new VideoFramePacket
+        {
+            Width = width,
+            Height = height,
+            X = x,
+            Y = y,
+            Format = format,
+            FrameId = frameId,
+            TimestampMs = timestamp,
+            Data = data,
+        };
+        return true;
+    }
+}
+
+public abstract record SessionPacket
+{
+    public sealed record Video(VideoFramePacket Frame) : SessionPacket;
+    public sealed record Control(ControlMessage Message) : SessionPacket;
+    public sealed record ClipboardText(string Text) : SessionPacket;
+}
+
+public static class SessionPacketCodec
+{
+    public const int MaxPlaintextBytes = 16 * 1024 * 1024;
+
+    public static byte[] Encode(ControlMessage message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        var json = ControlMessageSerializer.SerializeToUtf8(message);
+        var output = new byte[1 + json.Length];
+        output[0] = (byte)PacketKind.Control;
+        json.CopyTo(output.AsSpan(1));
+        return output;
+    }
+
+    public static byte[] EncodeClipboard(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var bytes = Encoding.UTF8.GetBytes(text);
+        if (bytes.Length > MaxPlaintextBytes - 1)
+        {
+            throw new ArgumentException("Clipboard text is too large.", nameof(text));
+        }
+
+        var output = new byte[1 + bytes.Length];
+        output[0] = (byte)PacketKind.Clipboard;
+        bytes.CopyTo(output.AsSpan(1));
+        return output;
+    }
+
+    public static byte[] Encode(VideoFramePacket frame)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        var payload = frame.Encode();
+        var output = new byte[1 + payload.Length];
+        output[0] = (byte)PacketKind.VideoFrame;
+        payload.CopyTo(output.AsSpan(1));
+        return output;
+    }
+
+    public static SessionPacket? Decode(ReadOnlySpan<byte> plaintext)
+    {
+        if (plaintext.Length < 1 || plaintext.Length > MaxPlaintextBytes)
+        {
+            return null;
+        }
+
+        var kind = (PacketKind)plaintext[0];
+        var payload = plaintext[1..];
+        switch (kind)
+        {
+            case PacketKind.Control:
+                var control = ControlMessageSerializer.Deserialize(payload);
+                return control is null ? null : new SessionPacket.Control(control);
+
+            case PacketKind.Clipboard:
+                return new SessionPacket.ClipboardText(Encoding.UTF8.GetString(payload));
+
+            case PacketKind.VideoFrame:
+                return VideoFramePacket.TryDecode(payload, out var frame) && frame is not null
+                    ? new SessionPacket.Video(frame)
+                    : null;
+
+            default:
+                return null;
+        }
+    }
+}
