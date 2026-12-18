@@ -88,6 +88,23 @@ public static class Srp
         return new SrpVerifier(salt.ToArray(), Pad(v));
     }
 
+    /// <summary>
+    /// Checks a candidate secret against a stored verifier without keeping SRP state.
+    /// Used by the host settings UI to confirm the current unattended password.
+    /// </summary>
+    public static bool VerifySecret(SrpVerifier verifier, string identity, string secret)
+    {
+        ArgumentNullException.ThrowIfNull(verifier);
+        ArgumentException.ThrowIfNullOrEmpty(identity);
+        if (string.IsNullOrEmpty(secret) || verifier.Salt.Length < 8 || verifier.Verifier.Length != PublicKeySize)
+        {
+            return false;
+        }
+
+        var candidate = CreateVerifier(identity, secret, verifier.Salt);
+        return CryptographicOperations.FixedTimeEquals(candidate.Verifier, verifier.Verifier);
+    }
+
     /// <summary>Derives AES-256 keys for each direction from the SRP session key material.</summary>
     public static (byte[] ControllerToHostKey, byte[] HostToControllerKey) DeriveSessionKeys(byte[] srpKey)
     {
