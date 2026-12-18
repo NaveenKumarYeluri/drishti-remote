@@ -188,11 +188,11 @@ Wire text frames use `t`: `hello`, `challenge`, `proof`, `ok`, `error { code, me
 
 ### Phase 5 — CI, docs, release
 - [x] GitHub Actions `ci.yml` (build + test + server Docker build) — verified green on GitHub
-- [x] GitHub Actions `release.yml` (Windows app zip, server win/linux binaries, GitHub release) — added; not yet exercised by a tag
+- [x] GitHub Actions `release.yml` (Windows app zip, server win/linux binaries, GitHub release) — exercised by tag `v0.1.0-preview.1`; all three assets uploaded and locally smoke-tested (app launches, server `/healthz` + `/favicon.svg` + landing mark OK)
 - [x] README, LICENSE (AGPL-3.0-or-later), SECURITY, ARCHITECTURE, PROTOCOL, SELF_HOSTING, ROADMAP, CONTRIBUTING
 - [x] Dockerfile + docker-compose + Caddy example
 - [x] Create/push public GitHub repo `https://github.com/NaveenKumarYeluri/drishti-remote`, verify CI run
-- [ ] Publish v0.1.0 pre-release (tag `v0.1.0-preview.1` or `v0.1.0`) and verify release assets
+- [x] Publish v0.1.0 pre-release (`v0.1.0-preview.1`) and verify release assets — published 2026-12-19; Windows app zip, relay win-x64/linux-x64 archives, app smoke-launched and relay `/healthz`/favicon checked from downloaded assets
 
 ### Phase 6 — post-MVP ideas
 - [ ] UDP hole punching / direct P2P (LiteNetLib or custom reliable UDP; server UDP coordinator)
@@ -240,4 +240,4 @@ App data: `%APPDATA%\DrishtiRemote\settings.json` (logs directory not implemente
 - All 5 projects build cleanly (0 warnings) with the capped build on net11.0 / net11.0-windows; full test suite: **132 passed, 0 failed** (includes brand favicon endpoint test). `scripts/build.ps1 -Target test` builds first, then runs `dotnet test --project/--solution --no-build` (MTP mode does not accept MSBuild switches).
 - Brand icon added under `assets/branding/` (SVG source, multi-size ICO with 16–256 px entries, 256 px PNG); linked as Avalonia resources for exe/taskbar/window/sidebar/About and embedded in the server for `/favicon.svg`, `/favicon.ico`, landing-page brand mark, and README header. App smoke-launched via `dotnet src/DrishtiRemote.App/bin/Debug/net11.0-windows/DrishtiRemote.dll` for 8 s: stayed running, created default `settings.json`, no stderr output. Manual interactive E2E (consent dialog, viewer input/clipboard, theme switch, LAN list, relay via local server) not yet performed.
 - App build notes: `NoWarn` includes `AVLN3001` (windows are constructed in code with view models, never via the runtime XAML loader); tests suppress `xUnit1051` (explicit per-operation timeouts/cancellation instead of threading the test token through every helper). No `Panel.ZIndex`; visual order is document order. `WindowsClipboard` is an instance class (`new WindowsClipboard()`); view models keep a static instance for copy/sync. Avalonia 12 uses `SKSamplingOptions` for SkiaSharp 4 resizing and `PlaceholderText` instead of `Watermark`. App/server projects link canonical branding files from `assets/branding/` (don't duplicate binaries in project folders).
-- Next steps: publish v0.1.0 pre-release (tag `v0.1.0-preview.1` or `v0.1.0` as pre-release) and verify release assets via the release workflow; manual E2E self-test still pending.
+- Next steps: manual interactive E2E across two PCs (consent dialog, viewer input/clipboard, theme switch, LAN discovery, relay via local server) still pending; optional `WDA_EXCLUDEFROMCAPTURE` on ViewerWindow to avoid same-PC mirror recursion during solo testing; Phase 6 ideas remain open.

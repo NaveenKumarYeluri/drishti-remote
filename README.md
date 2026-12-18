@@ -38,7 +38,7 @@ Both direct and relayed sessions run the exact same end-to-end handshake and enc
 
 Requirements: Windows 10 or 11 (x64).
 
-1. Download the latest `DrishtiRemote-win-x64.zip` from the releases page and extract it.
+1. Download the latest `DrishtiRemote-win-x64.zip` from the [releases page](https://github.com/NaveenKumarYeluri/drishti-remote/releases) and extract it. The relay server binaries (`DrishtiRelay-win-x64.zip`, `DrishtiRelay-linux-x64.tar.gz`) are attached to the same release.
 2. Run `DrishtiRemote.exe` on both PCs.
 3. **On the PC you want to control (host):** open Drishti Remote and look at **This PC**. Share the 9-digit **Device ID** and the current **Security code**. Turn on the relay (or use direct/LAN) as appropriate.
 4. **On the PC you are connecting from:** open **Connect**, choose **Internet · Device ID** (or **Local network · Direct**), enter the target and the one-time code, and select **Connect**.
