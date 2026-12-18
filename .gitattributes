@@ -1,0 +1,14 @@
+# Normalize line endings in the repository and keep cross-platform / Linux-consumed files LF.
+* text=auto
+Dockerfile text eol=lf
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+deploy/* text eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.zip binary
+*.nupkg binary
