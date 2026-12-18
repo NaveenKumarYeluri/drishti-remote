@@ -72,6 +72,10 @@ public sealed record ActiveHostSession(
     public bool IsUnattended => AuthMode == ControlTypes.AuthPassword;
 
     public string TransportLabel => TransportKind == TransportKind.Relay ? "Relay" : "Direct";
+
+    public string AuthLabel => IsUnattended ? "Unattended password" : "One-time code";
+
+    public string Subtitle => $"{TransportLabel} · {AuthLabel}";
 }
 
 public sealed record HostStatus
