@@ -1,0 +1,5 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DrishtiRemote.Platform.Windows/DrishtiRemote.Platform.Windows.csproj" />
+  </Folder>
+</Solution>
