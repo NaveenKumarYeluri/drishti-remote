@@ -31,7 +31,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $dotnet = Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
 if (-not (Test-Path $dotnet)) {
     $cmd = Get-Command dotnet -ErrorAction SilentlyContinue
-    if ($cmd) { $dotnet = $cmd.Source } else { throw "dotnet SDK not found. Install .NET 10 SDK or run from a machine with dotnet." }
+    if ($cmd) { $dotnet = $cmd.Source } else { throw "dotnet SDK not found. Install .NET 11 SDK or run from a machine with dotnet." }
 }
 
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
@@ -51,7 +51,15 @@ try {
             & $dotnet build $targetPath -c $Configuration @common
         }
         'test' {
-            & $dotnet test $targetPath -c $Configuration @common
+            # .NET 11 runs tests through Microsoft.Testing.Platform, which does not accept MSBuild
+            # switches; build with the capped MSBuild settings first, then run the built test app.
+            & $dotnet build $targetPath -c $Configuration @common
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ($Project) {
+                & $dotnet test --project $targetPath -c $Configuration --no-build --no-restore --no-banner
+            } else {
+                & $dotnet test --solution $solution -c $Configuration --no-build --no-restore --no-banner
+            }
         }
         'clean' {
             & $dotnet clean $targetPath -c $Configuration @common

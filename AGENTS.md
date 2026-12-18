@@ -27,7 +27,7 @@ Last updated: 2026-12-18
 
 | Topic | Decision |
 |---|---|
-| UI stack | **Avalonia 12.2.2 + .NET 10 (C#)**. Shared core library; Windows capture/input via Win32; cross-platform future. |
+| UI stack | **Avalonia 12.2.2 + .NET 11 (C#)**. Shared core library; Windows capture/input via Win32; cross-platform future. |
 | Connectivity | **Hybrid.** LAN/direct without server; optional lightweight self-hosted rendezvous + relay server. Server footprint target: ~30–80 MB RAM idle. |
 | Security | **Both modes, approval by default.** One-time code + host approval for attended; opt-in unattended with password/verifier. |
 | Name | **Drishti Remote** (working name). Alternatives suggested: Doot Remote, Sahaj Remote. |
@@ -37,7 +37,7 @@ Last updated: 2026-12-18
 
 ## 3. Resource rules for AI/developers
 
-- Owner's machine: Windows, no admin, no Node/Rust/Visual Studio. Installed **portable .NET 10 SDK** at `%USERPROFILE%\.dotnet\dotnet.exe` (version 10.0.405). Do not install large extra toolchains unless strictly necessary.
+- Owner's machine: Windows, no admin, no Node/Rust/Visual Studio. Installed **portable .NET 11 SDK** at `%USERPROFILE%\.dotnet\dotnet.exe` (version 11.0.101). Do not install large extra toolchains unless strictly necessary.
 - Use `scripts/build.ps1` (caps MSBuild at 2 workers, disables shared compiler/MSBuild servers, disables telemetry) or equivalent env vars:
   - `DOTNET_CLI_TELEMETRY_OPTOUT=1`
   - `DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER=1`
@@ -57,7 +57,7 @@ AGENTS.md                              This file
 README.md, LICENSE, docs/              User/developer documentation
 scripts/build.ps1                      Resource-capped local build helper
 src/
-  DrishtiRemote.Core/                  net10.0 shared core:
+  DrishtiRemote.Core/                  net11.0 shared core:
     Security/                          Srp, SrpVerifier, OneTimeCode, SecureChannel, Hkdf
     Protocol/                          ControlMessage, SessionPackets, codecs
     Transport/                         ITransport, TcpTransport, RelayClient, RelaySessionTransport
@@ -65,9 +65,9 @@ src/
     Net/                               LanDiscovery, EndpointParser
     Services/                          HostService, HostOptions, HostSessionRunner, ControllerService
     Storage/                           AppSettings, SettingsStore
-  DrishtiRemote.Platform.Windows/      net10.0-windows Win32 screen capture (GDI+SkiaSharp), SendInput injection, clipboard, startup
-  DrishtiRemote.Server/                net10.0 ASP.NET Core relay/rendezvous server (WebSockets)
-  DrishtiRemote.App/                   net10.0-windows Avalonia desktop UI (AssemblyName DrishtiRemote):
+  DrishtiRemote.Platform.Windows/      net11.0-windows Win32 screen capture (GDI+SkiaSharp), SendInput injection, clipboard, startup
+  DrishtiRemote.Server/                net11.0 ASP.NET Core relay/rendezvous server (WebSockets)
+  DrishtiRemote.App/                   net11.0-windows Avalonia desktop UI (AssemblyName DrishtiRemote):
     Program.cs, App.axaml(.cs)         DPI setup, settings/host/view-model composition
     Styles/Theme.axaml                 Fluent theme overrides, Dark/Light ThemeDictionaries, button/card/chip styles
     ViewModels/                        MainWindow, Home, Connect, Sessions, Settings, About, Viewer (+ ObservableObject/RelayCommand)
@@ -150,7 +150,7 @@ Wire text frames use `t`: `hello`, `challenge`, `proof`, `ok`, `error { code, me
 ## 6. Roadmap / status checklist
 
 ### Phase 0 — Skeleton
-- [x] Install portable .NET 10 SDK (10.0.405) at `%USERPROFILE%\.dotnet`
+- [x] Install portable .NET 11 SDK (11.0.101) at `%USERPROFILE%\.dotnet`
 - [x] Create solution + core/server/platform/tests projects
 - [x] Add Avalonia app project
 - [x] Add `scripts/build.ps1`, Git repo, `.gitignore`, `global.json`
@@ -182,14 +182,15 @@ Wire text frames use `t`: `hello`, `challenge`, `proof`, `ok`, `error { code, me
 - [x] Main window + sidebar + pages (Home, Connect, Sessions, Settings, About)
 - [x] Consent dialog + active-session banner + viewer window with input/clipboard/fullscreen
 - [ ] End-to-end manual self-test on the owner's PC (same PC via localhost relay and direct) — service-level integration tests cover the full flow with fakes; app smoke-launch verified
-- [ ] App-side unit tests (e.g. `VirtualKeys` mapping) — optional; test project currently targets net10.0
+- [ ] App-side unit tests (e.g. `VirtualKeys` mapping) — optional; test project currently targets net11.0
 
 ### Phase 5 — CI, docs, release
-- [ ] GitHub Actions `ci.yml` (build + test + server Docker build)
-- [ ] GitHub Actions `release.yml` (Windows app zip, server win/linux binaries, GitHub release)
-- [ ] README, LICENSE (AGPL-3.0-or-later), SECURITY, ARCHITECTURE, PROTOCOL, SELF_HOSTING, ROADMAP, CONTRIBUTING
-- [ ] Dockerfile + docker-compose + Caddy example
-- [ ] Create/push GitHub repo, verify Actions run, publish v0.1.0 pre-release
+- [x] GitHub Actions `ci.yml` (build + test + server Docker build) — verified green on GitHub
+- [x] GitHub Actions `release.yml` (Windows app zip, server win/linux binaries, GitHub release) — added; not yet exercised by a tag
+- [x] README, LICENSE (AGPL-3.0-or-later), SECURITY, ARCHITECTURE, PROTOCOL, SELF_HOSTING, ROADMAP, CONTRIBUTING
+- [x] Dockerfile + docker-compose + Caddy example
+- [x] Create/push public GitHub repo `https://github.com/NaveenKumarYeluri/drishti-remote`, verify CI run
+- [ ] Publish v0.1.0 pre-release (tag `v0.1.0-preview.1` or `v0.1.0`) and verify release assets
 
 ### Phase 6 — post-MVP ideas
 - [ ] UDP hole punching / direct P2P (LiteNetLib or custom reliable UDP; server UDP coordinator)
@@ -232,9 +233,9 @@ App data: `%APPDATA%\DrishtiRemote\settings.json` (logs directory not implemente
 
 ## 8. Current status / notes for next AI
 
-- Git repo initialized on `main`; no remote yet (repo `NaveenKumarYeluri/drishti-remote` not created).
-- All 5 projects build cleanly (0 warnings) with the capped build; full test suite: **131 passed, 0 failed**.
-- App smoke-launched via `dotnet src/DrishtiRemote.App/bin/Debug/net10.0-windows/DrishtiRemote.dll` for 10 s: stayed running, created default `settings.json`, no stderr output. Manual interactive E2E (consent dialog, viewer input/clipboard, theme switch, LAN list, relay via local server) not yet performed.
-- App build notes: `NoWarn` includes `AVLN3001` (windows are constructed in code with view models, never via the runtime XAML loader). No `Panel.ZIndex`; visual order is document order. `WindowsClipboard` is an instance class (`new WindowsClipboard()`); view models keep a static instance for copy/sync.
-- Added: LICENSE (AGPL-3.0-or-later), README, docs/ (ARCHITECTURE, PROTOCOL, SELF_HOSTING, SECURITY, ROADMAP, CONTRIBUTING), Dockerfile + .dockerignore + docker-compose.yml + deploy/Caddyfile.example, `.gitattributes`, `.github/workflows/ci.yml` and `release.yml`.
-- Next steps: run full tests + capped build once more, create/push public GitHub repo `https://github.com/NaveenKumarYeluri/drishti-remote`, verify Actions runs (CI build/test + Docker image smoke test), publish v0.1.0 pre-release (tag `v0.1.0-preview.1` or `v0.1.0` as pre-release) and verify release assets. Manual E2E self-test still pending.
+- Git repo on `main`, public remote `https://github.com/NaveenKumarYeluri/drishti-remote`; CI green as of `ci: update GitHub Actions to current major versions` (Windows build+131 tests and Docker image `/healthz` smoke). Release workflow exists but has not been exercised yet.
+- Toolchain: .NET 11 SDK 11.0.101, Avalonia 12.2.2, SkiaSharp 4.159.0, xUnit v3 4.0.4 via Microsoft Testing Platform (TRX report extension 2.5.3), GitHub Actions at current majors (checkout v7, setup-dotnet v6, upload-artifact v7, download-artifact v8, build-push-action v7, setup-buildx-action v4, action-gh-release v3).
+- All 5 projects build cleanly (0 warnings) with the capped build on net11.0 / net11.0-windows; full test suite: **131 passed, 0 failed**. `scripts/build.ps1 -Target test` builds first, then runs `dotnet test --project/--solution --no-build` (MTP mode does not accept MSBuild switches).
+- App smoke-launched via `dotnet src/DrishtiRemote.App/bin/Debug/net11.0-windows/DrishtiRemote.dll` for 10 s: stayed running, created default `settings.json`, no stderr output. Manual interactive E2E (consent dialog, viewer input/clipboard, theme switch, LAN list, relay via local server) not yet performed.
+- App build notes: `NoWarn` includes `AVLN3001` (windows are constructed in code with view models, never via the runtime XAML loader); tests suppress `xUnit1051` (explicit per-operation timeouts/cancellation instead of threading the test token through every helper). No `Panel.ZIndex`; visual order is document order. `WindowsClipboard` is an instance class (`new WindowsClipboard()`); view models keep a static instance for copy/sync. Avalonia 12 uses `SKSamplingOptions` for SkiaSharp 4 resizing and `PlaceholderText` instead of `Watermark`.
+- Next steps: push the latest-version upgrade commits and verify CI with .NET 11 / Avalonia 12; publish v0.1.0 pre-release (tag `v0.1.0-preview.1` or `v0.1.0` as pre-release) and verify release assets; manual E2E self-test still pending.

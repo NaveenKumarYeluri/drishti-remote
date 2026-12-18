@@ -81,7 +81,7 @@
         <StackPanel Spacing="10">
           <TextBlock Text="Built with" Classes="h2" />
           <TextBlock TextWrapping="Wrap" Classes="muted" FontSize="13.5"
-                     Text=".NET 10 · Avalonia UI 11 · SkiaSharp · ASP.NET Core (self-hosted relay server) · xUnit" />
+                     Text=".NET 11 · Avalonia UI 12 · SkiaSharp · ASP.NET Core (self-hosted relay server) · xUnit v3" />
           <TextBlock TextWrapping="Wrap" Classes="caption"
                      Text="Windows capture uses GDI BitBlt with cursor composition and SkiaSharp JPEG encoding; input is injected through Win32 SendInput." />
         </StackPanel>

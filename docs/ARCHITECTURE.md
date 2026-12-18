@@ -1,16 +1,16 @@
 # Architecture
 
-Drishti Remote is a .NET 10 remote-desktop application split into a reusable protocol core, platform-specific capture/input code, an optional relay server, and an Avalonia desktop app that acts as both host and controller.
+Drishti Remote is a .NET 11 remote-desktop application split into a reusable protocol core, platform-specific capture/input code, an optional relay server, and an Avalonia desktop app that acts as both host and controller.
 
 ## Projects
 
 | Project | Target | Responsibility |
 |---|---|---|
-| `src/DrishtiRemote.Core` | `net10.0` | Protocol, cryptography, transports, relay client, LAN discovery, handshake, host/controller session services, settings/history persistence |
-| `src/DrishtiRemote.Platform.Windows` | `net10.0-windows` | GDI `BitBlt` screen capture with cursor + SkiaSharp JPEG encoding, `SendInput` mouse/keyboard/text injection, Win32 clipboard, Start with Windows registry helper, monitor enumeration |
-| `src/DrishtiRemote.Server` | `net10.0` | ASP.NET Core minimal API: WebSocket rendezvous and encrypted-frame forwarding, health/info endpoints, landing page |
-| `src/DrishtiRemote.App` | `net10.0-windows` | Avalonia 12 desktop UI (assembly name `DrishtiRemote`): views, view models, theme, composition |
-| `tests/DrishtiRemote.Tests` | `net10.0` | xUnit tests: SRP/channel/codecs, relay server, LAN discovery, host/controller integration with fake platform services |
+| `src/DrishtiRemote.Core` | `net11.0` | Protocol, cryptography, transports, relay client, LAN discovery, handshake, host/controller session services, settings/history persistence |
+| `src/DrishtiRemote.Platform.Windows` | `net11.0-windows` | GDI `BitBlt` screen capture with cursor + SkiaSharp JPEG encoding, `SendInput` mouse/keyboard/text injection, Win32 clipboard, Start with Windows registry helper, monitor enumeration |
+| `src/DrishtiRemote.Server` | `net11.0` | ASP.NET Core minimal API: WebSocket rendezvous and encrypted-frame forwarding, health/info endpoints, landing page |
+| `src/DrishtiRemote.App` | `net11.0-windows` | Avalonia 12 desktop UI (assembly name `DrishtiRemote`): views, view models, theme, composition |
+| `tests/DrishtiRemote.Tests` | `net11.0` | xUnit tests: SRP/channel/codecs, relay server, LAN discovery, host/controller integration with fake platform services |
 
 `Core` depends on nothing in the repository. `Platform.Windows` and `Server` depend on `Core`. `App` depends on `Core` and `Platform.Windows`.
 

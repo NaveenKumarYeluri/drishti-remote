@@ -11,10 +11,10 @@ Thanks for helping improve Drishti Remote! The project is an early preview; smal
 
 ## Development environment
 
-- **.NET 10 SDK** (the repository pins `10.0.100` with `rollForward: latestFeature` in `global.json`).
+- **.NET 11 SDK** (the repository pins `11.0.100` with `rollForward: latestFeature` in `global.json`).
 - Windows 10/11 for building/running the app and Windows platform project.
 - Optional: Docker for building the relay image locally.
-- No Node, Rust, or Visual Studio workload is required. .NET 10 includes MSBuild.
+- No Node, Rust, or Visual Studio workload is required. .NET 11 includes MSBuild.
 
 ## Build and test
 
@@ -35,7 +35,7 @@ Without the script:
 
 ```powershell
 dotnet build DrishtiRemote.slnx -m:2 -p:UseSharedCompilation=false
-dotnet test tests/DrishtiRemote.Tests/DrishtiRemote.Tests.csproj -m:2 -p:UseSharedCompilation=false
+dotnet test tests/DrishtiRemote.Tests/DrishtiRemote.Tests.csproj -c Debug --no-build --no-restore
 ```
 
 The authoritative full build runs in GitHub Actions (`.github/workflows/ci.yml`). Docker image builds and tests run there as well.

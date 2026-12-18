@@ -23,7 +23,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
           cache: true
           cache-dependency-path: |
             **/*.csproj
@@ -49,7 +49,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       - name: Publish app (self-contained)
         run: dotnet publish src/DrishtiRemote.App/DrishtiRemote.App.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=false -o publish/app
@@ -86,7 +86,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       - name: Publish server (self-contained)
         run: dotnet publish src/DrishtiRemote.Server/DrishtiRemote.Server.csproj -c Release -r ${{ matrix.rid }} --self-contained true -p:PublishReadyToRun=false -p:UseAppHost=true -o publish/server

@@ -4,7 +4,7 @@ Drishti Remote works without a server on a LAN (direct TCP + discovery). For con
 
 ## Requirements
 
-- A Linux or Windows host with Docker, or the .NET 10 runtime if you run a published binary.
+- A Linux or Windows host with Docker, or the .NET 11 runtime if you run a published binary.
 - An inbound TCP port for WebSockets: `47800` by default.
 - For internet use, a DNS name and TLS certificate. Use `wss://` in the app.
 
@@ -39,7 +39,7 @@ docker compose up -d
 
 ## Option B: single binary
 
-Publish a self-contained server on any machine with the .NET 10 SDK:
+Publish a self-contained server on any machine with the .NET 11 SDK:
 
 ```bash
 dotnet publish src/DrishtiRemote.Server/DrishtiRemote.Server.csproj \

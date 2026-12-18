@@ -1,6 +1,6 @@
 # Drishti Remote
 
-**दृष्टि** (Drishti) means *vision*. Drishti Remote is an open-source remote desktop application for Windows built with .NET 10 and Avalonia UI. It lets you view and control another PC over your local network or across the internet, with end-to-end encryption and an optional self-hosted relay server.
+**दृष्टि** (Drishti) means *vision*. Drishti Remote is an open-source remote desktop application for Windows built with .NET 11 and Avalonia UI. It lets you view and control another PC over your local network or across the internet, with end-to-end encryption and an optional self-hosted relay server.
 
 > **Status:** early preview (v0.1.0). The Windows app, relay server, and test suite are working and build in CI, but the project has not yet had an external security audit. Treat it as a promising preview rather than a production replacement for your current remote-access tool.
 
@@ -73,7 +73,7 @@ Endpoints:
 
 ## Build from source
 
-Requirements: [.NET 10 SDK](https://dotnet.microsoft.com/download) (the repository pins SDK 10.0.100 with `rollForward: latestFeature`).
+Requirements: [.NET 11 SDK](https://dotnet.microsoft.com/download) (the repository pins SDK 11.0.100 with `rollForward: latestFeature`).
 
 ```powershell
 # Build everything
@@ -109,14 +109,14 @@ GitHub Actions is the authoritative full build. Releases are produced by `.githu
 
 ```
 src/
-  DrishtiRemote.Core/              Shared .NET 10 core: SRP, AES-GCM channel, transports, relay client,
+  DrishtiRemote.Core/              Shared .NET 11 core: SRP, AES-GCM channel, transports, relay client,
                                    LAN discovery, protocol codecs, handshake, host/controller services, settings
   DrishtiRemote.Platform.Windows/  Win32 screen capture (GDI BitBlt + SkiaSharp JPEG), SendInput injection,
                                    clipboard, Start with Windows
   DrishtiRemote.Server/            ASP.NET Core relay/rendezvous server (WebSockets)
-  DrishtiRemote.App/               Avalonia 12 desktop UI (net10.0-windows, AssemblyName DrishtiRemote)
+  DrishtiRemote.App/               Avalonia 12 desktop UI (net11.0-windows, AssemblyName DrishtiRemote)
 tests/
-  DrishtiRemote.Tests/             xUnit tests: crypto, protocol, relay server, host/controller integration
+  DrishtiRemote.Tests/             xUnit v3 tests: crypto, protocol, relay server, host/controller integration
 docs/                              Architecture, protocol, self-hosting, security, roadmap, contributing
 scripts/build.ps1                  Resource-capped local build helper
 Dockerfile, docker-compose.yml     Relay server container build

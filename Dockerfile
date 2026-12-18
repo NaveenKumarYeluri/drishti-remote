@@ -1,5 +1,5 @@
 # Build the Drishti Remote relay/rendezvous server.
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
 COPY global.json Directory.Build.props ./
@@ -12,7 +12,7 @@ COPY src/DrishtiRemote.Server/ src/DrishtiRemote.Server/
 RUN dotnet publish src/DrishtiRemote.Server/DrishtiRemote.Server.csproj \
     -c Release -o /app/publish --no-restore /p:UseAppHost=false
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 
 ENV ASPNETCORE_URLS=http://0.0.0.0:47800 \
