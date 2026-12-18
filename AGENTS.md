@@ -2,7 +2,7 @@
 
 > **This file is the single source of truth for the project.** Update it whenever architecture, status, commands, or decisions change. Other AIs/developers should read this first.
 
-Last updated: 2026-12-18
+Last updated: 2026-12-19
 
 ## 1. What we are building
 
@@ -118,8 +118,10 @@ Wire text frames use `t`: `hello`, `challenge`, `proof`, `ok`, `error { code, me
   - `1` VideoFrame: header `width u32, height u32, x i32, y i32, format u8 (0=JPEG), frameId u32, timestampMs i64` (all little-endian) + JPEG bytes.
   - `2` Control: UTF-8 JSON (`ControlMessage`, camelCase, nulls omitted).
   - `3` Clipboard: UTF-8 text.
-- Control types (controller→host): `hello`, `select_display`, `set_stream`, `mouse_move`, `mouse_button`, `mouse_wheel`, `key`, `text`, `clipboard_get`, `clipboard_set`, `ping`, `disconnect`.
-- Control types (host→controller): `session_info`, `accepted`, `rejected`, `pong`, `clipboard`, `notice`, `error`.
+  - `4` FileChunk: 16-byte transfer GUID + 8-byte little-endian file offset + 1..65536 data bytes.
+- Control types (controller→host): `hello`, `select_display`, `set_stream`, `mouse_move`, `mouse_button`, `mouse_wheel`, `key`, `text`, `clipboard_get`, `clipboard_set`, `ping`, `disconnect`, `file_start`, `file_complete`, `file_cancel`.
+- Control types (host→controller): `session_info`, `accepted`, `rejected`, `pong`, `clipboard`, `notice`, `error`, `file_accept`, `file_done`, `file_error`.
+- File transfer (controller→host): one active transfer per session, max 2 GiB, 64 KiB sequential chunks; host saves to `Downloads\DrishtiRemote` with sanitized unique names, deletes unfinished files on cancel/error/session end; `session_info.supportsFileTransfer` advertises support.
 
 ### 5.5 Server
 - ASP.NET Core minimal API, default `http://0.0.0.0:47800`, `/ws/host`, `/ws/control`, `/healthz`, `/api/info`, `/favicon.svg`, `/favicon.ico`, landing page (shows the brand mark).
@@ -134,8 +136,8 @@ Wire text frames use `t`: `hello`, `challenge`, `proof`, `ok`, `error { code, me
 
 ### 5.7 Core services
 - `HostService`: starts a direct TCP listener, LAN discovery announcer/listener, and a persistent relay loop (with backoff); owns rotating OTP (5 min + after each attended session), active sessions, unattended verifier handling, consent prompts (`ConsentPrompt.Decision`, 60 s timeout, Deny default), and session history events. Raises `StateChanged`, `ConsentRequested`, `HistoryRecorded`.
-- `HostSessionRunner`: per-session host pump. Starts video only after `session_info` is sent; handles control, input, clipboard polling, clipboard set, ping/pong, stream/display changes.
-- `ControllerService`: connects direct or via relay, runs the SRP handshake, sends `hello` and waits for `session_info` (preserving early frames), then exposes events (`VideoFrameReceived`, `ControlReceived`, `ClipboardReceived`, `Closed`) and typed send helpers.
+- `HostSessionRunner`: per-session host pump. Starts video only after `session_info` is sent; handles control, input, clipboard polling, clipboard set, ping/pong, stream/display changes, and receives file transfers (`file_start`/`FileChunk`/`file_complete`/`file_cancel`) into `HostOptions.ReceivedFilesDirectory` (default `%USERPROFILE%\Downloads\DrishtiRemote`).
+- `ControllerService`: connects direct or via relay, runs the SRP handshake, sends `hello` and waits for `session_info` (preserving early frames), then exposes events (`VideoFrameReceived`, `ControlReceived`, `ClipboardReceived`, `Closed`), typed send helpers, and `SendFileAsync` with `IProgress<FileTransferProgress>`.
 - `HostOptions.FromSettings(AppSettings)` maps persisted settings to hosting options; `MainWindowViewModel` only restarts hosting when host-relevant options changed.
 - `AppSettings`/`SettingsStore`: `%APPDATA%\DrishtiRemote\settings.json` (device ID, display/controller name, relay URL, ports, toggles, stream defaults, theme, startup, saved devices (max 12), history, stored unattended SRP verifier).
 
@@ -146,7 +148,7 @@ Wire text frames use `t`: `hello`, `challenge`, `proof`, `ok`, `error { code, me
 - `ConnectViewModel`/`ConnectPage`: Relay (9-digit ID) vs Direct (host:port) mode cards, one-time code vs unattended password, controller name, Enter-to-connect, error/status, saved recent devices.
 - `SessionsViewModel`/`SessionsPage`: history rows (direction, peer, mode, auth, outcome chip, duration, local time), clear history.
 - `SettingsViewModel`/`SettingsPage`: device/display/controller names, regenerate device ID, hosting toggles, relay URL + direct port validation, stream default sliders (JPEG 30-95, FPS 5-30, scale 25-100%), theme, Start with Windows (registry via `StartupManager`, rolled back with warning on failure), unattended password set/remove (min 8 chars, confirmation; stores only SRP verifier), save/apply with success/error status.
-- `ViewerViewModel`/`ViewerWindow`: background JPEG decode with pending-frame coalescing (`Bitmap`), live stats (resolution/fps/ping), stream presets (Balanced 72q/18fps/1.0, High quality 90q/24fps/1.0, Text & office 82q/10fps/1.0, Low bandwidth 45q/10fps/0.75), display selection, clipboard sync with echo suppression (700 ms polling), remote notice toast, ended/lost overlay, disconnect. Input: tunnel `KeyDown`/`KeyUp`/`TextInput`; printable text via `TextAsync`, shortcuts/modifiers/navigation keys via VK `KeyAsync` (extended flag); F11 toggles fullscreen, Esc exits fullscreen; AltGr text passes through; all held keys released on window deactivation; mouse coords mapped from letterboxed image rect to 0..1; wheel delta ×120.
+- `ViewerViewModel`/`ViewerWindow`: background JPEG decode with pending-frame coalescing (`Bitmap`), live stats (resolution/fps/ping), stream presets (Balanced 72q/18fps/1.0, High quality 90q/24fps/1.0, Text & office 82q/10fps/1.0, Low bandwidth 45q/10fps/0.75), display selection, clipboard sync with echo suppression (700 ms polling), remote notice toast with 5 s auto-hide, ended/lost overlay, disconnect, and a "Send file" toolbar button (`StorageProvider.OpenFilePickerAsync`, progress/completion in notice toast). Input: tunnel `KeyDown`/`KeyUp`/`TextInput`; printable text via `TextAsync`, shortcuts/modifiers/navigation keys via VK `KeyAsync` (extended flag); F11 toggles fullscreen, Esc exits fullscreen; AltGr text passes through; all held keys released on window deactivation; mouse coords mapped from letterboxed image rect to 0..1; wheel delta ×120.
 - `ConnectViewModel` saves successful targets to `SavedDevices`; `ViewerViewModel` records outgoing history once; `MainWindowViewModel` persists incoming/outgoing history and refreshes Sessions.
 
 ## 6. Roadmap / status checklist
@@ -197,7 +199,9 @@ Wire text frames use `t`: `hello`, `challenge`, `proof`, `ok`, `error { code, me
 ### Phase 6 — post-MVP ideas
 - [ ] UDP hole punching / direct P2P (LiteNetLib or custom reliable UDP; server UDP coordinator)
 - [ ] Unattended service / Windows service mode, UAC elevation support
-- [ ] File transfer, audio forwarding, chat, session recording, address book, Android/Linux hosts
+- [x] Controller → host file transfer (encrypted 64 KiB chunks, 2 GiB cap, safe receive folder, Viewer "Send file" action, integration tests)
+- [ ] Host → controller and drag-and-drop file transfer, resumable transfers
+- [ ] Audio forwarding, chat, session recording, address book, Android/Linux hosts
 - [ ] H.264/AV1 hardware encoding, WebRTC transport, code signing
 - [ ] SPAKE2/Noise upgrade and external security audit
 
@@ -235,9 +239,10 @@ App data: `%APPDATA%\DrishtiRemote\settings.json` (logs directory not implemente
 
 ## 8. Current status / notes for next AI
 
-- Repository history was scrubbed of personal data: the original repo was renamed privately to `NaveenKumarYeluri/drishti-remote-precleanup` and replaced with a fresh public repo `NaveenKumarYeluri/drishti-remote` pushed from the clean local history (all commits authored as `NaveenKumarYeluri <246624554+NaveenKumarYeluri@users.noreply.github.com>`). CI is green on commit `c243f2b` (Windows build + 132 tests and Docker image `/healthz` smoke on ASP.NET Core 11). Old stale workflow runs were deleted; the private precleanup archive can be deleted manually if no longer wanted. Release workflow exists but has not been exercised yet.
+- Repository history was scrubbed of personal data: the original repo was renamed privately to `NaveenKumarYeluri/drishti-remote-precleanup` and replaced with a fresh public repo `NaveenKumarYeluri/drishti-remote` pushed from the clean local history (all commits authored as `NaveenKumarYeluri <246624554+NaveenKumarYeluri@users.noreply.github.com>`). CI is green through the `v0.1.0-preview.1` release (Windows build + tests and Docker image `/healthz` smoke on ASP.NET Core 11); the private precleanup archive was deleted.
 - Toolchain: .NET 11 SDK 11.0.101, Avalonia 12.2.2, SkiaSharp 4.159.0, xUnit v3 4.0.4 via Microsoft Testing Platform (TRX report extension 2.5.3), GitHub Actions at current majors (checkout v7, setup-dotnet v6, upload-artifact v7, download-artifact v8, build-push-action v7, setup-buildx-action v4, action-gh-release v3).
-- All 5 projects build cleanly (0 warnings) with the capped build on net11.0 / net11.0-windows; full test suite: **132 passed, 0 failed** (includes brand favicon endpoint test). `scripts/build.ps1 -Target test` builds first, then runs `dotnet test --project/--solution --no-build` (MTP mode does not accept MSBuild switches).
-- Brand icon added under `assets/branding/` (SVG source, multi-size ICO with 16–256 px entries, 256 px PNG); linked as Avalonia resources for exe/taskbar/window/sidebar/About and embedded in the server for `/favicon.svg`, `/favicon.ico`, landing-page brand mark, and README header. App smoke-launched via `dotnet src/DrishtiRemote.App/bin/Debug/net11.0-windows/DrishtiRemote.dll` for 8 s: stayed running, created default `settings.json`, no stderr output. Manual interactive E2E (consent dialog, viewer input/clipboard, theme switch, LAN list, relay via local server) not yet performed.
+- All 5 projects build cleanly (0 warnings) with the capped build on net11.0 / net11.0-windows; full test suite: **159 passed, 0 failed** (includes brand favicon endpoint test plus file-transfer codec/rules and direct integration tests). `scripts/build.ps1 -Target test` builds first, then runs `dotnet test --project/--solution --no-build` (MTP mode does not accept MSBuild switches).
+- Controller → host file transfer is implemented: `PacketKind.FileChunk` (24-byte header: GUID + int64 offset + 64 KiB payload), `file_start`/`file_accept`/`file_complete`/`file_done`/`file_error`/`file_cancel` controls, `FileTransferRules` sanitization/limits, `ControllerService.SendFileAsync` with progress/cancellation, host receive path in `HostSessionRunner` (default `%USERPROFILE%\Downloads\DrishtiRemote`, 2 GiB cap, one active transfer, partial file deleted on cancel/error/session end), and the Viewer "Send file" toolbar action. Tests: `FileTransferTests` and `FileTransferIntegrationTests`. Manual UI transfer test on the owner's PC is still pending.
+- Brand icon added under `assets/branding/` (SVG source, multi-size ICO with 16–256 px entries, 256 px PNG); linked as Avalonia resources for exe/taskbar/window/sidebar/About and embedded in the server for `/favicon.svg`, `/favicon.ico`, landing-page brand mark, and README header. App smoke-launched via `dotnet src/DrishtiRemote.App/bin/Debug/net11.0-windows/DrishtiRemote.dll` for 8 s: stayed running, created default `settings.json`, no stderr output. Manual interactive E2E (consent dialog, viewer input/clipboard, file transfer, theme switch, LAN list, relay via local server) not yet performed.
 - App build notes: `NoWarn` includes `AVLN3001` (windows are constructed in code with view models, never via the runtime XAML loader); tests suppress `xUnit1051` (explicit per-operation timeouts/cancellation instead of threading the test token through every helper). No `Panel.ZIndex`; visual order is document order. `WindowsClipboard` is an instance class (`new WindowsClipboard()`); view models keep a static instance for copy/sync. Avalonia 12 uses `SKSamplingOptions` for SkiaSharp 4 resizing and `PlaceholderText` instead of `Watermark`. App/server projects link canonical branding files from `assets/branding/` (don't duplicate binaries in project folders).
-- Next steps: manual interactive E2E across two PCs (consent dialog, viewer input/clipboard, theme switch, LAN discovery, relay via local server) still pending; optional `WDA_EXCLUDEFROMCAPTURE` on ViewerWindow to avoid same-PC mirror recursion during solo testing; Phase 6 ideas remain open.
+- Next steps: manual interactive E2E across two PCs (consent dialog, viewer input/clipboard, file transfer, theme switch, LAN discovery, relay via local server) still pending; optional `WDA_EXCLUDEFROMCAPTURE` on ViewerWindow to avoid same-PC mirror recursion during solo testing; next feature candidates are app-side tests (`VirtualKeys`/view models), consent window activation polish, host → controller file transfer, and Phase 6 ideas.

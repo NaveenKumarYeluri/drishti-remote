@@ -21,6 +21,7 @@
   - **Unattended access** is opt-in and stores only a salted SRP verifier — never the plaintext password.
   - Counter-based AES-GCM nonces; a mismatched or tampered frame terminates the session.
 - **Modern viewer** — live stream presets (Balanced, High quality, Text & office, Low bandwidth), resolution/FPS/ping stats, clipboard text sync, remote notice toasts, connection-lost overlay, F11 fullscreen.
+- **File transfer** — send a file from the controller to the host over the encrypted session (2 GB limit, 64 KB chunks, progress shown in the viewer). The host saves it in `Downloads\DrishtiRemote` with a sanitized, collision-free name; partial files are deleted if the transfer is cancelled or the session ends.
 - **Desktop app** — dark/light/system Fluent theme, sidebar navigation (This PC, Connect, Sessions, Settings, About), saved recent devices, session history, Start with Windows option.
 - **Open source** — licensed under **AGPL-3.0-or-later**.
 
@@ -109,6 +110,7 @@ GitHub Actions is the authoritative full build. Releases are produced by `.githu
 
 - **Windows app settings and history:** `%APPDATA%\DrishtiRemote\settings.json`
   - Includes the 9-digit device ID, display/controller names, relay URL, hosting toggles, direct port, stream defaults, theme, saved devices, session history, and the salted SRP verifier for unattended access. Plaintext unattended passwords are never written to disk.
+- **Received files (host):** `%USERPROFILE%\Downloads\DrishtiRemote` by default (sanitized file names, automatic `(1)` suffixes on collisions). Partial files are deleted on cancel or disconnect.
 - **Relay server:** stateless; no database or persistent storage.
 
 ## Repository layout
@@ -144,9 +146,9 @@ Docker files: `Dockerfile`, `docker-compose.yml`, and `deploy/Caddyfile.example`
 
 ## Roadmap highlights
 
-Implemented: SRP-6a + AES-256-GCM end-to-end sessions, rotating OTP with host approval, unattended verifier, direct TCP, LAN discovery, self-hosted relay, multi-monitor, adaptive JPEG streaming, clipboard sync, fullscreen, history, settings, theme, Windows capture/input.
+Implemented: SRP-6a + AES-256-GCM end-to-end sessions, rotating OTP with host approval, unattended verifier, direct TCP, LAN discovery, self-hosted relay, multi-monitor, adaptive JPEG streaming, clipboard sync, file transfer (controller → host), fullscreen, history, settings, theme, Windows capture/input.
 
-Planned: UDP hole punching for server-less P2P, Windows service mode and UAC support, file transfer, audio, chat, session recording, Android/Linux hosts, hardware video encoding, code signing, SPAKE2/Noise and an external security audit. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Planned: UDP hole punching for server-less P2P, Windows service mode and UAC support, host → controller and drag-and-drop file transfer, audio, chat, session recording, Android/Linux hosts, hardware video encoding, code signing, SPAKE2/Noise and an external security audit. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## License
 

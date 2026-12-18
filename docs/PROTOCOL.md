@@ -164,6 +164,18 @@ UTF-8 JSON `ControlMessage`, camelCase, nulls omitted.
 
 UTF-8 plain text. Limited to the plaintext packet maximum.
 
+### Packet kind 4 — file chunk
+
+Payload layout (little-endian):
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 16 | transfer GUID |
+| 16 | 8 | file offset (int64, ≥ 0) |
+| 24 | … | chunk bytes (1 to 65536) |
+
+Chunks are controller → host only and must arrive in exact offset order without gaps or overlap. The receiver rejects offsets that do not match the bytes written so far, chunks beyond the announced size, and chunks larger than 64 KiB. The host writes directly to the final sanitized file name and deletes the unfinished file if the transfer fails or is cancelled or the session ends.
+
 ## Control messages
 
 Controller → host:
@@ -182,18 +194,31 @@ Controller → host:
 | `clipboard_set` | `text` | Set the host clipboard |
 | `ping` | `id` | Latency probe |
 | `disconnect` | — | End the session |
+| `file_start` | `transferId`, `fileName`, `fileSize` | Offer a file (max 2 GiB); host replies `file_accept` or `file_error` |
+| `file_complete` | `transferId`, `fileSize` | Finish after all chunks; host verifies size, then replies `file_done` or `file_error` |
+| `file_cancel` | `transferId` | Abort and delete the partial file on the host |
 
 Host → controller:
 
 | `type` | Fields | Meaning |
 |---|---|---|
-| `session_info` | `hostName`, `platform`, `version`, `displays[]`, `supportsClipboard`, `viewOnly`, `protocolVersion` | Session metadata; video starts after this |
+| `session_info` | `hostName`, `platform`, `version`, `displays[]`, `supportsClipboard`, `supportsFileTransfer`, `viewOnly`, `protocolVersion` | Session metadata; video starts after this |
 | `accepted` | `viewOnly` | Approval succeeded (sent before `session_info`) |
 | `rejected` | `reason` | Approval denied/timed out (`rejected`, `approval_timeout`) |
 | `pong` | `id`, `hostTimeMs` | Latency response |
 | `clipboard` | `text` | Clipboard contents |
 | `notice` | `message`, `level?` | Transient UI notice |
 | `error` | `code`, `message` | Fatal or recoverable error |
+| `file_accept` | `transferId`, `fileName` | Host created the destination file and is ready for chunks |
+| `file_done` | `transferId`, `fileName`, `fileSize` | File saved successfully on the host |
+| `file_error` | `transferId`, `message` | Offer/chunk/completion rejected; partial file removed |
+
+### File transfer flow (controller → host)
+
+1. Controller sends `file_start` with a random transfer GUID, the base file name, and total size (≤ 2 GiB). Only one transfer per session is allowed; another offer while one is active gets `file_error`.
+2. Host sanitizes the name (strips directories, invalid characters, trailing dots/spaces, Windows reserved device names; truncates to 120 chars), creates a unique file in its receive folder (default `Downloads\DrishtiRemote`, suffixing ` (1)`, ` (2)`, … on collision), and replies `file_accept` with the final name.
+3. Controller streams packet-kind-4 chunks (64 KiB) sequentially, sending `file_complete` when the announced number of bytes has been sent. At least one progress update is delivered at completion.
+4. Host verifies the byte count, flushes/closes the file, and replies `file_done`. Any error replies `file_error` and deletes the partial file. Controller cancellation sends `file_cancel`; session termination also deletes any unfinished host-side file.
 
 `session_info.displays[]` entries: `{ index, name, x, y, width, height, primary }`.
 

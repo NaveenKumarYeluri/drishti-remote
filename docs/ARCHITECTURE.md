@@ -6,7 +6,7 @@ Drishti Remote is a .NET 11 remote-desktop application split into a reusable pro
 
 | Project | Target | Responsibility |
 |---|---|---|
-| `src/DrishtiRemote.Core` | `net11.0` | Protocol, cryptography, transports, relay client, LAN discovery, handshake, host/controller session services, settings/history persistence |
+| `src/DrishtiRemote.Core` | `net11.0` | Protocol, cryptography, transports, relay client, LAN discovery, handshake, host/controller session services, controller→host file transfer, settings/history persistence |
 | `src/DrishtiRemote.Platform.Windows` | `net11.0-windows` | GDI `BitBlt` screen capture with cursor + SkiaSharp JPEG encoding, `SendInput` mouse/keyboard/text injection, Win32 clipboard, Start with Windows registry helper, monitor enumeration |
 | `src/DrishtiRemote.Server` | `net11.0` | ASP.NET Core minimal API: WebSocket rendezvous and encrypted-frame forwarding, health/info endpoints, landing page |
 | `src/DrishtiRemote.App` | `net11.0-windows` | Avalonia 12 desktop UI (assembly name `DrishtiRemote`): views, view models, theme, composition |
@@ -65,7 +65,7 @@ Host status (`HostStatus`) exposes relay state/message, direct listener state/er
    - **Relay:** opens a controller WebSocket to `/ws/control`, sends `connect { targetId, requestId, controllerName }`, waits for `session_created` (or `connect_failed` with a code such as `offline`, `host_busy`, `rate_limited`), then wraps the WebSocket in a `RelaySessionTransport` whose text frames ride inside base64 `relay` JSON messages and binary frames are prefixed with the 16-byte session GUID.
    - After `accepted`, sends encrypted `hello`, then waits for `session_info` while buffering any video frames that arrive early.
 3. On success, `MainWindowViewModel` creates a `ViewerViewModel`, opens a non-modal `ViewerWindow`, saves the target to `SavedDevices`, and returns. On failure the controller is disposed and the error message is shown inline.
-4. `ViewerViewModel` decodes JPEG frames on a background worker, displays stats, runs ping and clipboard timers, and forwards input. Outgoing history is recorded once when the session ends or the viewer closes.
+4. `ViewerViewModel` decodes JPEG frames on a background worker, displays stats, runs ping and clipboard timers, and forwards input. The toolbar "Send file" button opens a file picker and streams the chosen file through `ControllerService.SendFileAsync`, showing progress and the result in the viewer notice toast. Outgoing history is recorded once when the session ends or the viewer closes.
 
 ## Session pump
 
@@ -73,13 +73,14 @@ Host status (`HostStatus`) exposes relay state/message, direct listener state/er
 - **Host input:** `IInputSink` maps normalized screen coordinates to the virtual desktop, injects mouse buttons/wheel, maps virtual-key + extended flag to scan codes, and sends Unicode text via `KEYEVENTF_UNICODE`.
 - **Clipboard:** the host polls the clipboard and sends `clipboard` controls on change; controllers apply received text and poll locally (~700 ms) to send `clipboard_set`. A group of compare fields avoids echo loops.
 - **Ping:** controllers send `ping { id }` every 2 seconds; the host replies `pong { id, hostTimeMs }` to display round-trip latency.
+- **File transfer (controller → host):** `file_start { transferId, fileName, fileSize }` offers one file (≤ 2 GiB); the host sanitizes the name, allocates a collision-free file in its receive folder (default `Downloads\DrishtiRemote`), and replies `file_accept`. The controller then sends `FileChunk` packets (64 KiB) in exact offset order and `file_complete`; the host verifies the byte count, closes the file, and replies `file_done`. `file_error` or `file_cancel` aborts and deletes the unfinished file; session teardown does the same. The controller reports progress via `IProgress<FileTransferProgress>`.
 - **Shutdown:** `disconnect`, socket close, or a security error aborts the receive/send pumps, disposes the channel, removes the session, and raises UI events.
 
 ## Threading model
 
 - Avalonia UI and all view models run on the UI thread. `HostService`/`ControllerService` events may fire from worker threads; `MainWindowViewModel` marshals them with `Dispatcher.UIThread.Post`.
 - Host sessions each own async tasks for receive, video pump, and clipboard polling. `SecureChannel` serializes encrypt and decrypt with separate locks; frames must be sent/received in the same order (counter-based nonce).
-- The controller receive loop dispatches packets by kind (`Video`, `Control`, `Clipboard`). `ViewerViewModel` keeps only the newest pending frame and decodes on a single background task, posting decoded `Bitmap`s to the UI.
+- The controller receive loop dispatches packets by kind (`Video`, `Control`, `Clipboard`); file-transfer controls complete pending `SendFileAsync` operations. The host receive loop additionally consumes `FileChunk` packets and writes them sequentially. `ViewerViewModel` keeps only the newest pending frame and decodes on a single background task, posting decoded `Bitmap`s to the UI.
 - The relay loop reconnects with backoff after disconnects and never blocks the UI.
 
 ## Relay server

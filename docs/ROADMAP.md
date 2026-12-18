@@ -28,8 +28,9 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 
 ### Host/controller services (Core)
 - `HostService`: direct listener, LAN discovery, relay loop with backoff, OTP rotation, consent prompts, active sessions, history events, unattended handling.
-- `ControllerService`: direct/relay connect, handshake, hello/session_info, frame/control/clipboard events, typed send helpers.
+- `ControllerService`: direct/relay connect, handshake, hello/session_info, frame/control/clipboard events, typed send helpers, file-transfer API with progress.
 - Persistent settings, saved devices, history, stored unattended verifier.
+- Controller→host file transfer: encrypted 64 KiB chunks (`PacketKind.FileChunk`), 2 GiB cap, sanitized unique filenames in `Downloads\DrishtiRemote`, cancellation/cleanup, host-size verification.
 
 ### Avalonia desktop app
 - Fluent theme with custom dark/light palettes, sidebar shell, five pages.
@@ -38,11 +39,11 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 - Sessions: history with direction, mode, auth, outcome, duration.
 - Settings: names, regenerate device ID, hosting toggles, relay URL + port validation, stream default sliders, theme, Start with Windows, unattended password set/remove.
 - Consent dialog with 60-second countdown and Deny default.
-- Viewer window: background JPEG decode with frame coalescing, live stats, presets, display selection, clipboard sync, text/keyboard/mouse input, fullscreen, disconnect and ended overlays.
+- Viewer window: background JPEG decode with frame coalescing, live stats, presets, display selection, clipboard sync, text/keyboard/mouse input, fullscreen, disconnect and ended overlays, Send file button with progress/completion toast.
 - About page with license and repository link.
 
 ### Tests and tooling
-- xUnit coverage: SRP, OTP, SecureChannel, codecs, TCP transport, handshake, relay server, relay client, LAN discovery, endpoint parsing, settings, Windows input, and host/controller integration with fake platform services.
+- xUnit coverage: SRP, OTP, SecureChannel, codecs, file transfer rules/chunks, TCP transport, handshake, relay server, relay client, LAN discovery, endpoint parsing, settings, Windows input, and host/controller integration (including file send/cancel/invalid offers) with fake platform services.
 - Resource-capped `scripts/build.ps1`.
 - GitHub Actions CI (Windows build + tests, server Docker image + health smoke test) and release workflow (app zip, server win/linux archives, GitHub release).
 
@@ -58,7 +59,7 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 
 ## Later / ideas
 
-- File transfer and drag-and-drop.
+- Host → controller and drag-and-drop file transfer, resumable transfers.
 - Audio forwarding.
 - Chat and session recording.
 - Address book and groups, custom device names for saved devices.
