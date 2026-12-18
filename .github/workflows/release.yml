@@ -1,0 +1,139 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-test:
+    name: Build and test (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+          cache: true
+          cache-dependency-path: |
+            **/*.csproj
+            global.json
+
+      - name: Restore
+        run: dotnet restore DrishtiRemote.slnx
+
+      - name: Build
+        run: dotnet build DrishtiRemote.slnx -c Release --no-restore -m:2 -p:UseSharedCompilation=false
+
+      - name: Test
+        run: dotnet test tests/DrishtiRemote.Tests/DrishtiRemote.Tests.csproj -c Release --no-build
+
+  app:
+    name: Publish Windows app (win-x64)
+    needs: build-test
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish app (self-contained)
+        run: dotnet publish src/DrishtiRemote.App/DrishtiRemote.App.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=false -o publish/app
+
+      - name: Zip app
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          Compress-Archive -Path publish/app/* -DestinationPath artifacts/DrishtiRemote-win-x64.zip
+
+      - name: Upload app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DrishtiRemote-win-x64
+          path: artifacts/DrishtiRemote-win-x64.zip
+          if-no-files-found: error
+
+  server:
+    name: Publish server (${{ matrix.rid }})
+    needs: build-test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+          - rid: linux-x64
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish server (self-contained)
+        run: dotnet publish src/DrishtiRemote.Server/DrishtiRemote.Server.csproj -c Release -r ${{ matrix.rid }} --self-contained true -p:PublishReadyToRun=false -p:UseAppHost=true -o publish/server
+
+      - name: Archive server (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          Compress-Archive -Path publish/server/* -DestinationPath artifacts/DrishtiRelay-${{ matrix.rid }}.zip
+
+      - name: Archive server (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p artifacts
+          tar -czf artifacts/DrishtiRelay-${{ matrix.rid }}.tar.gz -C publish/server .
+
+      - name: Upload server artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DrishtiRelay-${{ matrix.rid }}
+          path: |
+            artifacts/DrishtiRelay-${{ matrix.rid }}.zip
+            artifacts/DrishtiRelay-${{ matrix.rid }}.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [app, server]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: List artifacts
+        run: ls -lh artifacts
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
