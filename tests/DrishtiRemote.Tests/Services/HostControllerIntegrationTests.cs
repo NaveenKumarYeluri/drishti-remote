@@ -106,7 +106,8 @@ public class HostControllerIntegrationTests
         Assert.Equal("Integration Controller", prompt.ControllerName);
         Assert.Equal(ControlTypes.AuthCode, prompt.AuthMode);
         Assert.Equal(TransportKind.DirectTcp, prompt.TransportKind);
-        Assert.True(prompt.Decision.IsCompletedSuccessfully && prompt.Decision.Result);
+        Assert.True(prompt.Decision.IsCompletedSuccessfully);
+        Assert.True(await prompt.Decision);
         Assert.NotEqual(originalCode, host.CurrentCode);
 
         await TestPorts.WaitUntilAsync(() => host.Status.Sessions.Count == 1, what: "active session in status");
