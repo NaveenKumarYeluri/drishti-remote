@@ -27,6 +27,8 @@ public partial class MainWindow : Window
         _consentQueue.Enqueue(prompt);
         if (!_showingConsent)
         {
+            // Restore/foreground the app and flash the taskbar so an unexpected request is noticed.
+            WindowAttention.Request(this);
             _ = ShowQueuedConsentsAsync();
         }
     }
