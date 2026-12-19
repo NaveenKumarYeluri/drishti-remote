@@ -45,9 +45,17 @@
         </StackPanel>
 
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button Classes="secondary" Click="OnCancelFileSendClick"
+                  IsVisible="{Binding IsSendingFile}"
+                  ToolTip.Tip="Cancel the current file send">
+            <StackPanel Orientation="Horizontal" Spacing="7">
+              <TextBlock Text="&#xE711;" Classes="glyph" FontSize="12" VerticalAlignment="Center" />
+              <TextBlock Text="Cancel send" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
           <Button Classes="secondary" Click="OnSendFileClick"
-                  IsVisible="{Binding SupportsFileTransfer}" IsEnabled="{Binding CanSendFile}"
-                  ToolTip.Tip="Send a file to the remote PC">
+                  IsVisible="{Binding CanSendFile}"
+                  ToolTip.Tip="Send one or more files to the remote PC">
             <StackPanel Orientation="Horizontal" Spacing="7">
               <TextBlock Text="&#xE898;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
               <TextBlock Text="Send file" VerticalAlignment="Center" />

@@ -29,6 +29,12 @@ public partial class ViewerWindow : Window
         AddHandler(KeyUpEvent, OnPreviewKeyUp, RoutingStrategies.Tunnel);
         AddHandler(TextInputEvent, OnPreviewTextInput, RoutingStrategies.Tunnel);
 
+        // Dropping files onto the viewer sends them to the host (queued one at a time).
+        DragDrop.SetAllowDrop(this, true);
+        DragDrop.SetAllowDrop(Surface, true);
+        AddHandler(DragDrop.DragOverEvent, OnDragOver);
+        AddHandler(DragDrop.DropEvent, OnDrop);
+
         // Losing focus (e.g. Alt+Tab) must not leave keys stuck down on the remote host.
         Deactivated += (_, _) => ReleaseAllKeys();
     }
@@ -350,29 +356,78 @@ public partial class ViewerWindow : Window
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "Send a file to the remote PC",
-                AllowMultiple = false,
+                Title = "Send files to the remote PC",
+                AllowMultiple = true,
             });
 
-            var file = files.Count > 0 ? files[0] : null;
-            if (file is null)
+            var paths = new List<string>();
+            foreach (var file in files)
             {
+                var localPath = file.TryGetLocalPath();
+                if (!string.IsNullOrWhiteSpace(localPath))
+                {
+                    paths.Add(localPath);
+                }
+            }
+
+            if (paths.Count == 0)
+            {
+                if (files.Count > 0)
+                {
+                    _viewModel.ShowFileError("The selected files cannot be read from local disk.");
+                }
+
                 return;
             }
 
-            var localPath = file.TryGetLocalPath();
-            if (string.IsNullOrWhiteSpace(localPath))
-            {
-                _viewModel.ShowFileError("This file cannot be read from local disk.");
-                return;
-            }
-
-            await _viewModel.SendFileAsync(localPath);
+            await _viewModel.SendFilesAsync(paths);
         }
         catch (Exception ex)
         {
             _viewModel.ShowFileError(ex.Message);
         }
+    }
+
+    private void OnCancelFileSendClick(object? sender, RoutedEventArgs e) => _viewModel.CancelFileSend();
+
+    private void OnDragOver(object? sender, DragEventArgs e)
+    {
+        e.DragEffects = _viewModel.CanSendFile && e.DataTransfer.Contains(DataFormat.File)
+            ? DragDropEffects.Copy
+            : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void OnDrop(object? sender, DragEventArgs e)
+    {
+        if (!_viewModel.CanSendFile)
+        {
+            return;
+        }
+
+        var paths = new List<string>();
+        foreach (var item in e.DataTransfer.TryGetFiles() ?? [])
+        {
+            if (item is not IStorageFile)
+            {
+                continue;
+            }
+
+            var localPath = item.TryGetLocalPath();
+            if (!string.IsNullOrWhiteSpace(localPath))
+            {
+                paths.Add(localPath);
+            }
+        }
+
+        e.Handled = true;
+        if (paths.Count == 0)
+        {
+            _viewModel.ShowFileError("Drop files from local disk to send them.");
+            return;
+        }
+
+        await _viewModel.SendFilesAsync(paths);
     }
 
     private void OnFullscreenClick(object? sender, RoutedEventArgs e) => ToggleFullscreen();

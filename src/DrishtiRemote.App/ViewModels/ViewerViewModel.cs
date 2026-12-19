@@ -73,6 +73,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private double _lastMoveNx = double.NaN;
     private double _lastMoveNy = double.NaN;
     private bool _isSendingFile;
+    private CancellationTokenSource? _fileSendCts;
+    private int _currentFileSendIndex = -1;
 
     public ViewerViewModel(
         ControllerService controller,
@@ -204,6 +206,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     public bool IsSendingFile => _isSendingFile;
 
     public bool CanSendFile => IsConnected && SupportsFileTransfer && !_isSendingFile;
+
+    public bool CanCancelFileSend => _isSendingFile;
 
     public bool ShowOverlay
     {
@@ -362,44 +366,110 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     }
 
     /// <summary>Sends a local file to the host and shows progress/completion in the viewer notice toast.</summary>
-    public async Task SendFileAsync(string localPath)
+    public Task SendFileAsync(string localPath) => SendFilesAsync([localPath]);
+
+    /// <summary>
+    /// Sends one or more local files to the host sequentially. The host accepts one transfer at a
+    /// time, so queued files start only after the previous one completes. Cancelling stops the
+    /// current transfer and leaves the remaining queue unsent.
+    /// </summary>
+    public async Task SendFilesAsync(IReadOnlyList<string> localPaths)
     {
-        if (!CanSendFile)
+        if (!CanSendFile || localPaths.Count == 0)
         {
             return;
         }
 
         _isSendingFile = true;
+        _currentFileSendIndex = 0;
         _noticeTimer.Stop();
         OnPropertyChanged(nameof(IsSendingFile));
         OnPropertyChanged(nameof(CanSendFile));
+        OnPropertyChanged(nameof(CanCancelFileSend));
 
-        var displayName = Path.GetFileName(localPath);
+        using var cts = new CancellationTokenSource();
+        _fileSendCts = cts;
+
+        var sent = new List<string>();
+        var failures = new List<string>();
         try
         {
-            NoticeText = $"Sending {displayName}…";
-            var progress = new Progress<FileTransferProgress>(p => Dispatcher.UIThread.Post(() =>
+            for (var i = 0; i < localPaths.Count; i++)
             {
-                if (IsConnected && IsSendingFile)
+                if (cts.IsCancellationRequested || !IsConnected)
                 {
-                    NoticeText = $"Sending {p.FileName} · {p.Percent:0}%";
+                    break;
                 }
-            }));
 
-            var result = await _controller.SendFileAsync(localPath, progress);
+                _currentFileSendIndex = i;
+                var localPath = localPaths[i];
+                var displayName = Path.GetFileName(localPath);
+                var ordinal = i + 1;
+                NoticeText = localPaths.Count == 1
+                    ? $"Sending {displayName}…"
+                    : $"Sending {displayName} ({ordinal}/{localPaths.Count})…";
+
+                var fileIndex = i;
+                var progress = new Progress<FileTransferProgress>(p => Dispatcher.UIThread.Post(() =>
+                {
+                    if (IsConnected && IsSendingFile && _currentFileSendIndex == fileIndex)
+                    {
+                        NoticeText = localPaths.Count == 1
+                            ? $"Sending {p.FileName} · {p.Percent:0}%"
+                            : $"Sending {p.FileName} ({ordinal}/{localPaths.Count}) · {p.Percent:0}%";
+                    }
+                }));
+
+                var result = await _controller.SendFileAsync(localPath, progress, cts.Token);
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    return;
+                }
+
+                if (result.Success)
+                {
+                    sent.Add(string.IsNullOrWhiteSpace(result.SavedFileName) ? displayName : result.SavedFileName!);
+                }
+                else
+                {
+                    failures.Add($"{displayName}: {result.ErrorMessage}");
+                    if (!IsConnected)
+                    {
+                        break;
+                    }
+                }
+            }
+
             if (Volatile.Read(ref _disposed) != 0)
             {
                 return;
             }
 
-            if (result.Success)
+            if (cts.IsCancellationRequested)
             {
-                var saved = string.IsNullOrWhiteSpace(result.SavedFileName) ? displayName : result.SavedFileName!;
-                ShowTransientNotice($"File sent: {saved}");
+                ShowTransientNotice(sent.Count > 0
+                    ? $"File send canceled after {sent.Count} of {localPaths.Count} files."
+                    : "File send canceled.");
+            }
+            else if (failures.Count == 0 && sent.Count == localPaths.Count)
+            {
+                ShowTransientNotice(sent.Count == 1
+                    ? $"File sent: {sent[0]}"
+                    : $"Sent {sent.Count} files.");
+            }
+            else if (sent.Count == 0)
+            {
+                ShowTransientNotice(failures.Count > 0
+                    ? $"File not sent: {failures[0]}"
+                    : "File not sent: the connection was lost.");
+            }
+            else if (!IsConnected)
+            {
+                ShowTransientNotice($"Sent {sent.Count} of {localPaths.Count} files before the connection was lost.");
             }
             else
             {
-                ShowTransientNotice($"File not sent: {result.ErrorMessage}");
+                ShowTransientNotice($"Sent {sent.Count} of {localPaths.Count} files; {failures.Count} failed.");
             }
         }
         catch (Exception ex)
@@ -411,11 +481,21 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         }
         finally
         {
+            if (ReferenceEquals(_fileSendCts, cts))
+            {
+                _fileSendCts = null;
+            }
+
+            _currentFileSendIndex = -1;
             _isSendingFile = false;
             OnPropertyChanged(nameof(IsSendingFile));
             OnPropertyChanged(nameof(CanSendFile));
+            OnPropertyChanged(nameof(CanCancelFileSend));
         }
     }
+
+    /// <summary>Stops the current file transfer and any queued files. Partial host-side data is deleted.</summary>
+    public void CancelFileSend() => _fileSendCts?.Cancel();
 
     public void ShowFileError(string message)
     {
@@ -720,6 +800,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         _controller.ClipboardReceived -= OnClipboard;
         _controller.Closed -= OnClosed;
 
+        _fileSendCts?.Cancel();
         StopTimers();
         RecordHistory("disposed");
 
