@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net11.0</TargetFramework>
+    <TargetFramework>net11.0-windows</TargetFramework>
     <IsPackable>false</IsPackable>
     <RootNamespace>DrishtiRemote.Tests</RootNamespace>
     <!-- Tests use explicit per-operation timeouts/cancellation; don't require threading the xUnit test token through every helper. -->
@@ -19,6 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\DrishtiRemote.App\DrishtiRemote.App.csproj" />
     <ProjectReference Include="..\..\src\DrishtiRemote.Core\DrishtiRemote.Core.csproj" />
     <ProjectReference Include="..\..\src\DrishtiRemote.Server\DrishtiRemote.Server.csproj" />
   </ItemGroup>
