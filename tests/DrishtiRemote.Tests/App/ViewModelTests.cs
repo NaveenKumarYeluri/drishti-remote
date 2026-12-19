@@ -1,0 +1,604 @@
+using System.Text.Json;
+using DrishtiRemote.App.ViewModels;
+using DrishtiRemote.Core.Storage;
+
+namespace DrishtiRemote.Tests.App;
+
+public class SettingsViewModelTests
+{
+    private static (SettingsViewModel Vm, AppSettings Settings, Func<int> ApplyCount, Func<int> SaveCount) Create()
+    {
+        var settings = AppSettings.CreateDefault();
+        settings.DisplayName = "Desk PC";
+        settings.DeviceId = "123456789";
+        var applyCount = 0;
+        var saveCount = 0;
+        var vm = new SettingsViewModel(
+            () => settings,
+            () =>
+            {
+                applyCount++;
+                return Task.CompletedTask;
+            },
+            () => saveCount++);
+        return (vm, settings, () => applyCount, () => saveCount);
+    }
+
+    private static async Task RunAsync(AsyncRelayCommand command, object? parameter = null)
+    {
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnChanged(object? sender, EventArgs e)
+        {
+            if (!command.IsRunning)
+            {
+                finished.TrySetResult();
+            }
+        }
+
+        command.CanExecuteChanged += OnChanged;
+        try
+        {
+            command.Execute(parameter);
+            if (!command.IsRunning)
+            {
+                return;
+            }
+
+            await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            command.CanExecuteChanged -= OnChanged;
+        }
+    }
+
+    [Fact]
+    public void LoadFromSettings_PopulatesFieldsAndLabels()
+    {
+        var settings = AppSettings.CreateDefault();
+        settings.DeviceId = "123456789";
+        settings.DisplayName = "Desk PC";
+        settings.ControllerName = "Laptop";
+        settings.RelayUrl = "ws://127.0.0.1:47800";
+        settings.DirectPort = 49000;
+        settings.DefaultJpegQuality = 82;
+        settings.DefaultMaxFps = 24;
+        settings.DefaultScale = 0.75;
+        settings.Theme = "Light";
+
+        var vm = new SettingsViewModel(() => settings, () => Task.CompletedTask, () => { });
+
+        Assert.Equal("123456789", vm.DeviceId);
+        Assert.Equal("123 456 789", vm.FormattedDeviceId);
+        Assert.Equal("Desk PC", vm.DisplayName);
+        Assert.Equal("Laptop", vm.ControllerName);
+        Assert.Equal("ws://127.0.0.1:47800", vm.RelayUrl);
+        Assert.Equal("49000", vm.DirectPortText);
+        Assert.Equal("82", vm.QualityLabel);
+        Assert.Equal("24 fps", vm.MaxFpsLabel);
+        Assert.Equal("75%", vm.ScaleLabel);
+        Assert.Equal("Light", vm.SelectedTheme);
+        Assert.Equal(new[] { "Dark", "Light", "System" }, vm.Themes);
+        Assert.False(vm.UnattendedEnabled);
+        Assert.Contains("OFF", vm.UnattendedStatusText);
+    }
+
+    [Fact]
+    public async Task Save_RejectsEmptyDisplayName()
+    {
+        var (vm, settings, applyCount, _) = Create();
+        vm.DisplayName = "   ";
+
+        await RunAsync(vm.SaveCommand);
+
+        Assert.True(vm.IsStatusError);
+        Assert.Contains("Display name cannot be empty", vm.StatusMessage);
+        Assert.Equal(0, applyCount());
+        Assert.Equal("Desk PC", settings.DisplayName);
+    }
+
+    [Fact]
+    public async Task Save_RejectsInvalidRelayUrlWhenRelayEnabled()
+    {
+        var (vm, settings, applyCount, _) = Create();
+        vm.EnableRelay = true;
+        vm.RelayUrl = "ftp://example.com";
+
+        await RunAsync(vm.SaveCommand);
+
+        Assert.True(vm.IsStatusError);
+        Assert.Contains("Relay URL is not valid", vm.StatusMessage);
+        Assert.Equal(0, applyCount());
+        Assert.Equal(AppSettings.DefaultRelayUrl, settings.RelayUrl);
+    }
+
+    [Theory]
+    [InlineData("80")]
+    [InlineData("70000")]
+    [InlineData("not-a-number")]
+    [InlineData("")]
+    public async Task Save_RejectsInvalidDirectPortWhenListenerEnabled(string portText)
+    {
+        var (vm, settings, applyCount, _) = Create();
+        vm.EnableDirectListener = true;
+        vm.DirectPortText = portText;
+
+        await RunAsync(vm.SaveCommand);
+
+        Assert.True(vm.IsStatusError);
+        Assert.Contains("Direct port must be a number between 1024 and 65535", vm.StatusMessage);
+        Assert.Equal(0, applyCount());
+        Assert.Equal(AppSettings.DefaultDirectPort, settings.DirectPort);
+    }
+
+    [Fact]
+    public async Task Save_TrimsNormalizesAndClampsValues()
+    {
+        var (vm, settings, applyCount, _) = Create();
+        vm.DisplayName = "  " + new string('A', 80) + "  ";
+        vm.ControllerName = "  My Laptop  ";
+        vm.RelayUrl = " https://relay.example.com/ ";
+        vm.DirectPortText = " 49000 ";
+        vm.Quality = 300;
+        vm.MaxFps = 1;
+        vm.ScalePercent = 1;
+        vm.SelectedTheme = "Unknown";
+        vm.EnableLanDiscovery = false;
+
+        await RunAsync(vm.SaveCommand);
+
+        Assert.True(vm.IsStatusSuccess, vm.StatusMessage);
+        Assert.False(vm.IsStatusError);
+        Assert.Equal("Settings saved and applied.", vm.StatusMessage);
+        Assert.Equal(1, applyCount());
+        Assert.Equal(new string('A', 64), settings.DisplayName);
+        Assert.Equal("My Laptop", settings.ControllerName);
+        Assert.Equal("wss://relay.example.com", settings.RelayUrl);
+        Assert.Equal(49000, settings.DirectPort);
+        Assert.Equal(95, settings.DefaultJpegQuality);
+        Assert.Equal(5, settings.DefaultMaxFps);
+        Assert.Equal(0.25, settings.DefaultScale);
+        Assert.Equal("Dark", settings.Theme);
+        Assert.False(settings.EnableLanDiscovery);
+        Assert.Equal("95", vm.QualityLabel);
+        Assert.Equal("5 fps", vm.MaxFpsLabel);
+        Assert.Equal("25%", vm.ScaleLabel);
+        Assert.Equal("Dark", vm.SelectedTheme);
+    }
+
+    [Fact]
+    public async Task Save_WhenRelayAndListenerDisabled_IgnoresBadInputAndKeepsExistingEndpoints()
+    {
+        var (vm, settings, applyCount, _) = Create();
+        settings.RelayUrl = "ws://relay.example.com:47800";
+        settings.DirectPort = 47999;
+        vm.EnableRelay = false;
+        vm.EnableDirectListener = false;
+        vm.RelayUrl = "ftp://bad";
+        vm.DirectPortText = "not-a-port";
+
+        await RunAsync(vm.SaveCommand);
+
+        Assert.True(vm.IsStatusSuccess, vm.StatusMessage);
+        Assert.Equal(1, applyCount());
+        Assert.Equal("ws://relay.example.com:47800", settings.RelayUrl);
+        Assert.Equal(47999, settings.DirectPort);
+        Assert.False(settings.EnableRelay);
+        Assert.False(settings.EnableDirectListener);
+        Assert.Equal("47999", vm.DirectPortText);
+    }
+
+    [Fact]
+    public async Task SetPassword_ValidatesLengthAndConfirmation()
+    {
+        var (vm, settings, applyCount, _) = Create();
+
+        vm.NewPassword = "short";
+        vm.ConfirmPassword = "short";
+        await RunAsync(vm.SetPasswordCommand);
+        Assert.True(vm.IsStatusError);
+        Assert.Contains("at least 8 characters", vm.StatusMessage);
+        Assert.Null(settings.UnattendedVerifier);
+        Assert.Equal(0, applyCount());
+
+        vm.NewPassword = "correct horse";
+        vm.ConfirmPassword = "different horse";
+        await RunAsync(vm.SetPasswordCommand);
+        Assert.True(vm.IsStatusError);
+        Assert.Contains("do not match", vm.StatusMessage);
+        Assert.Null(settings.UnattendedVerifier);
+        Assert.Equal(0, applyCount());
+    }
+
+    [Fact]
+    public async Task SetPassword_StoresOnlyVerifierAndClearsInputs()
+    {
+        var (vm, settings, applyCount, _) = Create();
+        var password = "correct horse battery";
+        vm.NewPassword = password;
+        vm.ConfirmPassword = password;
+
+        await RunAsync(vm.SetPasswordCommand);
+
+        Assert.True(vm.IsStatusSuccess, vm.StatusMessage);
+        Assert.Equal(1, applyCount());
+        Assert.True(vm.UnattendedEnabled);
+        Assert.Contains("ON", vm.UnattendedStatusText);
+        Assert.Equal(string.Empty, vm.NewPassword);
+        Assert.Equal(string.Empty, vm.ConfirmPassword);
+        Assert.True(settings.UnattendedEnabled);
+        Assert.False(string.IsNullOrWhiteSpace(settings.UnattendedSalt));
+        Assert.False(string.IsNullOrWhiteSpace(settings.UnattendedVerifier));
+        Assert.NotNull(settings.GetUnattendedVerifier());
+
+        var json = JsonSerializer.Serialize(settings);
+        Assert.DoesNotContain(password, json);
+    }
+
+    [Fact]
+    public async Task RemovePassword_ClearsVerifierAndDisablesUnattended()
+    {
+        var (vm, settings, applyCount, _) = Create();
+        vm.NewPassword = "correct horse battery";
+        vm.ConfirmPassword = "correct horse battery";
+        await RunAsync(vm.SetPasswordCommand);
+
+        await RunAsync(vm.RemovePasswordCommand);
+
+        Assert.True(vm.IsStatusSuccess, vm.StatusMessage);
+        Assert.Equal(2, applyCount());
+        Assert.False(vm.UnattendedEnabled);
+        Assert.Contains("OFF", vm.UnattendedStatusText);
+        Assert.False(settings.UnattendedEnabled);
+        Assert.Null(settings.UnattendedSalt);
+        Assert.Null(settings.UnattendedVerifier);
+        Assert.Null(settings.GetUnattendedVerifier());
+    }
+
+    [Fact]
+    public async Task RegenerateDeviceId_ReplacesIdAndPersists()
+    {
+        var (vm, settings, applyCount, saveCount) = Create();
+        var original = settings.DeviceId;
+
+        await RunAsync(vm.RegenerateDeviceIdCommand);
+
+        Assert.True(vm.IsStatusSuccess, vm.StatusMessage);
+        Assert.Equal(1, saveCount());
+        Assert.Equal(1, applyCount());
+        Assert.NotEqual(original, settings.DeviceId);
+        Assert.True(AppSettings.IsValidDeviceId(settings.DeviceId));
+        Assert.Equal(settings.DeviceId, vm.DeviceId);
+        Assert.Equal(2, vm.FormattedDeviceId.Count(c => c == ' '));
+        Assert.Equal(11, vm.FormattedDeviceId.Length);
+    }
+}
+
+public class ConnectViewModelTests
+{
+    private static (ConnectViewModel Vm, AppSettings Settings, Func<int> SaveCount) Create()
+    {
+        var settings = AppSettings.CreateDefault();
+        settings.DirectPort = 47821;
+        var saveCount = 0;
+        var vm = new ConnectViewModel(
+            () => settings,
+            () => saveCount++,
+            (_, _, _) => { });
+        return (vm, settings, () => saveCount);
+    }
+
+    private static async Task RunAsync(AsyncRelayCommand command, object? parameter = null)
+    {
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnChanged(object? sender, EventArgs e)
+        {
+            if (!command.IsRunning)
+            {
+                finished.TrySetResult();
+            }
+        }
+
+        command.CanExecuteChanged += OnChanged;
+        try
+        {
+            command.Execute(parameter);
+            if (!command.IsRunning)
+            {
+                return;
+            }
+
+            await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            command.CanExecuteChanged -= OnChanged;
+        }
+    }
+
+    [Fact]
+    public void Constructor_PopulatesControllerNameAndSavedDevices()
+    {
+        var settings = AppSettings.CreateDefault();
+        settings.ControllerName = "";
+        var now = DateTime.UtcNow;
+        settings.SavedDevices =
+        [
+            new SavedDevice { DeviceId = "111111111", Name = "Old relay", Mode = "relay", LastConnectedUtc = now.AddHours(-2) },
+            new SavedDevice { DeviceId = "", DirectAddress = "192.168.1.50:47821", Name = "", Mode = "direct", LastConnectedUtc = now.AddMinutes(-5) },
+            new SavedDevice { DeviceId = "222222222", Name = "New relay", Mode = "relay", LastConnectedUtc = now.AddHours(-1) },
+            new SavedDevice { DeviceId = "333333333", Name = "Bad direct", Mode = "direct", DirectAddress = null, LastConnectedUtc = now },
+        ];
+
+        var vm = new ConnectViewModel(() => settings, () => { }, (_, _, _) => { });
+
+        Assert.Equal(settings.EffectiveControllerName, vm.ControllerName);
+        Assert.True(vm.HasSavedDevices);
+        Assert.Equal(3, vm.SavedDevices.Count);
+        Assert.Equal("192.168.1.50:47821", vm.SavedDevices[0].Target);
+        Assert.Equal("direct", vm.SavedDevices[0].Mode);
+        Assert.Equal("Direct", vm.SavedDevices[0].ModeLabel);
+        Assert.Equal("192.168.1.50:47821", vm.SavedDevices[0].Name);
+        Assert.Equal("222222222", vm.SavedDevices[1].Target);
+        Assert.Equal("relay", vm.SavedDevices[1].Mode);
+        Assert.Equal("Relay", vm.SavedDevices[1].ModeLabel);
+        Assert.Equal("New relay", vm.SavedDevices[1].Name);
+        Assert.Equal("111111111", vm.SavedDevices[2].Target);
+    }
+
+    [Fact]
+    public void ModeSelection_UpdatesLabelsAndWatermark()
+    {
+        var (vm, _, _) = Create();
+
+        Assert.True(vm.IsRelayMode);
+        Assert.False(vm.IsDirectMode);
+        Assert.Equal("Remote device ID", vm.TargetLabel);
+        Assert.Equal("9-digit ID, e.g. 123456789", vm.TargetWatermark);
+
+        vm.SelectDirectModeCommand.Execute(null);
+        Assert.False(vm.IsRelayMode);
+        Assert.True(vm.IsDirectMode);
+        Assert.Equal("Host address", vm.TargetLabel);
+        Assert.Contains("192.168.1.20:47821", vm.TargetWatermark);
+
+        vm.SelectRelayModeCommand.Execute(null);
+        Assert.True(vm.IsRelayMode);
+    }
+
+    [Fact]
+    public void AuthSelection_UpdatesHintsAndClearsSecret()
+    {
+        var (vm, _, _) = Create();
+        vm.Secret = "ABCD1234";
+
+        vm.SelectPasswordCommand.Execute(null);
+        Assert.True(vm.UsePassword);
+        Assert.False(vm.UseCode);
+        Assert.Equal("Unattended password", vm.SecretWatermark);
+        Assert.Equal('\u25CF', vm.SecretMaskChar);
+        Assert.Contains("unattended access", vm.AuthHint, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(string.Empty, vm.Secret);
+
+        vm.SelectCodeCommand.Execute(null);
+        Assert.False(vm.UsePassword);
+        Assert.True(vm.UseCode);
+        Assert.Equal("XXXX-XXXX", vm.SecretWatermark);
+        Assert.Equal('\0', vm.SecretMaskChar);
+        Assert.Contains("8-character", vm.AuthHint);
+    }
+
+    [Fact]
+    public void PrefillDirect_SetsDirectModeAndClearsSecretAndError()
+    {
+        var (vm, _, _) = Create();
+        vm.Secret = "ABCD1234";
+
+        vm.PrefillDirect("192.168.1.20:49000");
+
+        Assert.True(vm.IsDirectMode);
+        Assert.Equal("192.168.1.20:49000", vm.Target);
+        Assert.Equal(string.Empty, vm.Secret);
+        Assert.Equal(string.Empty, vm.Error);
+        Assert.False(vm.HasError);
+    }
+
+    [Fact]
+    public void SavedDeviceCommands_PrefillAndRemoveEntries()
+    {
+        var settings = AppSettings.CreateDefault();
+        settings.SavedDevices =
+        [
+            new SavedDevice { DeviceId = "123456789", Name = "Office PC", Mode = "relay" },
+            new SavedDevice { DeviceId = "", DirectAddress = "192.168.1.50:47821", Name = "Home PC", Mode = "direct" },
+        ];
+        var saves = 0;
+        var vm = new ConnectViewModel(() => settings, () => saves++, (_, _, _) => { });
+
+        var directRow = vm.SavedDevices.Single(r => r.Mode == "direct");
+        vm.UseSavedDeviceCommand.Execute(directRow);
+        Assert.True(vm.IsDirectMode);
+        Assert.Equal("192.168.1.50:47821", vm.Target);
+        Assert.Equal("Home PC", directRow.Name);
+
+        var relayRow = vm.SavedDevices.Single(r => r.Mode == "relay");
+        vm.UseSavedDeviceCommand.Execute(relayRow);
+        Assert.True(vm.IsRelayMode);
+        Assert.Equal("123456789", vm.Target);
+
+        vm.RemoveSavedDeviceCommand.Execute(directRow);
+        Assert.Equal(1, saves);
+        Assert.Single(settings.SavedDevices);
+        Assert.Equal("123456789", settings.SavedDevices[0].DeviceId);
+        Assert.Single(vm.SavedDevices);
+        Assert.Equal("relay", vm.SavedDevices[0].Mode);
+    }
+
+    [Fact]
+    public void SyncFromSettings_FillsBlankControllerNameOnly()
+    {
+        var settings = AppSettings.CreateDefault();
+        settings.ControllerName = "First";
+        var vm = new ConnectViewModel(() => settings, () => { }, (_, _, _) => { });
+        Assert.Equal("First", vm.ControllerName);
+
+        vm.ControllerName = "";
+        settings.ControllerName = "Second";
+        vm.SyncFromSettings();
+        Assert.Equal("Second", vm.ControllerName);
+
+        vm.ControllerName = "Custom";
+        settings.ControllerName = "Third";
+        vm.SyncFromSettings();
+        Assert.Equal("Custom", vm.ControllerName);
+    }
+
+    [Theory]
+    [InlineData("12345")]
+    [InlineData("12345678a")]
+    [InlineData("123 456 78")]
+    [InlineData("1234567890")]
+    public async Task Connect_RejectsInvalidRelayDeviceId(string target)
+    {
+        var (vm, _, saveCount) = Create();
+        vm.Target = target;
+        vm.Secret = "ABCD1234";
+
+        await RunAsync(vm.ConnectCommand);
+
+        Assert.True(vm.HasError);
+        Assert.Contains("9-digit ID", vm.Error);
+        Assert.Equal(string.Empty, vm.StatusText);
+        Assert.Equal(0, saveCount());
+    }
+
+    [Fact]
+    public async Task Connect_RejectsMissingCodeOrPassword()
+    {
+        var (vm, _, saveCount) = Create();
+        vm.Target = "123 456 789";
+        vm.Secret = "   ";
+
+        await RunAsync(vm.ConnectCommand);
+        Assert.True(vm.HasError);
+        Assert.Contains("8-character security code", vm.Error);
+        Assert.Equal(0, saveCount());
+
+        vm.Target = "123 456 789";
+        vm.SelectPasswordCommand.Execute(null);
+        await RunAsync(vm.ConnectCommand);
+        Assert.True(vm.HasError);
+        Assert.Contains("unattended password", vm.Error);
+        Assert.Equal(0, saveCount());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("host with spaces")]
+    [InlineData("host:99999")]
+    [InlineData("ftp://host:47821")]
+    public async Task Connect_RejectsInvalidDirectAddress(string target)
+    {
+        var (vm, _, saveCount) = Create();
+        vm.SelectDirectModeCommand.Execute(null);
+        vm.Target = target;
+        vm.Secret = "ABCD1234";
+
+        await RunAsync(vm.ConnectCommand);
+
+        Assert.True(vm.HasError);
+        Assert.Contains("valid host address", vm.Error);
+        Assert.Equal(string.Empty, vm.StatusText);
+        Assert.Equal(0, saveCount());
+    }
+
+    [Fact]
+    public async Task TargetChange_ClearsError()
+    {
+        var (vm, _, _) = Create();
+        vm.Target = "123";
+        vm.Secret = "ABCD1234";
+        await RunAsync(vm.ConnectCommand);
+        Assert.True(vm.HasError);
+
+        vm.Target = "123456789";
+        Assert.False(vm.HasError);
+        Assert.Equal(string.Empty, vm.Error);
+    }
+}
+
+public class RelayCommandTests
+{
+    [Fact]
+    public void RelayCommand_UsesCanExecuteAndPassesParameter()
+    {
+        object? received = null;
+        var enabled = false;
+        var command = new RelayCommand(p => received = p, _ => enabled);
+
+        Assert.False(command.CanExecute("x"));
+        command.Execute("first");
+        Assert.Equal("first", received);
+
+        enabled = true;
+        Assert.True(command.CanExecute("x"));
+    }
+
+    [Fact]
+    public async Task AsyncRelayCommand_PreventsConcurrentExecution()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var executions = 0;
+        var command = new AsyncRelayCommand(async () =>
+        {
+            executions++;
+            await gate.Task;
+        });
+
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        command.CanExecuteChanged += (_, _) =>
+        {
+            if (!command.IsRunning)
+            {
+                finished.TrySetResult();
+            }
+        };
+
+        command.Execute(null);
+        Assert.True(command.IsRunning);
+        Assert.False(command.CanExecute(null));
+
+        command.Execute(null);
+        Assert.Equal(1, executions);
+
+        gate.SetResult();
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(command.IsRunning);
+        Assert.True(command.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task AsyncRelayCommand_ReportsErrorsAndResetsState()
+    {
+        Exception? captured = null;
+        var command = new AsyncRelayCommand(
+            () => Task.FromException(new InvalidOperationException("boom")),
+            onError: ex => captured = ex);
+
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        command.CanExecuteChanged += (_, _) =>
+        {
+            if (!command.IsRunning)
+            {
+                finished.TrySetResult();
+            }
+        };
+
+        command.Execute(null);
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var error = Assert.IsType<InvalidOperationException>(captured);
+        Assert.Equal("boom", error.Message);
+        Assert.False(command.IsRunning);
+    }
+}
