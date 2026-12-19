@@ -36,6 +36,7 @@ public partial class ViewerWindow : Window
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
+        WindowCaptureExclusion.TryExcludeFromCapture(this);
         Surface.Focus();
         _viewModel.Start();
     }
