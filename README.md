@@ -17,7 +17,7 @@
   - **Self-hosted relay** — connect across networks using a 9-digit device ID through your own lightweight relay/rendezvous server. The server forwards encrypted packets and never sees your screen, input, code, or password.
 - **Security**
   - End-to-end encryption using **SRP-6a** (PAKE) to derive **AES-256-GCM** directional session keys. The relay cannot read or modify session content.
-  - **Attended sessions** use a rotating 8-character one-time code (every 5 minutes and after each session) plus explicit host approval with a 60-second countdown. Deny is the default.
+  - **Attended sessions** use a rotating 8-character one-time code (every 5 minutes and after each session) plus explicit host approval with a 60-second countdown. Deny is the default, and incoming requests bring the app forward and flash the taskbar button.
   - **Unattended access** is opt-in and stores only a salted SRP verifier — never the plaintext password.
   - Counter-based AES-GCM nonces; a mismatched or tampered frame terminates the session.
 - **Modern viewer** — live stream presets (Balanced, High quality, Text & office, Low bandwidth), resolution/FPS/ping stats, clipboard text sync, remote notice toasts, connection-lost overlay, F11 fullscreen.

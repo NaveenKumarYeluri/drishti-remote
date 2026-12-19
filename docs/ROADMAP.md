@@ -38,20 +38,20 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 - Connect: relay vs direct, code vs password, validation, saved devices, Enter to connect.
 - Sessions: history with direction, mode, auth, outcome, duration.
 - Settings: names, regenerate device ID, hosting toggles, relay URL + port validation, stream default sliders, theme, Start with Windows, unattended password set/remove.
-- Consent dialog with 60-second countdown and Deny default.
-- Viewer window: background JPEG decode with frame coalescing, live stats, presets, display selection, clipboard sync, text/keyboard/mouse input, fullscreen, disconnect and ended overlays, Send file button with progress/completion toast.
+- Consent dialog with 60-second countdown and Deny default; incoming requests restore/foreground the main window and flash its taskbar button.
+- Viewer window: background JPEG decode with frame coalescing, live stats, presets, display selection, clipboard sync, text/keyboard/mouse input, fullscreen, disconnect and ended overlays, Send file button with progress/completion toast, and Windows capture exclusion so the viewer does not appear in local captures.
 - About page with license and repository link.
 
 ### Tests and tooling
-- xUnit coverage: SRP, OTP, SecureChannel, codecs, file transfer rules/chunks, TCP transport, handshake, relay server, relay client, LAN discovery, endpoint parsing, settings, Windows input, and host/controller integration (including file send/cancel/invalid offers) with fake platform services.
+- xUnit coverage (`net11.0-windows`, references App): SRP, OTP, SecureChannel, codecs, file transfer rules/chunks, TCP transport, handshake, relay server, relay client, LAN discovery, endpoint parsing, settings, app `VirtualKeys` mapping, and host/controller integration (including file send/cancel/invalid offers) with fake platform services.
 - Resource-capped `scripts/build.ps1`.
 - GitHub Actions CI (Windows build + tests, server Docker image + health smoke test) and release workflow (app zip, server win/linux archives, GitHub release).
 
 ## Next (post-preview priorities)
 
 1. **Interactive self-test matrix** on multiple Windows 10/11 machines and display scaling setups (100–200% DPI, multi-monitor, mixed monitors).
-2. **App-side automated tests** for view models and `VirtualKeys` mapping.
-3. **UX polish**: clearer first-run guidance, inline host approval window activation (flash/foreground), connection quality indicator, copy log/diagnostics.
+2. **App-side automated tests**: `VirtualKeys` mapping is covered; add view-model tests for validation, presets, and settings mapping.
+3. **UX polish**: clearer first-run guidance, connection quality indicator, copy diagnostics/logs.
 4. **Hardening**: pin GitHub Actions by commit SHA, code-sign the Windows app, dependency review, fuzzing of parsers and relay server, and an external security audit.
 5. **Networking**: UDP hole punching for direct P2P across NATs, relay fallback ordering, IPv6 support, configurable relay URL per saved device, HTTP proxy support.
 6. **Windows service / unattended mode**: run without an interactive desktop session (session 0 capture limitations), auto-start as a service, UAC elevation support.

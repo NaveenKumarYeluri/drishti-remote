@@ -10,7 +10,7 @@ Drishti Remote is a .NET 11 remote-desktop application split into a reusable pro
 | `src/DrishtiRemote.Platform.Windows` | `net11.0-windows` | GDI `BitBlt` screen capture with cursor + SkiaSharp JPEG encoding, `SendInput` mouse/keyboard/text injection, Win32 clipboard, Start with Windows registry helper, monitor enumeration |
 | `src/DrishtiRemote.Server` | `net11.0` | ASP.NET Core minimal API: WebSocket rendezvous and encrypted-frame forwarding, health/info endpoints, landing page |
 | `src/DrishtiRemote.App` | `net11.0-windows` | Avalonia 12 desktop UI (assembly name `DrishtiRemote`): views, view models, theme, composition |
-| `tests/DrishtiRemote.Tests` | `net11.0` | xUnit tests: SRP/channel/codecs, relay server, LAN discovery, host/controller integration with fake platform services |
+| `tests/DrishtiRemote.Tests` | `net11.0-windows` | xUnit tests: SRP/channel/codecs, relay server, LAN discovery, file transfer, host/controller integration with fake platform services, app `VirtualKeys` mapping |
 
 `Core` depends on nothing in the repository. `Platform.Windows` and `Server` depend on `Core`. `App` depends on `Core` and `Platform.Windows`.
 
@@ -50,7 +50,7 @@ Drishti Remote is a .NET 11 remote-desktop application split into a reusable pro
    - a **relay loop** (`RelayClient` → `ws://…/ws/host`) with exponential backoff while enabled.
 4. A 5-minute timer rotates the attended one-time code and raises `StateChanged`. The code also rotates after each successful attended session.
 5. Each accepted direct connection or relay `incoming` offer starts a host session task:
-   - `HostService` creates a `ConsentPrompt` for attended requests and raises `ConsentRequested`; the UI shows a queued modal `ConsentDialog` with a 60-second countdown. The prompt's `Decision` task completes on Allow/Deny, dialog close (Deny), timeout (Deny), or host stop.
+   - `HostService` creates a `ConsentPrompt` for attended requests and raises `ConsentRequested`; the UI restores/foregrounds the main window, flashes its taskbar button, and shows a queued modal `ConsentDialog` with a 60-second countdown. The prompt's `Decision` task completes on Allow/Deny, dialog close (Deny), timeout (Deny), or host stop.
    - `SessionHandshake.AcceptAsHostAsync` runs SRP, verifies the controller proof, waits for approval, then sends encrypted `accepted`.
    - `HostSessionRunner` waits for encrypted `hello`, sends `session_info`, and only then starts the video pump and command loop.
    - The session records history on exit (`completed`, `rejected`, `approval_timeout`, `auth_failed`, `connection_lost`, …) via `HistoryRecorded`.
@@ -112,4 +112,4 @@ The server keeps no database; restarting it drops registrations and active sessi
 - `App.axaml` sets Fluent theme + `Styles/Theme.axaml`; `ViewModels/MainWindowViewModel` composes `HomeViewModel`, `ConnectViewModel`, `SessionsViewModel`, `SettingsViewModel`, and `AboutViewModel`.
 - `MainWindow.axaml` uses a fixed sidebar and a `ContentControl` mapped to page controls with `DataTemplate`s. It owns the queued consent dialogs and opens viewer windows.
 - `SettingsViewModel` validates and writes settings, calls `StartupManager` for Windows startup (rolling back on failure), and calls `ApplySettingsAsync`. The view model restarts the host only when host-relevant options changed, re-applies the theme immediately, and refreshes dependent pages.
-- `ViewerWindow` attaches tunnel handlers for `KeyDown`, `KeyUp`, and `TextInput`, tracks held keys, releases all keys when the window is deactivated, maps mouse coordinates from the letterboxed image rect to 0..1, and toggles fullscreen with F11 / Esc.
+- `ViewerWindow` attaches tunnel handlers for `KeyDown`, `KeyUp`, and `TextInput`, tracks held keys, releases all keys when the window is deactivated, maps mouse coordinates from the letterboxed image rect to 0..1, and toggles fullscreen with F11 / Esc. On Windows it requests `WDA_EXCLUDEFROMCAPTURE` display affinity so the viewer is not captured by a local host session (avoiding same-PC mirror recursion and keeping remote sessions private on a controller PC).

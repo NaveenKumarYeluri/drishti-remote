@@ -28,6 +28,7 @@ Only the latest release and `main` are supported with security fixes during the 
 - **Unauthorized attended sessions.** A controller must know the current 8-character one-time code and the host user must explicitly approve the request.
 - **Code reuse after a session.** The one-time code rotates every 5 minutes and after each successful attended session.
 - **File transfer path traversal or overwrite.** Controller-sent names are reduced to a sanitized base file name, saved only inside the host receive folder, and never overwrite existing files (unique suffixes are appended). Size is capped at 2 GiB, offsets are strictly sequential, and partial files are deleted on failure.
+- **Casual screen capture of an active viewer by another local process.** The viewer window requests Windows display-affinity `WDA_EXCLUDEFROMCAPTURE`, so supported screen-capture tools (including a Drishti host on the same PC) omit it. This is best-effort and not a defense against a compromised endpoint or kernel-level capture.
 - **Wrong-host / man-in-the-middle during the handshake.** SRP mutual proofs (M1/M2) authenticate both sides; the controller verifies the host's M2 before trusting the session.
 
 ### Not protected against
