@@ -39,7 +39,7 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 - Sessions: history with direction, mode, auth, outcome, duration.
 - Settings: names, regenerate device ID, hosting toggles, relay URL + port validation, stream default sliders, theme, Start with Windows, unattended password set/remove.
 - Consent dialog with 60-second countdown and Deny default; incoming requests restore/foreground the main window and flash its taskbar button.
-- Viewer window: background JPEG decode with frame coalescing, live stats, presets, display selection, clipboard sync, text/keyboard/mouse input, fullscreen, disconnect and ended overlays, Send file button with progress/completion toast, and Windows capture exclusion so the viewer does not appear in local captures.
+- Viewer window: background JPEG decode with frame coalescing, live stats, presets, display selection, clipboard sync, text/keyboard/mouse input, fullscreen, disconnect and ended overlays, Send file (multi-select or drag-and-drop, queued sequentially) with progress/completion toast and cancel, and Windows capture exclusion so the viewer does not appear in local captures.
 - About page with license and repository link.
 
 ### Tests and tooling
@@ -59,7 +59,7 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 
 ## Later / ideas
 
-- Host → controller and drag-and-drop file transfer, resumable transfers.
+- Host → controller file transfer, resumable transfers.
 - Audio forwarding.
 - Chat and session recording.
 - Address book and groups, custom device names for saved devices.
