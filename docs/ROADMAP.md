@@ -31,19 +31,20 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 - `ControllerService`: direct/relay connect, handshake, hello/session_info, frame/control/clipboard events, typed send helpers, file-transfer API with progress.
 - Persistent settings, saved devices, history, stored unattended verifier.
 - Controller→host file transfer: encrypted 64 KiB chunks (`PacketKind.FileChunk`), 2 GiB cap, sanitized unique filenames in `Downloads\DrishtiRemote`, cancellation/cleanup, host-size verification.
+- Host→controller file transfer: `host_file_start/complete/cancel` + `host_file_accept/reject/done/error`, viewer Receive/Decline prompt (60 s timeout), encrypted 64 KiB chunks, 2 GiB cap, sanitized unique filenames, cancellation/cleanup, controller-size verification.
 
 ### Avalonia desktop app
 - Fluent theme with custom dark/light palettes, sidebar shell, five pages.
-- This PC: formatted device ID, rotating security code, copy/rotate, relay/direct/LAN chips, accept toggle, unattended status, active sessions, nearby LAN devices.
+- This PC: formatted device ID, rotating security code, copy/rotate, relay/direct/LAN chips, accept toggle, unattended status, active sessions with per-session Send file (multi-select queued sequentially, progress/completion notice), nearby LAN devices.
 - Connect: relay vs direct, code vs password, validation, saved devices, Enter to connect.
 - Sessions: history with direction, mode, auth, outcome, duration.
 - Settings: names, regenerate device ID, hosting toggles, relay URL + port validation, stream default sliders, theme, Start with Windows, unattended password set/remove.
 - Consent dialog with 60-second countdown and Deny default; incoming requests restore/foreground the main window and flash its taskbar button.
-- Viewer window: background JPEG decode with frame coalescing, live stats chip with connection quality (Excellent/Good/Fair/Poor from round-trip ping) that copies a plain-text session diagnostics report (also available from the ended/lost overlay), presets, display selection, clipboard sync, text/keyboard/mouse input, fullscreen, disconnect and ended overlays, Send file (multi-select or drag-and-drop, queued sequentially) with progress/completion toast and cancel, and Windows capture exclusion so the viewer does not appear in local captures.
+- Viewer window: background JPEG decode with frame coalescing, live stats chip with connection quality (Excellent/Good/Fair/Poor from round-trip ping) that copies a plain-text session diagnostics report (also available from the ended/lost overlay), presets, display selection, clipboard sync, text/keyboard/mouse input, fullscreen, disconnect and ended overlays, Send file (multi-select or drag-and-drop, queued sequentially) with progress/completion toast and cancel, host file offer prompt with Receive/Decline and progress/completion toast, and Windows capture exclusion so the viewer does not appear in local captures.
 - About page with license and repository link.
 
 ### Tests and tooling
-- xUnit coverage (`net11.0-windows`, references App): SRP, OTP, SecureChannel, codecs, file transfer rules/chunks, TCP transport, handshake, relay server, relay client, LAN discovery, endpoint parsing, settings, app `VirtualKeys` mapping, app view models (`SettingsViewModel`, `ConnectViewModel`, `SessionsViewModel`), command state, connection quality/diagnostics formatting, and host/controller integration (including file send/cancel/invalid offers) with fake platform services.
+- xUnit coverage (`net11.0-windows`, references App): SRP, OTP, SecureChannel, codecs, file transfer rules/chunks, TCP transport, handshake, relay server, relay client, LAN discovery, endpoint parsing, settings, app `VirtualKeys` mapping, app view models (`SettingsViewModel`, `ConnectViewModel`, `SessionsViewModel`), command state, connection quality/diagnostics formatting, and host/controller integration (including controller→host and host→controller file send/decline/cancel/busy/invalid offers) with fake platform services.
 - Resource-capped `scripts/build.ps1`.
 - GitHub Actions CI (Windows build + tests, server Docker image + health smoke test) and release workflow (app zip, server win/linux archives, GitHub release).
 
@@ -59,7 +60,7 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 
 ## Later / ideas
 
-- Host → controller file transfer, resumable transfers.
+- Resumable transfers.
 - Audio forwarding.
 - Chat and session recording.
 - Address book and groups, custom device names for saved devices.

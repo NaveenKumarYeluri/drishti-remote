@@ -6,7 +6,7 @@ Drishti Remote is a .NET 11 remote-desktop application split into a reusable pro
 
 | Project | Target | Responsibility |
 |---|---|---|
-| `src/DrishtiRemote.Core` | `net11.0` | Protocol, cryptography, transports, relay client, LAN discovery, handshake, host/controller session services, controller→host file transfer, settings/history persistence |
+| `src/DrishtiRemote.Core` | `net11.0` | Protocol, cryptography, transports, relay client, LAN discovery, handshake, host/controller session services, bidirectional file transfer, settings/history persistence |
 | `src/DrishtiRemote.Platform.Windows` | `net11.0-windows` | GDI `BitBlt` screen capture with cursor + SkiaSharp JPEG encoding, `SendInput` mouse/keyboard/text injection, Win32 clipboard, Start with Windows registry helper, monitor enumeration |
 | `src/DrishtiRemote.Server` | `net11.0` | ASP.NET Core minimal API: WebSocket rendezvous and encrypted-frame forwarding, health/info endpoints, landing page |
 | `src/DrishtiRemote.App` | `net11.0-windows` | Avalonia 12 desktop UI (assembly name `DrishtiRemote`): views, view models, theme, composition |
@@ -74,13 +74,14 @@ Host status (`HostStatus`) exposes relay state/message, direct listener state/er
 - **Clipboard:** the host polls the clipboard and sends `clipboard` controls on change; controllers apply received text and poll locally (~700 ms) to send `clipboard_set`. A group of compare fields avoids echo loops.
 - **Ping:** controllers send `ping { id }` every 2 seconds; the host replies `pong { id, hostTimeMs }` to display round-trip latency.
 - **File transfer (controller → host):** `file_start { transferId, fileName, fileSize }` offers one file (≤ 2 GiB); the host sanitizes the name, allocates a collision-free file in its receive folder (default `Downloads\DrishtiRemote`), and replies `file_accept`. The controller then sends `FileChunk` packets (64 KiB) in exact offset order and `file_complete`; the host verifies the byte count, closes the file, and replies `file_done`. `file_error` or `file_cancel` aborts and deletes the unfinished file; session teardown does the same. The controller reports progress via `IProgress<FileTransferProgress>`.
+- **File transfer (host → controller):** the host's This PC page opens a picker per active session and streams chosen files sequentially via `HostService.SendFileAsync(sessionId, …)`. Each file starts with `host_file_start`; `ControllerService` validates the offer, raises `HostFileOffered`, and waits for the viewer's Receive/Decline decision (60-second timeout). On accept the controller allocates a collision-free file in its receive folder and replies `host_file_accept`; the host sends `FileChunk` packets and `host_file_complete`, and the controller verifies offset order and size, closes the file, and replies `host_file_done` (or `host_file_error`/`host_file_cancel` with partial-file cleanup). Only one transfer per direction is active at a time.
 - **Shutdown:** `disconnect`, socket close, or a security error aborts the receive/send pumps, disposes the channel, removes the session, and raises UI events.
 
 ## Threading model
 
 - Avalonia UI and all view models run on the UI thread. `HostService`/`ControllerService` events may fire from worker threads; `MainWindowViewModel` marshals them with `Dispatcher.UIThread.Post`.
 - Host sessions each own async tasks for receive, video pump, and clipboard polling. `SecureChannel` serializes encrypt and decrypt with separate locks; frames must be sent/received in the same order (counter-based nonce).
-- The controller receive loop dispatches packets by kind (`Video`, `Control`, `Clipboard`); file-transfer controls complete pending `SendFileAsync` operations. The host receive loop additionally consumes `FileChunk` packets and writes them sequentially. `ViewerViewModel` keeps only the newest pending frame and decodes on a single background task, posting decoded `Bitmap`s to the UI.
+- The controller receive loop dispatches packets by kind (`Video`, `Control`, `Clipboard`, `FileChunk`); `FileChunk` packets feed an accepted host→controller transfer, and controller→host file-transfer controls complete pending `SendFileAsync` operations. The host receive loop additionally consumes `FileChunk` packets for controller→host transfers and `host_file_*` responses for its outgoing sends. `ViewerViewModel` keeps only the newest pending frame and decodes on a single background task, posting decoded `Bitmap`s to the UI.
 - The relay loop reconnects with backoff after disconnects and never blocks the UI.
 
 ## Relay server

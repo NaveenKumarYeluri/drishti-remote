@@ -21,7 +21,7 @@
   - **Unattended access** is opt-in and stores only a salted SRP verifier — never the plaintext password.
   - Counter-based AES-GCM nonces; a mismatched or tampered frame terminates the session.
 - **Modern viewer** — live stream presets (Balanced, High quality, Text & office, Low bandwidth), resolution/FPS/ping stats, clipboard text sync, remote notice toasts, connection-lost overlay, F11 fullscreen.
-- **File transfer** — send a file from the controller to the host over the encrypted session (2 GB limit, 64 KB chunks, progress shown in the viewer). The host saves it in `Downloads\DrishtiRemote` with a sanitized, collision-free name; partial files are deleted if the transfer is cancelled or the session ends.
+- **File transfer (both directions)** — send files between controller and host over the encrypted session (2 GB limit, 64 KB chunks, progress shown in the viewer). The receiving PC saves files in `Downloads\DrishtiRemote` with a sanitized, collision-free name; partial files are deleted if the transfer is cancelled or the session ends. Files sent by the host prompt the viewer with Receive/Decline first; the host's This PC page adds a **Send file** button per active session.
 - **Desktop app** — dark/light/system Fluent theme, sidebar navigation (This PC, Connect, Sessions, Settings, About), saved recent devices, session history, Start with Windows option.
 - **Open source** — licensed under **AGPL-3.0-or-later**.
 

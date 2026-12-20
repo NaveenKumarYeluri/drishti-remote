@@ -174,7 +174,7 @@ Payload layout (little-endian):
 | 16 | 8 | file offset (int64, ≥ 0) |
 | 24 | … | chunk bytes (1 to 65536) |
 
-Chunks are controller → host only and must arrive in exact offset order without gaps or overlap. The receiver rejects offsets that do not match the bytes written so far, chunks beyond the announced size, and chunks larger than 64 KiB. The host writes directly to the final sanitized file name and deletes the unfinished file if the transfer fails or is cancelled or the session ends.
+Chunks travel in either direction (controller → host for controller-initiated transfers, host → controller for host-initiated transfers) and must arrive in exact offset order without gaps or overlap. The receiver rejects offsets that do not match the bytes written so far, chunks beyond the announced size, and chunks larger than 64 KiB. The receiver writes directly to the final sanitized file name and deletes the unfinished file if the transfer fails, is cancelled, or the session ends.
 
 ## Control messages
 
@@ -197,6 +197,10 @@ Controller → host:
 | `file_start` | `transferId`, `fileName`, `fileSize` | Offer a file (max 2 GiB); host replies `file_accept` or `file_error` |
 | `file_complete` | `transferId`, `fileSize` | Finish after all chunks; host verifies size, then replies `file_done` or `file_error` |
 | `file_cancel` | `transferId` | Abort and delete the partial file on the host |
+| `host_file_accept` | `transferId`, `fileName` | Controller accepted the host's file offer and created its destination file |
+| `host_file_reject` | `transferId`, `message` | Controller declined the host's file offer |
+| `host_file_done` | `transferId`, `fileName`, `fileSize` | Host-sent file saved successfully on the controller |
+| `host_file_error` | `transferId`, `message` | Error receiving the host's file; partial file removed |
 
 Host → controller:
 
@@ -212,6 +216,9 @@ Host → controller:
 | `file_accept` | `transferId`, `fileName` | Host created the destination file and is ready for chunks |
 | `file_done` | `transferId`, `fileName`, `fileSize` | File saved successfully on the host |
 | `file_error` | `transferId`, `message` | Offer/chunk/completion rejected; partial file removed |
+| `host_file_start` | `transferId`, `fileName`, `fileSize` | Offer a file from the host (max 2 GiB); controller replies `host_file_accept`, `host_file_reject`, or `host_file_error` |
+| `host_file_complete` | `transferId`, `fileSize` | Finish after all chunks; controller verifies size, then replies `host_file_done` or `host_file_error` |
+| `host_file_cancel` | `transferId` | Abort and delete the partial file on the controller |
 
 ### File transfer flow (controller → host)
 
@@ -219,6 +226,12 @@ Host → controller:
 2. Host sanitizes the name (strips directories, invalid characters, trailing dots/spaces, Windows reserved device names; truncates to 120 chars), creates a unique file in its receive folder (default `Downloads\DrishtiRemote`, suffixing ` (1)`, ` (2)`, … on collision), and replies `file_accept` with the final name.
 3. Controller streams packet-kind-4 chunks (64 KiB) sequentially, sending `file_complete` when the announced number of bytes has been sent. At least one progress update is delivered at completion.
 4. Host verifies the byte count, flushes/closes the file, and replies `file_done`. Any error replies `file_error` and deletes the partial file. Controller cancellation sends `file_cancel`; session termination also deletes any unfinished host-side file.
+
+### File transfer flow (host → controller)
+
+1. Host sends `host_file_start` with a random transfer GUID, the base file name, and total size (≤ 2 GiB). Only one host-initiated transfer per session is allowed. The controller sanitizes the name and raises `HostFileOffered`; the viewer shows a Receive/Decline prompt. If nobody responds within 60 seconds, the offer is declined.
+2. On accept, the controller creates a unique file in its receive folder (default `Downloads\DrishtiRemote`) and replies `host_file_accept` with the final name. On decline, timeout, or save failure it replies `host_file_reject` or `host_file_error`.
+3. The host streams packet-kind-4 chunks sequentially and sends `host_file_complete`. The controller verifies offset order and byte count, flushes/closes the file, replies `host_file_done`, and raises `HostFileCompleted` (progress is raised via `HostFileProgress`). Errors reply `host_file_error` and delete the partial file; host cancellation sends `host_file_cancel`; session teardown deletes any unfinished controller-side file.
 
 `session_info.displays[]` entries: `{ index, name, x, y, width, height, primary }`.
 
