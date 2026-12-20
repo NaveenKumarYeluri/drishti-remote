@@ -27,6 +27,7 @@ public sealed class HostService : IAsyncDisposable
     private readonly object _gate = new();
     private readonly ConcurrentDictionary<Guid, ActiveHostSession> _sessions = new();
     private readonly ConcurrentDictionary<Guid, SecureSession> _liveSessions = new();
+    private readonly ConcurrentDictionary<Guid, HostSessionRunner> _runners = new();
 
     private HostOptions _options = new();
     private CancellationTokenSource? _cts;
@@ -235,6 +236,7 @@ public sealed class HostService : IAsyncDisposable
             }
 
             _liveSessions.Clear();
+            _runners.Clear();
             _sessions.Clear();
             _running = false;
             _directListening = false;
@@ -345,6 +347,24 @@ public sealed class HostService : IAsyncDisposable
                 // ignored
             }
         }
+    }
+
+    /// <summary>
+    /// Sends a local file from this host to the controller connected under <paramref name="sessionId"/>.
+    /// The controller receives an offer prompt before any file data is sent.
+    /// </summary>
+    public Task<FileTransferResult> SendFileAsync(
+        Guid sessionId,
+        string localPath,
+        IProgress<FileTransferProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_runners.TryGetValue(sessionId, out var runner))
+        {
+            return Task.FromResult(FileTransferResult.Fail("That session is no longer active."));
+        }
+
+        return runner.SendFileAsync(localPath, progress, cancellationToken);
     }
 
     private void RotateCodeInternal()
@@ -825,15 +845,15 @@ public sealed class HostService : IAsyncDisposable
     {
         var id = Guid.NewGuid();
         var info = new ActiveHostSession(id, result.ControllerName, result.AuthMode, transport.Kind, DateTimeOffset.UtcNow);
-        _sessions[id] = info;
-        _liveSessions[id] = session;
-        NotifyStateChanged();
-
         var outcome = "completed";
         var started = DateTimeOffset.UtcNow;
         try
         {
             var runner = new HostSessionRunner(session, options, _capture, _input, _clipboard);
+            _runners[id] = runner;
+            _sessions[id] = info;
+            _liveSessions[id] = session;
+            NotifyStateChanged();
             outcome = await runner.RunAsync(serviceToken).ConfigureAwait(false);
         }
         catch
@@ -851,6 +871,7 @@ public sealed class HostService : IAsyncDisposable
         }
         finally
         {
+            _runners.TryRemove(id, out _);
             _sessions.TryRemove(id, out _);
             _liveSessions.TryRemove(id, out _);
             var duration = (int)Math.Max(0, (DateTimeOffset.UtcNow - started).TotalSeconds);

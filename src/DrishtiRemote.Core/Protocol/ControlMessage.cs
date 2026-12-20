@@ -36,6 +36,17 @@ public static class ControlTypes
     public const string FileDone = "file_done";
     public const string FileError = "file_error";
 
+    // Host -> Controller: host-initiated file transfer
+    public const string HostFileStart = "host_file_start";
+    public const string HostFileComplete = "host_file_complete";
+    public const string HostFileCancel = "host_file_cancel";
+
+    // Controller -> Host: responses to a host-initiated file transfer
+    public const string HostFileAccept = "host_file_accept";
+    public const string HostFileReject = "host_file_reject";
+    public const string HostFileDone = "host_file_done";
+    public const string HostFileError = "host_file_error";
+
     public const string AuthCode = "code";
     public const string AuthPassword = "password";
 }

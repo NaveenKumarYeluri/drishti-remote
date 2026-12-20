@@ -35,6 +35,9 @@ public sealed class ControllerConnectRequest
     public int DirectPort { get; init; } = AppSettings.DefaultDirectPort;
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(12);
     public TimeSpan ApprovalTimeout { get; init; } = TimeSpan.FromSeconds(70);
+
+    /// <summary>Folder where files sent by the host are saved. Defaults to Downloads\DrishtiRemote; tests override it.</summary>
+    public string? ReceivedFilesDirectory { get; init; }
 }
 
 public sealed record ControllerSessionInfo
@@ -94,9 +97,15 @@ public static class ControllerErrors
 /// </summary>
 public sealed class ControllerService : IAsyncDisposable
 {
+    private static readonly TimeSpan HostFileOfferTimeout = TimeSpan.FromSeconds(60);
+
     private readonly CancellationTokenSource _cts = new();
     private readonly object _transferGate = new();
     private readonly Dictionary<Guid, PendingFileTransfer> _pendingTransfers = new();
+    private readonly object _hostFileGate = new();
+    private string _receivedFilesDirectory = FileTransferRules.GetDefaultReceiveDirectory();
+    private HostFileOffer? _pendingHostOffer;
+    private IncomingHostFile? _incomingHostFile;
     private SecureSession? _session;
     private RelayClient? _relayClient;
     private Task? _pump;
@@ -110,6 +119,15 @@ public sealed class ControllerService : IAsyncDisposable
 
     /// <summary>Raised on the receive loop when the host clipboard text arrives.</summary>
     public event Action<string>? ClipboardReceived;
+
+    /// <summary>Raised on the receive loop when the host offers a file; the subscriber accepts or declines the offer.</summary>
+    public event Action<HostFileOffer>? HostFileOffered;
+
+    /// <summary>Raised on the receive loop while an accepted host file is being written locally.</summary>
+    public event Action<FileTransferProgress>? HostFileProgress;
+
+    /// <summary>Raised once an accepted host file finishes, fails, or is canceled.</summary>
+    public event Action<FileTransferResult>? HostFileCompleted;
 
     /// <summary>Raised exactly once when the session ends (reason: disconnected, host_closed, connection_lost, security_error, disposed).</summary>
     public event Action<string>? Closed;
@@ -143,6 +161,9 @@ public sealed class ControllerService : IAsyncDisposable
 
         var controllerName = string.IsNullOrWhiteSpace(request.ControllerName) ? "Controller" : request.ControllerName.Trim();
         var target = request.Target?.Trim() ?? string.Empty;
+        _receivedFilesDirectory = string.IsNullOrWhiteSpace(request.ReceivedFilesDirectory)
+            ? FileTransferRules.GetDefaultReceiveDirectory()
+            : request.ReceivedFilesDirectory!;
         ITransport? transport = null;
 
         try
@@ -361,6 +382,10 @@ public sealed class ControllerService : IAsyncDisposable
                         RaiseClipboard(clipboard.Text);
                         break;
 
+                    case SessionPacket.FileChunk chunk:
+                        await HandleHostFileChunkAsync(chunk.Chunk, ct).ConfigureAwait(false);
+                        break;
+
                     case SessionPacket.Control control:
                         if (control.Message.Type == ControlTypes.Disconnect)
                         {
@@ -371,6 +396,23 @@ public sealed class ControllerService : IAsyncDisposable
                         if (control.Message.Type is ControlTypes.FileAccept or ControlTypes.FileDone or ControlTypes.FileError)
                         {
                             CompletePendingFileControl(control.Message);
+                        }
+                        else
+                        {
+                            switch (control.Message.Type)
+                            {
+                                case ControlTypes.HostFileStart:
+                                    BeginHostFileOffer(control.Message);
+                                    break;
+
+                                case ControlTypes.HostFileComplete:
+                                    await HandleHostFileCompleteAsync(control.Message, ct).ConfigureAwait(false);
+                                    break;
+
+                                case ControlTypes.HostFileCancel:
+                                    HandleHostFileCancel(control.Message);
+                                    break;
+                            }
                         }
 
                         RaiseControl(control.Message);
@@ -753,6 +795,449 @@ public sealed class ControllerService : IAsyncDisposable
         }
     }
 
+    private void BeginHostFileOffer(ControlMessage message)
+    {
+        if (!Guid.TryParse(message.TransferId, out var transferId) || transferId == Guid.Empty)
+        {
+            return;
+        }
+
+        if (message.FileSize is not long size || size < 0 || size > FileTransferRules.MaxFileSize)
+        {
+            _ = RejectHostFileOfferAsync(transferId, "The file size is not supported (maximum 2 GB).");
+            return;
+        }
+
+        var safeName = FileTransferRules.SanitizeFileName(message.FileName);
+        if (safeName.Length == 0)
+        {
+            _ = RejectHostFileOfferAsync(transferId, "The file name is not valid.");
+            return;
+        }
+
+        var offer = new HostFileOffer(transferId, safeName, size, DateTimeOffset.UtcNow + HostFileOfferTimeout);
+        var busy = false;
+        lock (_hostFileGate)
+        {
+            if (_pendingHostOffer is not null || _incomingHostFile is not null)
+            {
+                busy = true;
+            }
+            else
+            {
+                _pendingHostOffer = offer;
+            }
+        }
+
+        if (busy)
+        {
+            _ = RejectHostFileOfferAsync(transferId, "Another file transfer is already in progress.");
+            return;
+        }
+
+        var handler = HostFileOffered;
+        if (handler is null)
+        {
+            offer.Decline();
+        }
+        else
+        {
+            try
+            {
+                handler(offer);
+            }
+            catch
+            {
+                offer.Decline();
+            }
+        }
+
+        _ = ResolveHostFileOfferAsync(offer);
+    }
+
+    private async Task ResolveHostFileOfferAsync(HostFileOffer offer)
+    {
+        var accepted = false;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+            timeout.CancelAfter(HostFileOfferTimeout);
+            try
+            {
+                accepted = await offer.WaitForDecisionAsync(timeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                accepted = false;
+            }
+        }
+        catch
+        {
+            accepted = false;
+        }
+
+        if (Volatile.Read(ref _closedRaised) != 0 || _cts.IsCancellationRequested)
+        {
+            ClearPendingHostOffer(offer);
+            return;
+        }
+
+        if (!accepted)
+        {
+            ClearPendingHostOffer(offer);
+            await RejectHostFileOfferAsync(
+                offer.TransferId,
+                offer.IsCompleted ? "The file transfer was declined." : "The file offer timed out.").ConfigureAwait(false);
+            return;
+        }
+
+        IncomingHostFile? incoming = null;
+        try
+        {
+            var (stream, savedName, path) = FileTransferRules.CreateUniqueReceiveFile(_receivedFilesDirectory, offer.FileName);
+            incoming = new IncomingHostFile
+            {
+                Id = offer.TransferId,
+                FileName = savedName,
+                Path = path,
+                Size = offer.FileSize,
+                Stream = stream,
+            };
+        }
+        catch
+        {
+            incoming = null;
+        }
+
+        if (incoming is null)
+        {
+            ClearPendingHostOffer(offer);
+            await SendControlAsync(new ControlMessage
+            {
+                Type = ControlTypes.HostFileError,
+                TransferId = offer.TransferId.ToString("D"),
+                Message = "This PC could not save the file.",
+            }, _cts.Token).ConfigureAwait(false);
+            return;
+        }
+
+        var registered = false;
+        lock (_hostFileGate)
+        {
+            if (Volatile.Read(ref _closedRaised) == 0 && ReferenceEquals(_pendingHostOffer, offer))
+            {
+                _pendingHostOffer = null;
+                _incomingHostFile = incoming;
+                registered = true;
+            }
+        }
+
+        if (!registered)
+        {
+            incoming.AbortAndDelete();
+            return;
+        }
+
+        if (!await SendControlAsync(new ControlMessage
+        {
+            Type = ControlTypes.HostFileAccept,
+            TransferId = offer.TransferId.ToString("D"),
+            FileName = incoming.FileName,
+        }, _cts.Token).ConfigureAwait(false))
+        {
+            FailIncomingHostFile(incoming, "The connection was lost.");
+            return;
+        }
+
+        if (Volatile.Read(ref _closedRaised) == 0)
+        {
+            RaiseHostFileProgress(new FileTransferProgress(incoming.FileName, 0, incoming.Size));
+        }
+    }
+
+    private async Task HandleHostFileChunkAsync(FileChunkPacket chunk, CancellationToken ct)
+    {
+        IncomingHostFile? incoming;
+        lock (_hostFileGate)
+        {
+            incoming = _incomingHostFile;
+        }
+
+        if (incoming is null || incoming.Id != chunk.TransferId)
+        {
+            // Unknown or already-canceled transfer: ignore stray chunks.
+            return;
+        }
+
+        if (chunk.Offset != incoming.Received)
+        {
+            await FailIncomingHostFileAsync(incoming, "The file data arrived out of order.", ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (incoming.Received + chunk.Data.Length > incoming.Size)
+        {
+            await FailIncomingHostFileAsync(incoming, "The file was larger than announced.", ct).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            await incoming.Stream.WriteAsync(chunk.Data, ct).ConfigureAwait(false);
+            incoming.Received += chunk.Data.Length;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            await FailIncomingHostFileAsync(incoming, "This PC could not save the file.", ct).ConfigureAwait(false);
+            return;
+        }
+
+        RaiseHostFileProgress(new FileTransferProgress(incoming.FileName, incoming.Received, incoming.Size));
+    }
+
+    private async Task HandleHostFileCompleteAsync(ControlMessage message, CancellationToken ct)
+    {
+        if (!Guid.TryParse(message.TransferId, out var transferId))
+        {
+            return;
+        }
+
+        IncomingHostFile? incoming;
+        lock (_hostFileGate)
+        {
+            incoming = _incomingHostFile is { } current && current.Id == transferId ? current : null;
+            if (incoming is null)
+            {
+                return;
+            }
+
+            _incomingHostFile = null;
+        }
+
+        if (incoming.Received != incoming.Size)
+        {
+            incoming.AbortAndDelete();
+            await SendControlAsync(new ControlMessage
+            {
+                Type = ControlTypes.HostFileError,
+                TransferId = transferId.ToString("D"),
+                Message = "The file size did not match the announcement.",
+            }, ct).ConfigureAwait(false);
+            RaiseHostFileCompleted(FileTransferResult.Fail("The received file was incomplete."));
+            return;
+        }
+
+        try
+        {
+            await incoming.Stream.FlushAsync(ct).ConfigureAwait(false);
+            await incoming.Stream.DisposeAsync().ConfigureAwait(false);
+            incoming.MarkClosed();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            incoming.AbortAndDelete();
+            await SendControlAsync(new ControlMessage
+            {
+                Type = ControlTypes.HostFileError,
+                TransferId = transferId.ToString("D"),
+                Message = "This PC could not finish writing the file.",
+            }, ct).ConfigureAwait(false);
+            RaiseHostFileCompleted(FileTransferResult.Fail("This PC could not finish saving the file."));
+            return;
+        }
+
+        await SendControlAsync(new ControlMessage
+        {
+            Type = ControlTypes.HostFileDone,
+            TransferId = transferId.ToString("D"),
+            FileName = incoming.FileName,
+            FileSize = incoming.Size,
+        }, ct).ConfigureAwait(false);
+        RaiseHostFileCompleted(FileTransferResult.Ok(incoming.FileName));
+    }
+
+    private void HandleHostFileCancel(ControlMessage message)
+    {
+        if (!Guid.TryParse(message.TransferId, out var transferId))
+        {
+            return;
+        }
+
+        IncomingHostFile? incoming;
+        lock (_hostFileGate)
+        {
+            incoming = _incomingHostFile is { } current && current.Id == transferId ? current : null;
+            if (incoming is not null)
+            {
+                _incomingHostFile = null;
+            }
+        }
+
+        if (incoming is null)
+        {
+            return;
+        }
+
+        incoming.AbortAndDelete();
+        RaiseHostFileCompleted(FileTransferResult.Fail("The file transfer was canceled."));
+    }
+
+    private async Task FailIncomingHostFileAsync(IncomingHostFile incoming, string error, CancellationToken ct)
+    {
+        if (RemoveIncomingHostFile(incoming))
+        {
+            await SendControlAsync(new ControlMessage
+            {
+                Type = ControlTypes.HostFileError,
+                TransferId = incoming.Id.ToString("D"),
+                Message = error,
+            }, ct).ConfigureAwait(false);
+            RaiseHostFileCompleted(FileTransferResult.Fail(error));
+        }
+    }
+
+    private void FailIncomingHostFile(IncomingHostFile incoming, string error)
+    {
+        if (RemoveIncomingHostFile(incoming))
+        {
+            RaiseHostFileCompleted(FileTransferResult.Fail(error));
+        }
+    }
+
+    private bool RemoveIncomingHostFile(IncomingHostFile incoming)
+    {
+        bool removed;
+        lock (_hostFileGate)
+        {
+            removed = ReferenceEquals(_incomingHostFile, incoming);
+            if (removed)
+            {
+                _incomingHostFile = null;
+            }
+        }
+
+        incoming.AbortAndDelete();
+        return removed;
+    }
+
+    private void ClearPendingHostOffer(HostFileOffer offer)
+    {
+        lock (_hostFileGate)
+        {
+            if (ReferenceEquals(_pendingHostOffer, offer))
+            {
+                _pendingHostOffer = null;
+            }
+        }
+    }
+
+    private void AbortHostFileTransfers(string error)
+    {
+        HostFileOffer? offer;
+        IncomingHostFile? incoming;
+        lock (_hostFileGate)
+        {
+            offer = _pendingHostOffer;
+            _pendingHostOffer = null;
+            incoming = _incomingHostFile;
+            _incomingHostFile = null;
+        }
+
+        offer?.Decline();
+        if (incoming is not null)
+        {
+            incoming.AbortAndDelete();
+            RaiseHostFileCompleted(FileTransferResult.Fail(error));
+        }
+    }
+
+    private async Task RejectHostFileOfferAsync(Guid transferId, string reason)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await SendControlAsync(new ControlMessage
+            {
+                Type = ControlTypes.HostFileReject,
+                TransferId = transferId.ToString("D"),
+                Message = reason,
+            }, cts.Token).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Best effort.
+        }
+    }
+
+    private void RaiseHostFileProgress(FileTransferProgress progress)
+    {
+        try
+        {
+            HostFileProgress?.Invoke(progress);
+        }
+        catch
+        {
+            // ignored
+        }
+    }
+
+    private void RaiseHostFileCompleted(FileTransferResult result)
+    {
+        try
+        {
+            HostFileCompleted?.Invoke(result);
+        }
+        catch
+        {
+            // ignored
+        }
+    }
+
+    private sealed class IncomingHostFile
+    {
+        private bool _closed;
+
+        public required Guid Id { get; init; }
+        public required string FileName { get; init; }
+        public required string Path { get; init; }
+        public required long Size { get; init; }
+        public required FileStream Stream { get; init; }
+        public long Received { get; set; }
+
+        public void MarkClosed() => _closed = true;
+
+        public void AbortAndDelete()
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            _closed = true;
+
+            try
+            {
+                Stream.Dispose();
+            }
+            catch
+            {
+                // ignored
+            }
+
+            try
+            {
+                if (File.Exists(Path))
+                {
+                    File.Delete(Path);
+                }
+            }
+            catch
+            {
+                // Best effort partial-file cleanup.
+            }
+        }
+    }
+
     private void FailPendingFileTransfers(string error)
     {
         List<PendingFileTransfer> pending;
@@ -842,6 +1327,7 @@ public sealed class ControllerService : IAsyncDisposable
         }
 
         FailPendingFileTransfers("The session ended.");
+        AbortHostFileTransfers("The session ended.");
 
         try
         {

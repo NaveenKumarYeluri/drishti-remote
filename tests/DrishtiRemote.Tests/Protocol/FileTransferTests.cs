@@ -127,4 +127,51 @@ public class FileTransferTests
         Assert.Equal(100, new FileTransferProgress("a.bin", 200, 100).Percent);
         Assert.Equal(0, new FileTransferProgress("a.bin", -5, 100).Percent);
     }
+
+    [Fact]
+    public void CreateUniqueReceiveFile_CreatesFolderAndAvoidsCollisions()
+    {
+        var parent = Path.Combine(Path.GetTempPath(), "drishti-receive-test-" + Guid.NewGuid().ToString("N"));
+        var directory = Path.Combine(parent, "nested");
+
+        try
+        {
+            var (firstStream, firstName, firstPath) = FileTransferRules.CreateUniqueReceiveFile(directory, "photo.jpg");
+            using (firstStream)
+            {
+                firstStream.WriteByte(1);
+            }
+
+            Assert.Equal("photo.jpg", firstName);
+            Assert.Equal(Path.Combine(directory, "photo.jpg"), firstPath);
+
+            var (secondStream, secondName, _) = FileTransferRules.CreateUniqueReceiveFile(directory, "photo.jpg");
+            using (secondStream)
+            {
+            }
+
+            Assert.Equal("photo (1).jpg", secondName);
+
+            var (thirdStream, thirdName, _) = FileTransferRules.CreateUniqueReceiveFile(directory, "photo.jpg");
+            using (thirdStream)
+            {
+            }
+
+            Assert.Equal("photo (2).jpg", thirdName);
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(parent))
+                {
+                    Directory.Delete(parent, recursive: true);
+                }
+            }
+            catch
+            {
+                // Best effort cleanup of test temp folders.
+            }
+        }
+    }
 }

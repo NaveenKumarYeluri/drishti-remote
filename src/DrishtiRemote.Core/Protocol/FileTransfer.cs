@@ -70,6 +70,37 @@ public static class FileTransferRules
         return sanitized;
     }
 
+    /// <summary>Creates a new, collision-free file under <paramref name="directory"/> for a received transfer.</summary>
+    public static (FileStream Stream, string FileName, string Path) CreateUniqueReceiveFile(string directory, string fileName)
+    {
+        Directory.CreateDirectory(directory);
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        var extension = Path.GetExtension(fileName);
+
+        for (var attempt = 0; attempt < 1000; attempt++)
+        {
+            var candidateName = attempt == 0 ? fileName : $"{stem} ({attempt}){extension}";
+            var candidatePath = Path.Combine(directory, candidateName);
+            try
+            {
+                var stream = new FileStream(
+                    candidatePath,
+                    FileMode.CreateNew,
+                    FileAccess.Write,
+                    FileShare.None,
+                    ChunkSize,
+                    FileOptions.Asynchronous);
+                return (stream, candidateName, candidatePath);
+            }
+            catch (IOException) when (File.Exists(candidatePath))
+            {
+                // Name collision: try the next suffix.
+            }
+        }
+
+        throw new IOException("Could not allocate a unique file name.");
+    }
+
     /// <summary>Default host folder for received files: %USERPROFILE%\Downloads\DrishtiRemote.</summary>
     public static string GetDefaultReceiveDirectory()
     {
