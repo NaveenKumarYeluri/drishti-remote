@@ -527,6 +527,149 @@ public class ConnectViewModelTests
     }
 }
 
+public class SessionsViewModelTests
+{
+    private static SessionHistoryEntry Entry() => new()
+    {
+        Direction = "incoming",
+        PeerName = "Office PC",
+        Mode = "direct",
+        AuthMode = "password",
+        Outcome = "completed",
+        DurationSeconds = 75,
+        TimestampUtc = new DateTime(2026, 12, 20, 10, 30, 0, DateTimeKind.Utc),
+    };
+
+    [Fact]
+    public void Refresh_MapsRowFields()
+    {
+        var vm = new SessionsViewModel(() => { });
+        var entry = Entry();
+        entry.TimestampUtc = new DateTime(2026, 12, 20, 10, 30, 0, DateTimeKind.Utc);
+
+        vm.Refresh([entry]);
+
+        var row = Assert.Single(vm.Items);
+        Assert.Equal("Office PC", row.PeerName);
+        Assert.Equal("Incoming", row.DirectionLabel);
+        Assert.Equal("Direct", row.ModeLabel);
+        Assert.Equal("Password", row.AuthLabel);
+        Assert.Equal("Completed", row.OutcomeLabel);
+        Assert.Equal("1m 15s", row.DurationText);
+        Assert.Equal("\uE896", row.Glyph);
+        Assert.True(row.IsSuccess);
+        Assert.False(row.IsFailure);
+        Assert.Equal("Incoming · Direct · Password", row.DetailLine);
+        Assert.Equal(
+            DateTime.SpecifyKind(entry.TimestampUtc, DateTimeKind.Utc).ToLocalTime().ToString("MMM d, HH:mm"),
+            row.WhenText);
+    }
+
+    [Fact]
+    public void Refresh_HandlesMissingPeerAndDefaults()
+    {
+        var vm = new SessionsViewModel(() => { });
+
+        vm.Refresh(
+        [
+            new SessionHistoryEntry
+            {
+                Direction = "outgoing",
+                PeerName = "  ",
+                Mode = "relay",
+                AuthMode = "code",
+                Outcome = "connection_lost",
+                DurationSeconds = 0,
+            },
+        ]);
+
+        var row = Assert.Single(vm.Items);
+        Assert.Equal("Unknown device", row.PeerName);
+        Assert.Equal("Outgoing", row.DirectionLabel);
+        Assert.Equal("Relay", row.ModeLabel);
+        Assert.Equal("One-time code", row.AuthLabel);
+        Assert.Equal("Connection lost", row.OutcomeLabel);
+        Assert.Equal(string.Empty, row.DurationText);
+        Assert.Equal("\uE898", row.Glyph);
+        Assert.False(row.IsSuccess);
+        Assert.True(row.IsFailure);
+    }
+
+    [Theory]
+    [InlineData("completed", "Completed", true, false)]
+    [InlineData("closed", "Closed", true, false)]
+    [InlineData("disconnected", "Disconnected", true, false)]
+    [InlineData("error", "Failed", false, true)]
+    [InlineData("rejected", "Declined", false, true)]
+    [InlineData("approval_timeout", "Timed out", false, true)]
+    [InlineData("auth_failed", "Wrong credentials", false, true)]
+    [InlineData("connection_closed", "Disconnected", true, false)]
+    [InlineData("unattended_disabled", "Unattended off", false, true)]
+    [InlineData("connections_disabled", "Host not accepting", false, true)]
+    [InlineData("connection_lost", "Connection lost", false, true)]
+    [InlineData("security_error", "Security error", false, true)]
+    [InlineData("custom_outcome", "custom_outcome", false, false)]
+    public void Refresh_MapsOutcomeLabels(string outcome, string expectedLabel, bool success, bool failure)
+    {
+        var vm = new SessionsViewModel(() => { });
+        var entry = Entry();
+        entry.Outcome = outcome;
+
+        vm.Refresh([entry]);
+
+        var row = Assert.Single(vm.Items);
+        Assert.Equal(expectedLabel, row.OutcomeLabel);
+        Assert.Equal(success, row.IsSuccess);
+        Assert.Equal(failure, row.IsFailure);
+    }
+
+    [Theory]
+    [InlineData(0, "")]
+    [InlineData(-5, "")]
+    [InlineData(45, "45s")]
+    [InlineData(60, "1m")]
+    [InlineData(61, "1m 1s")]
+    [InlineData(3600, "1h")]
+    [InlineData(3660, "1h 1m")]
+    [InlineData(7200, "2h")]
+    public void Refresh_FormatsDurationText(int seconds, string expected)
+    {
+        var vm = new SessionsViewModel(() => { });
+        var entry = Entry();
+        entry.DurationSeconds = seconds;
+
+        vm.Refresh([entry]);
+
+        Assert.Equal(expected, Assert.Single(vm.Items).DurationText);
+    }
+
+    [Fact]
+    public void ClearCommand_OnlyEnabledWhenItemsExist()
+    {
+        var cleared = 0;
+        var vm = new SessionsViewModel(() => cleared++);
+
+        Assert.True(vm.IsEmpty);
+        Assert.False(vm.HasItems);
+        Assert.False(vm.ClearCommand.CanExecute(null));
+
+        vm.Refresh([Entry(), Entry()]);
+        Assert.False(vm.IsEmpty);
+        Assert.True(vm.HasItems);
+        Assert.Equal(2, vm.Items.Count);
+        Assert.True(vm.ClearCommand.CanExecute(null));
+
+        vm.ClearCommand.Execute(null);
+        Assert.Equal(1, cleared);
+
+        vm.Refresh([]);
+        Assert.True(vm.IsEmpty);
+        Assert.False(vm.HasItems);
+        Assert.Empty(vm.Items);
+        Assert.False(vm.ClearCommand.CanExecute(null));
+    }
+}
+
 public class RelayCommandTests
 {
     [Fact]
