@@ -430,6 +430,12 @@ public partial class ViewerWindow : Window
         await _viewModel.SendFilesAsync(paths);
     }
 
+    private void OnAcceptFileOfferClick(object? sender, RoutedEventArgs e) => _viewModel.AcceptIncomingFileOffer();
+
+    private void OnDeclineFileOfferClick(object? sender, RoutedEventArgs e) => _viewModel.DeclineIncomingFileOffer();
+
+    private void OnOfferBannerPointerPressed(object? sender, PointerPressedEventArgs e) => e.Handled = true;
+
     private void OnCopyDiagnosticsClick(object? sender, RoutedEventArgs e) => _viewModel.CopyDiagnostics();
 
     private void OnFullscreenClick(object? sender, RoutedEventArgs e) => ToggleFullscreen();

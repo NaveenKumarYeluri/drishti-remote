@@ -110,6 +110,25 @@
           </StackPanel>
         </Border>
 
+        <!-- Host file offer prompt -->
+        <Border HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,14,0,0"
+                Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
+                CornerRadius="12" Padding="14,9" IsVisible="{Binding HasIncomingFileOffer}"
+                PointerPressed="OnOfferBannerPointerPressed">
+          <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+            <Border Width="30" Height="30" CornerRadius="8" Background="{DynamicResource AccentSoftBrush}">
+              <TextBlock Text="&#xE896;" Classes="glyph" FontSize="13" Foreground="{DynamicResource AccentTextBrush}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <StackPanel Spacing="1" VerticalAlignment="Center">
+              <TextBlock Text="Remote file offer" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding IncomingFileOfferText}" Classes="caption" />
+            </StackPanel>
+            <Button Classes="primary" Content="Receive" Click="OnAcceptFileOfferClick" VerticalAlignment="Center" />
+            <Button Classes="secondary" Content="Decline" Click="OnDeclineFileOfferClick" VerticalAlignment="Center" />
+          </StackPanel>
+        </Border>
+
         <!-- Remote notice toast (above the overlay so diagnostics copy feedback is visible) -->
         <Border HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,14,0,0"
                 Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"

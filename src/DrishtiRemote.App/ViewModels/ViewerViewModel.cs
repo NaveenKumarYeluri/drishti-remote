@@ -78,6 +78,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private bool _isSendingFile;
     private CancellationTokenSource? _fileSendCts;
     private int _currentFileSendIndex = -1;
+    private HostFileOffer? _incomingFileOffer;
+    private string _incomingFileOfferText = string.Empty;
 
     public ViewerViewModel(
         ControllerService controller,
@@ -116,6 +118,9 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         controller.VideoFrameReceived += OnFrame;
         controller.ControlReceived += OnControl;
         controller.ClipboardReceived += OnClipboard;
+        controller.HostFileOffered += OnHostFileOffered;
+        controller.HostFileProgress += OnHostFileProgress;
+        controller.HostFileCompleted += OnHostFileCompleted;
         controller.Closed += OnClosed;
 
         _statsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -271,6 +276,10 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     }
 
     public bool HasNotice => !string.IsNullOrEmpty(NoticeText);
+
+    public bool HasIncomingFileOffer => _incomingFileOffer is not null;
+
+    public string IncomingFileOfferText => _incomingFileOfferText;
 
     /// <summary>Starts timers and sends the initial stream/clipboard/ping requests. Call on the UI thread.</summary>
     public void Start()
@@ -499,6 +508,35 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>Stops the current file transfer and any queued files. Partial host-side data is deleted.</summary>
     public void CancelFileSend() => _fileSendCts?.Cancel();
+
+    /// <summary>Accepts the host's pending file offer and starts receiving it.</summary>
+    public void AcceptIncomingFileOffer()
+    {
+        var offer = _incomingFileOffer;
+        if (offer is null)
+        {
+            return;
+        }
+
+        ClearIncomingFileOffer();
+        _noticeTimer.Stop();
+        offer.Accept();
+        NoticeText = $"Receiving {offer.FileName}…";
+    }
+
+    /// <summary>Declines the host's pending file offer.</summary>
+    public void DeclineIncomingFileOffer()
+    {
+        var offer = _incomingFileOffer;
+        if (offer is null)
+        {
+            return;
+        }
+
+        ClearIncomingFileOffer();
+        offer.Decline();
+        ShowTransientNotice("File transfer declined.");
+    }
 
     public void ShowFileError(string message)
     {
@@ -779,6 +817,90 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         });
     }
 
+    private void OnHostFileOffered(HostFileOffer offer)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            offer.Decline();
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (Volatile.Read(ref _disposed) != 0 || !IsConnected || _incomingFileOffer is not null)
+            {
+                offer.Decline();
+                return;
+            }
+
+            _incomingFileOffer = offer;
+            _incomingFileOfferText = $"{offer.FileName} · {SessionDiagnostics.FormatBytes(offer.FileSize)}";
+            OnPropertyChanged(nameof(IncomingFileOfferText));
+            OnPropertyChanged(nameof(HasIncomingFileOffer));
+
+            // Hide the prompt automatically if the offer expires or the session ends first.
+            _ = offer.Decision.ContinueWith(
+                _ => Dispatcher.UIThread.Post(() =>
+                {
+                    if (ReferenceEquals(_incomingFileOffer, offer))
+                    {
+                        ClearIncomingFileOffer();
+                    }
+                }),
+                TaskScheduler.Default);
+        });
+    }
+
+    private void OnHostFileProgress(FileTransferProgress progress)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (Volatile.Read(ref _disposed) != 0 || !IsConnected || _incomingFileOffer is not null)
+            {
+                return;
+            }
+
+            _noticeTimer.Stop();
+            NoticeText = $"Receiving {progress.FileName} · {progress.Percent:0}%";
+        });
+    }
+
+    private void OnHostFileCompleted(FileTransferResult result)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            ClearIncomingFileOffer();
+            if (result.Success)
+            {
+                ShowTransientNotice(string.IsNullOrWhiteSpace(result.SavedFileName)
+                    ? "File received."
+                    : $"File received: {result.SavedFileName}");
+            }
+            else
+            {
+                ShowTransientNotice($"File not received: {result.ErrorMessage}");
+            }
+        });
+    }
+
+    private void ClearIncomingFileOffer()
+    {
+        if (_incomingFileOffer is null)
+        {
+            return;
+        }
+
+        _incomingFileOffer = null;
+        _incomingFileOfferText = string.Empty;
+        OnPropertyChanged(nameof(HasIncomingFileOffer));
+        OnPropertyChanged(nameof(IncomingFileOfferText));
+    }
+
     private void OnClosed(string reason)
     {
         Dispatcher.UIThread.Post(() =>
@@ -790,6 +912,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
             IsConnected = false;
             StopTimers();
+            ClearIncomingFileOffer();
             (OverlayTitle, OverlayMessage) = reason switch
             {
                 "disconnected" => ("Session ended", "You disconnected from the remote PC."),
@@ -857,7 +980,14 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         _controller.VideoFrameReceived -= OnFrame;
         _controller.ControlReceived -= OnControl;
         _controller.ClipboardReceived -= OnClipboard;
+        _controller.HostFileOffered -= OnHostFileOffered;
+        _controller.HostFileProgress -= OnHostFileProgress;
+        _controller.HostFileCompleted -= OnHostFileCompleted;
         _controller.Closed -= OnClosed;
+
+        var pendingOffer = _incomingFileOffer;
+        _incomingFileOffer = null;
+        pendingOffer?.Decline();
 
         _fileSendCts?.Cancel();
         StopTimers();

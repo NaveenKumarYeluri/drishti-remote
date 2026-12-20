@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using DrishtiRemote.Core.Net;
+using DrishtiRemote.Core.Protocol;
 using DrishtiRemote.Core.Services;
 using DrishtiRemote.Platform.Windows;
 
@@ -40,6 +41,7 @@ public sealed class HomeViewModel : ObservableObject
     private string _notice = string.Empty;
     private bool _hasActiveSessions;
     private string _activeSessionsSummary = string.Empty;
+    private bool _isSendingFile;
 
     public HomeViewModel(
         HostService host,
@@ -236,6 +238,20 @@ public sealed class HomeViewModel : ObservableObject
         private set => SetProperty(ref _hasActiveSessions, value);
     }
 
+    public bool IsSendingFile
+    {
+        get => _isSendingFile;
+        private set
+        {
+            if (SetProperty(ref _isSendingFile, value))
+            {
+                OnPropertyChanged(nameof(CanSendFiles));
+            }
+        }
+    }
+
+    public bool CanSendFiles => !IsSendingFile && HasActiveSessions;
+
     public string ActiveSessionsSummary
     {
         get => _activeSessionsSummary;
@@ -344,6 +360,7 @@ public sealed class HomeViewModel : ObservableObject
 
         SyncCollection(ActiveSessions, status.Sessions);
         HasActiveSessions = ActiveSessions.Count > 0;
+        OnPropertyChanged(nameof(CanSendFiles));
         ActiveSessionsSummary = ActiveSessions.Count == 1
             ? $"{ActiveSessions[0].ControllerName} connected via {ActiveSessions[0].TransportLabel.ToLowerInvariant()}"
             : $"{ActiveSessions.Count} remote sessions active";
@@ -379,6 +396,97 @@ public sealed class HomeViewModel : ObservableObject
         foreach (var item in source)
         {
             target.Add(item);
+        }
+    }
+
+    /// <summary>Shows a file-send error in the Home notice area.</summary>
+    public void ShowFileError(string message)
+    {
+        if (!IsSendingFile)
+        {
+            Notice = $"File not sent: {message}";
+        }
+    }
+
+    /// <summary>
+    /// Sends one or more local files to the controller session. The controller gets an accept
+    /// prompt per file; queued files start only after the previous transfer finishes.
+    /// </summary>
+    public async Task SendFilesAsync(Guid sessionId, IReadOnlyList<string> localPaths)
+    {
+        if (IsSendingFile || localPaths.Count == 0)
+        {
+            return;
+        }
+
+        var targetName = ActiveSessions.FirstOrDefault(s => s.Id == sessionId)?.ControllerName ?? "the remote PC";
+        IsSendingFile = true;
+        var sent = 0;
+        var failures = 0;
+        var lastError = string.Empty;
+        try
+        {
+            for (var i = 0; i < localPaths.Count; i++)
+            {
+                if (!ActiveSessions.Any(s => s.Id == sessionId))
+                {
+                    failures++;
+                    lastError = "the session ended";
+                    break;
+                }
+
+                var localPath = localPaths[i];
+                var displayName = Path.GetFileName(localPath);
+                var ordinal = i + 1;
+                Notice = localPaths.Count == 1
+                    ? $"Sending {displayName} to {targetName}…"
+                    : $"Sending {displayName} ({ordinal}/{localPaths.Count}) to {targetName}…";
+
+                var fileIndex = i;
+                var progress = new Progress<FileTransferProgress>(p => Dispatcher.UIThread.Post(() =>
+                {
+                    if (IsSendingFile)
+                    {
+                        Notice = localPaths.Count == 1
+                            ? $"Sending {p.FileName} to {targetName} · {p.Percent:0}%"
+                            : $"Sending {p.FileName} ({fileIndex + 1}/{localPaths.Count}) to {targetName} · {p.Percent:0}%";
+                    }
+                }));
+
+                var result = await _host.SendFileAsync(sessionId, localPath, progress);
+                if (result.Success)
+                {
+                    sent++;
+                }
+                else
+                {
+                    failures++;
+                    lastError = $"{displayName}: {result.ErrorMessage}";
+                    if (!ActiveSessions.Any(s => s.Id == sessionId))
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            IsSendingFile = false;
+        }
+
+        if (failures == 0 && sent == localPaths.Count)
+        {
+            Notice = sent == 1
+                ? $"File sent to {targetName}."
+                : $"Sent {sent} files to {targetName}.";
+        }
+        else if (sent == 0)
+        {
+            Notice = $"File not sent: {lastError}";
+        }
+        else
+        {
+            Notice = $"Sent {sent} of {localPaths.Count} files to {targetName}; {failures} failed.";
         }
     }
 

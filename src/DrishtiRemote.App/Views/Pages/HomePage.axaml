@@ -119,7 +119,7 @@
             <ItemsControl.ItemTemplate>
               <DataTemplate>
                 <Border Classes="subtle" Margin="0,0,0,8">
-                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
                     <Border Width="36" Height="36" CornerRadius="10" Background="{DynamicResource DangerSoftBrush}">
                       <TextBlock Text="&#xE7F4;" Classes="glyph" FontSize="16" Foreground="{DynamicResource DangerTextBrush}"
                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -128,6 +128,15 @@
                       <TextBlock Text="{Binding ControllerName}" FontWeight="SemiBold" />
                       <TextBlock Text="{Binding Subtitle}" Classes="caption" />
                     </StackPanel>
+                    <Button Grid.Column="2" Classes="secondary" Click="OnSendFileClick"
+                            IsEnabled="{Binding $parent[ItemsControl].DataContext.CanSendFiles}"
+                            VerticalAlignment="Center"
+                            ToolTip.Tip="Send one or more files to this remote session">
+                      <StackPanel Orientation="Horizontal" Spacing="7">
+                        <TextBlock Text="&#xE898;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
+                        <TextBlock Text="Send file" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
                   </Grid>
                 </Border>
               </DataTemplate>
