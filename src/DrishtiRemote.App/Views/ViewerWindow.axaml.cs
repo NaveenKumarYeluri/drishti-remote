@@ -430,6 +430,8 @@ public partial class ViewerWindow : Window
         await _viewModel.SendFilesAsync(paths);
     }
 
+    private void OnCopyDiagnosticsClick(object? sender, RoutedEventArgs e) => _viewModel.CopyDiagnostics();
+
     private void OnFullscreenClick(object? sender, RoutedEventArgs e) => ToggleFullscreen();
 
     private void OnDisconnectClick(object? sender, RoutedEventArgs e) => _ = DisconnectSafelyAsync();

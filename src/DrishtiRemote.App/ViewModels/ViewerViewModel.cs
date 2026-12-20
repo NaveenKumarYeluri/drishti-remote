@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using DrishtiRemote.App.Services;
 using DrishtiRemote.Core.Protocol;
 using DrishtiRemote.Core.Services;
 using DrishtiRemote.Core.Storage;
@@ -53,6 +54,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private int _historyRecorded;
     private int _framesThisSecond;
     private int _fps;
+    private long _framesReceived;
+    private long _bytesReceived;
     private int _pingMs;
     private int _pingCounter;
     private int _pendingPingId = -1;
@@ -505,6 +508,53 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    /// <summary>Builds the current connection/stream health snapshot for the viewer.</summary>
+    public SessionDiagnostics BuildDiagnostics() => new()
+    {
+        AppVersion = AppInfo.Version,
+        HostName = HostName,
+        Transport = TransportLabel,
+        Authentication = AuthLabel,
+        Connected = IsConnected,
+        RoundTripMs = _pingMs,
+        FrameWidth = FrameWidth,
+        FrameHeight = FrameHeight,
+        Fps = _fps,
+        FramesReceived = Interlocked.Read(ref _framesReceived),
+        BytesReceived = Interlocked.Read(ref _bytesReceived),
+        Duration = DateTimeOffset.UtcNow - _startedAt,
+        GeneratedAtUtc = DateTimeOffset.UtcNow,
+    };
+
+    /// <summary>Copies a plain-text diagnostics report to the local clipboard without syncing it to the host.</summary>
+    public void CopyDiagnostics()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var text = BuildDiagnostics().ToText();
+            Clipboard.SetText(text);
+            // Treat our own copy as already seen so the clipboard poller does not send it to the host.
+            _lastClipboardText = text;
+            _clipboardAppliedTick = Environment.TickCount64;
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                ShowTransientNotice("Diagnostics copied to clipboard.");
+            }
+        }
+        catch
+        {
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                ShowTransientNotice("Could not copy diagnostics to the clipboard.");
+            }
+        }
+    }
+
     private void ShowTransientNotice(string text)
     {
         NoticeText = text;
@@ -535,9 +585,15 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         _fps = Interlocked.Exchange(ref _framesThisSecond, 0);
         if (FrameWidth > 0 && FrameHeight > 0)
         {
-            StatsText = _pingMs > 0
-                ? $"{FrameWidth}×{FrameHeight} · {_fps} fps · {_pingMs} ms"
-                : $"{FrameWidth}×{FrameHeight} · {_fps} fps";
+            if (_pingMs > 0)
+            {
+                var quality = ConnectionQualityRules.Label(ConnectionQualityRules.Classify(_pingMs));
+                StatsText = $"{quality} · {FrameWidth}×{FrameHeight} · {_fps} fps · {_pingMs} ms";
+            }
+            else
+            {
+                StatsText = $"{FrameWidth}×{FrameHeight} · {_fps} fps";
+            }
         }
     }
 
@@ -584,6 +640,9 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         {
             return;
         }
+
+        Interlocked.Increment(ref _framesReceived);
+        Interlocked.Add(ref _bytesReceived, frame.Data.Length);
 
         bool startDecode;
         lock (_frameLock)
