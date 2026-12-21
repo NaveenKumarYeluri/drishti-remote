@@ -18,7 +18,7 @@ public sealed class HostAuthOptions
     public Func<string>? OneTimeCodeProvider { get; init; }
 }
 
-public sealed record AuthContext(string ControllerName, string AuthMode, TransportKind TransportKind, bool IsUnattended);
+public sealed record AuthContext(string ControllerName, string AuthMode, TransportKind TransportKind, bool IsUnattended, bool ViewOnly = false);
 
 public sealed record HostHandshakeResult
 {
@@ -29,6 +29,7 @@ public sealed record HostHandshakeResult
     public string AuthMode { get; init; } = ControlTypes.AuthCode;
     public string ControllerName { get; init; } = "Controller";
     public bool IsUnattended { get; init; }
+    public bool ViewOnly { get; init; }
 
     public static HostHandshakeResult Fail(string code, string? message = null, string authMode = ControlTypes.AuthCode, string controllerName = "Controller") =>
         new() { Success = false, ErrorCode = code, ErrorMessage = message ?? HandshakeErrors.ToUserMessage(code), AuthMode = authMode, ControllerName = controllerName };
@@ -40,6 +41,7 @@ public sealed record ControllerHandshakeResult
     public SecureSession? Session { get; init; }
     public string? ErrorCode { get; init; }
     public string? ErrorMessage { get; init; }
+    public bool ViewOnly { get; init; }
 
     public static ControllerHandshakeResult Fail(string code, string? message = null) =>
         new() { Success = false, ErrorCode = code, ErrorMessage = message ?? HandshakeErrors.ToUserMessage(code) };
@@ -130,6 +132,7 @@ public static class SessionHandshake
             }
 
             controllerName = SanitizeName(GetString(helloDoc.RootElement, "name"));
+            var requestedViewOnly = GetBool(helloDoc.RootElement, "viewOnly");
             var requestedAuth = GetString(helloDoc.RootElement, "auth");
             if (requestedAuth != ControlTypes.AuthCode && requestedAuth != ControlTypes.AuthPassword)
             {
@@ -235,7 +238,7 @@ public static class SessionHandshake
                 approvalCts.CancelAfter(approvalTimeout ?? DefaultApprovalTimeout);
                 try
                 {
-                    var context = new AuthContext(controllerName, authMode, transport.Kind, IsUnattended: false);
+                    var context = new AuthContext(controllerName, authMode, transport.Kind, IsUnattended: false, ViewOnly: requestedViewOnly);
                     approved = await approveAsync(context, approvalCts.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (approvalCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -276,7 +279,7 @@ public static class SessionHandshake
             using (var acceptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
                 acceptCts.CancelAfter(TimeSpan.FromSeconds(10));
-                await session.SendControlAsync(new ControlMessage { Type = ControlTypes.Accepted, ViewOnly = false }, acceptCts.Token).ConfigureAwait(false);
+                await session.SendControlAsync(new ControlMessage { Type = ControlTypes.Accepted, ViewOnly = requestedViewOnly }, acceptCts.Token).ConfigureAwait(false);
             }
 
             return new HostHandshakeResult
@@ -286,6 +289,7 @@ public static class SessionHandshake
                 AuthMode = authMode,
                 ControllerName = controllerName,
                 IsUnattended = isUnattended,
+                ViewOnly = requestedViewOnly,
             };
         }
         catch (OperationCanceledException) when (handshakeCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -305,7 +309,8 @@ public static class SessionHandshake
         string controllerName,
         CancellationToken cancellationToken = default,
         TimeSpan? handshakeTimeout = null,
-        TimeSpan? approvalTimeout = null)
+        TimeSpan? approvalTimeout = null,
+        bool viewOnly = false)
     {
         ArgumentNullException.ThrowIfNull(transport);
         if (authMode != ControlTypes.AuthCode && authMode != ControlTypes.AuthPassword)
@@ -333,6 +338,7 @@ public static class SessionHandshake
                 ["v"] = ProtocolVersion,
                 ["auth"] = authMode,
                 ["name"] = controllerName,
+                ["viewOnly"] = viewOnly,
             }, ct).ConfigureAwait(false);
 
             var challengeText = await ReceiveTextAsync(transport, ct).ConfigureAwait(false);
@@ -433,9 +439,9 @@ public static class SessionHandshake
                 return ControllerHandshakeResult.Fail(HandshakeErrors.ConnectionClosed);
             }
 
-            if (firstPacket is SessionPacket.Control { Message.Type: ControlTypes.Accepted })
+            if (firstPacket is SessionPacket.Control { Message.Type: ControlTypes.Accepted } accepted)
             {
-                return new ControllerHandshakeResult { Success = true, Session = session };
+                return new ControllerHandshakeResult { Success = true, Session = session, ViewOnly = accepted.Message.ViewOnly ?? false };
             }
 
             var code = firstPacket is SessionPacket.Control { Message.Type: ControlTypes.Rejected }
@@ -518,6 +524,9 @@ public static class SessionHandshake
 
     private static int? GetInt(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var result) ? result : null;
+
+    private static bool GetBool(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
 
     private static byte[]? TryFromBase64(string? value)
     {

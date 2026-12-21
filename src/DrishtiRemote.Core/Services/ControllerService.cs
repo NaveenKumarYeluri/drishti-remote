@@ -31,6 +31,10 @@ public sealed class ControllerConnectRequest
     public string AuthMode { get; init; } = ControlTypes.AuthCode;
 
     public string ControllerName { get; init; } = "Controller";
+
+    /// <summary>Request a view-only session: remote input, clipboard sync, and file transfer are disabled.</summary>
+    public bool ViewOnly { get; init; }
+
     public string RelayUrl { get; init; } = AppSettings.DefaultRelayUrl;
     public int DirectPort { get; init; } = AppSettings.DefaultDirectPort;
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(12);
@@ -45,6 +49,7 @@ public sealed record ControllerSessionInfo
     public string HostName { get; init; } = "Remote PC";
     public string? Platform { get; init; }
     public IReadOnlyList<DisplayInfo> Displays { get; init; } = [];
+    public bool ViewOnly { get; init; }
     public bool SupportsClipboard { get; init; } = true;
     public bool SupportsFileTransfer { get; init; }
     public TransportKind TransportKind { get; init; }
@@ -133,6 +138,8 @@ public sealed class ControllerService : IAsyncDisposable
     public event Action<string>? Closed;
 
     public ControllerSessionInfo? Info { get; private set; }
+
+    public bool IsViewOnly => Info?.ViewOnly == true;
 
     public bool IsConnected => _session is not null && !_session.IsClosed && Volatile.Read(ref _closedRaised) == 0;
 
@@ -239,7 +246,8 @@ public sealed class ControllerService : IAsyncDisposable
                 request.AuthMode,
                 controllerName,
                 cancellationToken,
-                approvalTimeout: request.ApprovalTimeout).ConfigureAwait(false);
+                approvalTimeout: request.ApprovalTimeout,
+                viewOnly: request.ViewOnly).ConfigureAwait(false);
 
             if (!handshake.Success || handshake.Session is null)
             {
@@ -311,13 +319,17 @@ public sealed class ControllerService : IAsyncDisposable
                 }
 
                 var fallbackName = request.Mode == ConnectionMode.Relay ? target : target;
+                // Treat view-only as a controller-side safety guarantee too: this keeps input and
+                // clipboard blocked even if an older host did not understand the request.
+                var viewOnly = request.ViewOnly || handshake.ViewOnly || sessionInfo.ViewOnly == true;
                 Info = new ControllerSessionInfo
                 {
                     HostName = string.IsNullOrWhiteSpace(sessionInfo.HostName) ? fallbackName : sessionInfo.HostName!,
                     Platform = sessionInfo.Platform,
                     Displays = displays,
-                    SupportsClipboard = sessionInfo.SupportsClipboard ?? true,
-                    SupportsFileTransfer = sessionInfo.SupportsFileTransfer ?? false,
+                    ViewOnly = viewOnly,
+                    SupportsClipboard = !viewOnly && (sessionInfo.SupportsClipboard ?? true),
+                    SupportsFileTransfer = !viewOnly && (sessionInfo.SupportsFileTransfer ?? false),
                     TransportKind = transport.Kind,
                     Mode = request.Mode,
                     Target = target,
@@ -379,7 +391,11 @@ public sealed class ControllerService : IAsyncDisposable
                         break;
 
                     case SessionPacket.ClipboardText clipboard:
-                        RaiseClipboard(clipboard.Text);
+                        if (!IsViewOnly)
+                        {
+                            RaiseClipboard(clipboard.Text);
+                        }
+
                         break;
 
                     case SessionPacket.FileChunk chunk:
@@ -402,7 +418,18 @@ public sealed class ControllerService : IAsyncDisposable
                             switch (control.Message.Type)
                             {
                                 case ControlTypes.HostFileStart:
-                                    BeginHostFileOffer(control.Message);
+                                    if (IsViewOnly)
+                                    {
+                                        if (Guid.TryParse(control.Message.TransferId, out var rejectedId) && rejectedId != Guid.Empty)
+                                        {
+                                            _ = RejectHostFileOfferAsync(rejectedId, "File transfer is disabled in view-only sessions.");
+                                        }
+                                    }
+                                    else
+                                    {
+                                        BeginHostFileOffer(control.Message);
+                                    }
+
                                     break;
 
                                 case ControlTypes.HostFileComplete:
@@ -477,25 +504,39 @@ public sealed class ControllerService : IAsyncDisposable
         SendControlAsync(new ControlMessage { Type = ControlTypes.SelectDisplay, Display = index }, cancellationToken);
 
     public Task<bool> MouseMoveAsync(double nx, double ny, CancellationToken cancellationToken = default) =>
-        SendControlAsync(new ControlMessage { Type = ControlTypes.MouseMove, Nx = nx, Ny = ny }, cancellationToken);
+        IsViewOnly
+            ? Task.FromResult(false)
+            : SendControlAsync(new ControlMessage { Type = ControlTypes.MouseMove, Nx = nx, Ny = ny }, cancellationToken);
 
     public Task<bool> MouseButtonAsync(string button, bool down, double nx, double ny, CancellationToken cancellationToken = default) =>
-        SendControlAsync(new ControlMessage { Type = ControlTypes.MouseButton, Button = button, Down = down, Nx = nx, Ny = ny }, cancellationToken);
+        IsViewOnly
+            ? Task.FromResult(false)
+            : SendControlAsync(new ControlMessage { Type = ControlTypes.MouseButton, Button = button, Down = down, Nx = nx, Ny = ny }, cancellationToken);
 
     public Task<bool> MouseWheelAsync(int delta, CancellationToken cancellationToken = default) =>
-        SendControlAsync(new ControlMessage { Type = ControlTypes.MouseWheel, Delta = delta }, cancellationToken);
+        IsViewOnly
+            ? Task.FromResult(false)
+            : SendControlAsync(new ControlMessage { Type = ControlTypes.MouseWheel, Delta = delta }, cancellationToken);
 
     public Task<bool> KeyAsync(int virtualKey, bool down, bool extended = false, CancellationToken cancellationToken = default) =>
-        SendControlAsync(new ControlMessage { Type = ControlTypes.Key, Vk = virtualKey, Down = down, Extended = extended }, cancellationToken);
+        IsViewOnly
+            ? Task.FromResult(false)
+            : SendControlAsync(new ControlMessage { Type = ControlTypes.Key, Vk = virtualKey, Down = down, Extended = extended }, cancellationToken);
 
     public Task<bool> TextAsync(string text, CancellationToken cancellationToken = default) =>
-        SendControlAsync(new ControlMessage { Type = ControlTypes.Text, Text = text }, cancellationToken);
+        IsViewOnly
+            ? Task.FromResult(false)
+            : SendControlAsync(new ControlMessage { Type = ControlTypes.Text, Text = text }, cancellationToken);
 
     public Task<bool> RequestClipboardAsync(CancellationToken cancellationToken = default) =>
-        SendControlAsync(new ControlMessage { Type = ControlTypes.ClipboardGet }, cancellationToken);
+        IsViewOnly
+            ? Task.FromResult(false)
+            : SendControlAsync(new ControlMessage { Type = ControlTypes.ClipboardGet }, cancellationToken);
 
     public Task<bool> SetClipboardAsync(string text, CancellationToken cancellationToken = default) =>
-        SendControlAsync(new ControlMessage { Type = ControlTypes.ClipboardSet, Text = text }, cancellationToken);
+        IsViewOnly
+            ? Task.FromResult(false)
+            : SendControlAsync(new ControlMessage { Type = ControlTypes.ClipboardSet, Text = text }, cancellationToken);
 
     public Task<bool> PingAsync(int id, CancellationToken cancellationToken = default) =>
         SendControlAsync(new ControlMessage
@@ -512,6 +553,11 @@ public sealed class ControllerService : IAsyncDisposable
     /// </summary>
     public async Task<FileTransferResult> SendFileAsync(string localPath, IProgress<FileTransferProgress>? progress = null, CancellationToken cancellationToken = default)
     {
+        if (IsViewOnly)
+        {
+            return FileTransferResult.Fail("File transfer is disabled in view-only sessions.");
+        }
+
         if (string.IsNullOrWhiteSpace(localPath))
         {
             return FileTransferResult.Fail("Choose a file to send.");
@@ -1395,6 +1441,11 @@ public sealed class ControllerService : IAsyncDisposable
 
     private void RaiseClipboard(string text)
     {
+        if (IsViewOnly)
+        {
+            return;
+        }
+
         try
         {
             ClipboardReceived?.Invoke(text);

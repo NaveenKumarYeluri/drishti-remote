@@ -24,6 +24,7 @@ internal sealed class HostSessionRunner
     private readonly string _hostName;
     private readonly string _platform;
     private readonly string _version;
+    private readonly bool _viewOnly;
     private readonly string _receiveDirectory;
     private readonly Dictionary<Guid, IncomingFile> _incomingFiles = new();
     private readonly SemaphoreSlim _outgoingFileGate = new(1, 1);
@@ -52,12 +53,14 @@ internal sealed class HostSessionRunner
         HostOptions options,
         IScreenCapture capture,
         IInputSink input,
-        IClipboardAccess clipboard)
+        IClipboardAccess clipboard,
+        bool viewOnly = false)
     {
         _session = session;
         _capture = capture;
         _input = input;
         _clipboard = clipboard;
+        _viewOnly = viewOnly;
         _hostName = string.IsNullOrWhiteSpace(options.DisplayName) ? Environment.MachineName : options.DisplayName.Trim();
         _platform = options.Platform;
         _version = options.Version;
@@ -151,11 +154,19 @@ internal sealed class HostSessionRunner
                         break;
 
                     case SessionPacket.ClipboardText clipboard:
-                        ApplyClipboardFromController(clipboard.Text);
+                        if (!_viewOnly)
+                        {
+                            ApplyClipboardFromController(clipboard.Text);
+                        }
+
                         break;
 
                     case SessionPacket.FileChunk chunk:
-                        await HandleFileChunkAsync(chunk.Chunk, ct).ConfigureAwait(false);
+                        if (!_viewOnly)
+                        {
+                            await HandleFileChunkAsync(chunk.Chunk, ct).ConfigureAwait(false);
+                        }
+
                         break;
                 }
             }
@@ -196,7 +207,7 @@ internal sealed class HostSessionRunner
                 return true;
 
             case ControlTypes.MouseMove:
-                if (message.Nx is double nx && message.Ny is double ny && GetSelectedDisplay() is { } moveDisplay)
+                if (!_viewOnly && message.Nx is double nx && message.Ny is double ny && GetSelectedDisplay() is { } moveDisplay)
                 {
                     SafeInput(() => _input.MouseMove(nx, ny, moveDisplay));
                 }
@@ -204,7 +215,7 @@ internal sealed class HostSessionRunner
                 return true;
 
             case ControlTypes.MouseButton:
-                if (GetSelectedDisplay() is { } buttonDisplay)
+                if (!_viewOnly && GetSelectedDisplay() is { } buttonDisplay)
                 {
                     var button = message.Button ?? MouseButtons.Left;
                     var down = message.Down ?? false;
@@ -216,19 +227,27 @@ internal sealed class HostSessionRunner
                 return true;
 
             case ControlTypes.MouseWheel:
-                var delta = Math.Clamp(message.Delta ?? 0, -1200, 1200);
-                SafeInput(() => _input.MouseWheel(delta));
+                if (!_viewOnly)
+                {
+                    var delta = Math.Clamp(message.Delta ?? 0, -1200, 1200);
+                    SafeInput(() => _input.MouseWheel(delta));
+                }
+
                 return true;
 
             case ControlTypes.Key:
-                var vk = message.Vk ?? 0;
-                var keyDown = message.Down ?? false;
-                var extended = message.Extended ?? false;
-                SafeInput(() => _input.Key(vk, keyDown, extended));
+                if (!_viewOnly)
+                {
+                    var vk = message.Vk ?? 0;
+                    var keyDown = message.Down ?? false;
+                    var extended = message.Extended ?? false;
+                    SafeInput(() => _input.Key(vk, keyDown, extended));
+                }
+
                 return true;
 
             case ControlTypes.Text:
-                if (!string.IsNullOrEmpty(message.Text) && message.Text.Length <= MaxTextInputChars)
+                if (!_viewOnly && !string.IsNullOrEmpty(message.Text) && message.Text.Length <= MaxTextInputChars)
                 {
                     SafeInput(() => _input.Text(message.Text));
                 }
@@ -236,6 +255,11 @@ internal sealed class HostSessionRunner
                 return true;
 
             case ControlTypes.ClipboardGet:
+                if (_viewOnly)
+                {
+                    return true;
+                }
+
                 string? current = null;
                 try
                 {
@@ -259,7 +283,11 @@ internal sealed class HostSessionRunner
                 return true;
 
             case ControlTypes.ClipboardSet:
-                ApplyClipboardFromController(message.Text ?? string.Empty);
+                if (!_viewOnly)
+                {
+                    ApplyClipboardFromController(message.Text ?? string.Empty);
+                }
+
                 return true;
 
             case ControlTypes.Ping:
@@ -306,6 +334,11 @@ internal sealed class HostSessionRunner
     /// </summary>
     public async Task<FileTransferResult> SendFileAsync(string localPath, IProgress<FileTransferProgress>? progress, CancellationToken cancellationToken)
     {
+        if (_viewOnly)
+        {
+            return FileTransferResult.Fail("File transfer is disabled in view-only sessions.");
+        }
+
         if (string.IsNullOrWhiteSpace(localPath))
         {
             return FileTransferResult.Fail("Choose a file to send.");
@@ -669,8 +702,9 @@ internal sealed class HostSessionRunner
             Platform = _platform,
             Version = _version,
             ProtocolVersion = SessionHandshake.ProtocolVersion,
-            SupportsClipboard = true,
-            SupportsFileTransfer = true,
+            ViewOnly = _viewOnly,
+            SupportsClipboard = !_viewOnly,
+            SupportsFileTransfer = !_viewOnly,
             Displays = _displays.ToList(),
         }, ct).ConfigureAwait(false);
         _infoSent.TrySetResult();
@@ -836,6 +870,11 @@ internal sealed class HostSessionRunner
 
     private async Task ClipboardLoopAsync(CancellationToken ct)
     {
+        if (_viewOnly)
+        {
+            return;
+        }
+
         try
         {
             try
@@ -920,6 +959,11 @@ internal sealed class HostSessionRunner
 
     private void ApplyClipboardFromController(string text)
     {
+        if (_viewOnly)
+        {
+            return;
+        }
+
         if (text.Length > MaxClipboardChars)
         {
             text = text[..MaxClipboardChars];
@@ -944,6 +988,12 @@ internal sealed class HostSessionRunner
     {
         if (!Guid.TryParse(message.TransferId, out var transferId) || transferId == Guid.Empty)
         {
+            return;
+        }
+
+        if (_viewOnly)
+        {
+            await SendFileErrorAsync(transferId, "File transfer is disabled in view-only sessions.", ct).ConfigureAwait(false);
             return;
         }
 

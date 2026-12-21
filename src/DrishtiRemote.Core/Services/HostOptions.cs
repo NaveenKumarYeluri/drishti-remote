@@ -70,7 +70,8 @@ public sealed record ActiveHostSession(
     string ControllerName,
     string AuthMode,
     TransportKind TransportKind,
-    DateTimeOffset ConnectedAtUtc)
+    DateTimeOffset ConnectedAtUtc,
+    bool ViewOnly = false)
 {
     public bool IsUnattended => AuthMode == ControlTypes.AuthPassword;
 
@@ -78,7 +79,9 @@ public sealed record ActiveHostSession(
 
     public string AuthLabel => IsUnattended ? "Unattended password" : "One-time code";
 
-    public string Subtitle => $"{TransportLabel} · {AuthLabel}";
+    public bool CanOfferFiles => !ViewOnly;
+
+    public string Subtitle => $"{TransportLabel} · {AuthLabel}{(ViewOnly ? " · View only" : string.Empty)}";
 }
 
 public sealed record HostStatus
@@ -113,6 +116,7 @@ public sealed class ConsentPrompt
         ControllerName = context.ControllerName;
         AuthMode = context.AuthMode;
         TransportKind = context.TransportKind;
+        ViewOnly = context.ViewOnly;
         ExpiresAtUtc = expiresAtUtc;
     }
 
@@ -121,6 +125,9 @@ public sealed class ConsentPrompt
     public string AuthMode { get; }
 
     public TransportKind TransportKind { get; }
+
+    /// <summary>True when the controller requested a view-only session (no input, clipboard, or file transfer).</summary>
+    public bool ViewOnly { get; }
 
     public DateTimeOffset ExpiresAtUtc { get; }
 

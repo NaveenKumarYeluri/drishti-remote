@@ -844,12 +844,12 @@ public sealed class HostService : IAsyncDisposable
         CancellationToken serviceToken)
     {
         var id = Guid.NewGuid();
-        var info = new ActiveHostSession(id, result.ControllerName, result.AuthMode, transport.Kind, DateTimeOffset.UtcNow);
+        var info = new ActiveHostSession(id, result.ControllerName, result.AuthMode, transport.Kind, DateTimeOffset.UtcNow, result.ViewOnly);
         var outcome = "completed";
         var started = DateTimeOffset.UtcNow;
         try
         {
-            var runner = new HostSessionRunner(session, options, _capture, _input, _clipboard);
+            var runner = new HostSessionRunner(session, options, _capture, _input, _clipboard, result.ViewOnly);
             _runners[id] = runner;
             _sessions[id] = info;
             _liveSessions[id] = session;
