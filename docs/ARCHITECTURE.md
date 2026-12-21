@@ -9,8 +9,8 @@ Drishti Remote is a .NET 11 remote-desktop application split into a reusable pro
 | `src/DrishtiRemote.Core` | `net11.0` | Protocol, cryptography, transports, relay client, LAN discovery, handshake, host/controller session services, bidirectional file transfer, settings/history persistence |
 | `src/DrishtiRemote.Platform.Windows` | `net11.0-windows` | GDI `BitBlt` screen capture with cursor + SkiaSharp JPEG encoding, `SendInput` mouse/keyboard/text injection, Win32 clipboard, Start with Windows registry helper, monitor enumeration |
 | `src/DrishtiRemote.Server` | `net11.0` | ASP.NET Core minimal API: WebSocket rendezvous and encrypted-frame forwarding, health/info endpoints, landing page |
-| `src/DrishtiRemote.App` | `net11.0-windows` | Avalonia 12 desktop UI (assembly name `DrishtiRemote`): views, view models, theme, composition |
-| `tests/DrishtiRemote.Tests` | `net11.0-windows` | xUnit tests: SRP/channel/codecs, relay server, LAN discovery, file transfer, host/controller integration with fake platform services, app `VirtualKeys` mapping |
+| `src/DrishtiRemote.App` | `net11.0-windows` | Avalonia 12 desktop UI (assembly name `DrishtiRemote`): views, view models, theme, composition, rotating logs |
+| `tests/DrishtiRemote.Tests` | `net11.0-windows` | xUnit tests: SRP/channel/codecs, relay server, LAN discovery, file transfer, host/controller integration with fake platform services, app `VirtualKeys` mapping, rotating log/export and Settings log status |
 
 `Core` depends on nothing in the repository. `Platform.Windows` and `Server` depend on `Core`. `App` depends on `Core` and `Platform.Windows`.
 
@@ -42,7 +42,7 @@ Drishti Remote is a .NET 11 remote-desktop application split into a reusable pro
 
 ## Host lifecycle
 
-1. `App.OnFrameworkInitializationCompleted` loads `SettingsStore` (`%APPDATA%\DrishtiRemote\settings.json`), creates the Windows capture/input/clipboard services, `HostService`, `MainWindowViewModel`, and `MainWindow`.
+1. `Program.Main` initializes `AppLog` (`%APPDATA%\DrishtiRemote\logs`) and logs startup/exit. `App.OnFrameworkInitializationCompleted` loads `SettingsStore` (`%APPDATA%\DrishtiRemote\settings.json`), creates the Windows capture/input/clipboard services, `HostService`, `MainWindowViewModel`, and `MainWindow`.
 2. When the window opens, `MainWindowViewModel.StartAsync` saves settings, applies the theme, builds `HostOptions.FromSettings`, and calls `HostService.StartAsync`.
 3. `HostService` runs:
    - a **direct TCP listener** on `DirectPort` (default `47821`, all interfaces),
@@ -114,3 +114,12 @@ The server keeps no database; restarting it drops registrations and active sessi
 - `MainWindow.axaml` uses a fixed sidebar and a `ContentControl` mapped to page controls with `DataTemplate`s. It owns the queued consent dialogs and opens viewer windows.
 - `SettingsViewModel` validates and writes settings, calls `StartupManager` for Windows startup (rolling back on failure), and calls `ApplySettingsAsync`. The view model restarts the host only when host-relevant options changed, re-applies the theme immediately, and refreshes dependent pages.
 - `ViewerWindow` attaches tunnel handlers for `KeyDown`, `KeyUp`, and `TextInput`, tracks held keys, releases all keys when the window is deactivated, maps mouse coordinates from the letterboxed image rect to 0..1, and toggles fullscreen with F11 / Esc. On Windows it requests `WDA_EXCLUDEFROMCAPTURE` display affinity so the viewer is not captured by a local host session (avoiding same-PC mirror recursion and keeping remote sessions private on a controller PC).
+
+## Logging and log export
+
+- `Program.Main` calls `AppLog.Initialize()` before starting Avalonia, logging the app version and registering an `UnhandledException` handler; startup failures and normal exit are also logged.
+- `RotatingLogWriter` (App `Services`) emits one sanitized line per entry: `[ISO-8601 UTC] [LEVEL] [Category] message [| ExceptionType: message]`. Control characters/newlines become spaces; level ≤ 5, category ≤ 32, message ≤ 2000, exception detail ≤ 500 characters. It rolls the active file at 512 KB, keeping at most 5 files (`drishti.log` + `drishti.1.log` … `drishti.4.log`), deleting the oldest. IO failures are swallowed so logging never breaks a session or the UI.
+- `AppLog` is a no-op until initialized (safe for tests and early startup), writes to `%APPDATA%\DrishtiRemote\logs`, and builds/exports a combined text report containing a header (export UTC timestamp, app version, file count) and each retained file.
+- `MainWindowViewModel` logs host lifecycle, consent request/decision, outgoing session establishment, history records, and settings/host errors. `SettingsViewModel` logs settings applied and security changes (unattended access toggle, device ID regeneration).
+- Privacy rule: operational metadata only — never passwords, one-time codes, SRP verifiers/ephemeral values, clipboard contents, screen contents, or file bytes.
+- Settings page **Diagnostics & logs** card shows the log folder path, offers **Export logs** (SaveFilePicker → `AppLog.Export`, status message reports the chosen file name) and **Open logs folder** (Explorer), with inline success/error status.

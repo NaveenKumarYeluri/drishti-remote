@@ -38,13 +38,13 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 - This PC: formatted device ID, rotating security code, copy/rotate, relay/direct/LAN chips, accept toggle, unattended status, active sessions with per-session Send file (multi-select queued sequentially, progress/completion notice), nearby LAN devices.
 - Connect: relay vs direct, code vs password, validation, saved devices, Enter to connect.
 - Sessions: history with direction, mode, auth, outcome, duration.
-- Settings: names, regenerate device ID, hosting toggles, relay URL + port validation, stream default sliders, theme, Start with Windows, unattended password set/remove.
+- Settings: names, regenerate device ID, hosting toggles, relay URL + port validation, stream default sliders, theme, Start with Windows, unattended password set/remove, Diagnostics & logs card (log folder, Export logs via save picker, Open logs folder).
 - Consent dialog with 60-second countdown and Deny default; incoming requests restore/foreground the main window and flash its taskbar button.
 - Viewer window: background JPEG decode with frame coalescing, live stats chip with connection quality (Excellent/Good/Fair/Poor from round-trip ping) that copies a plain-text session diagnostics report (also available from the ended/lost overlay), presets, display selection, clipboard sync, text/keyboard/mouse input, fullscreen, disconnect and ended overlays, Send file (multi-select or drag-and-drop, queued sequentially) with progress/completion toast and cancel, host file offer prompt with Receive/Decline and progress/completion toast, and Windows capture exclusion so the viewer does not appear in local captures.
 - About page with license and repository link.
 
 ### Tests and tooling
-- xUnit coverage (`net11.0-windows`, references App): SRP, OTP, SecureChannel, codecs, file transfer rules/chunks, TCP transport, handshake, relay server, relay client, LAN discovery, endpoint parsing, settings, app `VirtualKeys` mapping, app view models (`SettingsViewModel`, `ConnectViewModel`, `SessionsViewModel`), command state, connection quality/diagnostics formatting, and host/controller integration (including controller→host and host→controller file send/decline/cancel/busy/invalid offers) with fake platform services.
+- xUnit coverage (`net11.0-windows`, references App): SRP, OTP, SecureChannel, codecs, file transfer rules/chunks, TCP transport, handshake, relay server, relay client, LAN discovery, endpoint parsing, settings, app `VirtualKeys` mapping, app view models (`SettingsViewModel`, `ConnectViewModel`, `SessionsViewModel`), command state, connection quality/diagnostics formatting, rotating log writer (sanitization, rotation, unwritable directory, report/export, `AppLog` lifecycle) and Settings log status, and host/controller integration (including controller→host and host→controller file send/decline/cancel/busy/invalid offers) with fake platform services.
 - Resource-capped `scripts/build.ps1`.
 - GitHub Actions CI (Windows build + tests, server Docker image + health smoke test) and release workflow (app zip, server win/linux archives, GitHub release).
 
@@ -52,7 +52,7 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 
 1. **Interactive self-test matrix** on multiple Windows 10/11 machines and display scaling setups (100–200% DPI, multi-monitor, mixed monitors).
 2. **App-side automated tests**: `VirtualKeys` mapping and Settings/Connect/Sessions view-model behaviour are covered; add tests for the viewer presets/clipboard/file-queue state and main-window history flows.
-3. **UX polish**: clearer first-run guidance, connection quality indicator + copyable diagnostics (done), optional rotating log file export.
+3. **UX polish**: clearer first-run guidance, connection quality indicator + copyable diagnostics (done), rotating log files + export from Settings (done).
 4. **Hardening**: pin GitHub Actions by commit SHA, code-sign the Windows app, dependency review, fuzzing of parsers and relay server, and an external security audit.
 5. **Networking**: UDP hole punching for direct P2P across NATs, relay fallback ordering, IPv6 support, configurable relay URL per saved device, HTTP proxy support.
 6. **Windows service / unattended mode**: run without an interactive desktop session (session 0 capture limitations), auto-start as a service, UAC elevation support.

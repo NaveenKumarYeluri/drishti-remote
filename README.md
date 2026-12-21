@@ -22,7 +22,7 @@
   - Counter-based AES-GCM nonces; a mismatched or tampered frame terminates the session.
 - **Modern viewer** — live stream presets (Balanced, High quality, Text & office, Low bandwidth), resolution/FPS/ping stats, clipboard text sync, remote notice toasts, connection-lost overlay, F11 fullscreen.
 - **File transfer (both directions)** — send files between controller and host over the encrypted session (2 GB limit, 64 KB chunks, progress shown in the viewer). The receiving PC saves files in `Downloads\DrishtiRemote` with a sanitized, collision-free name; partial files are deleted if the transfer is cancelled or the session ends. Files sent by the host prompt the viewer with Receive/Decline first; the host's This PC page adds a **Send file** button per active session.
-- **Desktop app** — dark/light/system Fluent theme, sidebar navigation (This PC, Connect, Sessions, Settings, About), saved recent devices, session history, Start with Windows option.
+- **Desktop app** — dark/light/system Fluent theme, sidebar navigation (This PC, Connect, Sessions, Settings, About), saved recent devices, session history, Start with Windows option, privacy-safe rotating logs with export and open-folder actions in **Settings → Diagnostics & logs** (up to 5 files × 512 KB; never logs passwords, codes, clipboard text, or screen contents).
 - **Open source** — licensed under **AGPL-3.0-or-later**.
 
 ## How connections work
@@ -124,7 +124,7 @@ src/
   DrishtiRemote.Server/            ASP.NET Core relay/rendezvous server (WebSockets)
   DrishtiRemote.App/               Avalonia 12 desktop UI (net11.0-windows, AssemblyName DrishtiRemote)
 tests/
-  DrishtiRemote.Tests/             xUnit v3 tests: crypto, protocol, relay server, host/controller integration
+  DrishtiRemote.Tests/             xUnit v3 tests: crypto, protocol, relay server, host/controller integration, app view models/logs
 docs/                              Architecture, protocol, self-hosting, security, roadmap, contributing
 assets/branding/                   Canonical app/relay icon (SVG, multi-size ICO, 256px PNG)
 scripts/build.ps1                  Resource-capped local build helper
