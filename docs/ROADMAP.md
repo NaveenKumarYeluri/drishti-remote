@@ -10,6 +10,7 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 - One-time codes (40 bits, 5-minute rotation + rotate after use).
 - Control message DTO/serializer, video frame codec, session packet codec.
 - Host and controller handshakes with mutual proofs, approval flow, and user-facing errors.
+- View-only session negotiation (`hello.viewOnly`, `accepted.viewOnly`, `session_info.viewOnly`) with host-side enforcement and controller-side defense-in-depth.
 - Direct TCP transport with length-prefixed text/binary framing.
 - WebSocket relay client and relay session transport.
 
@@ -32,19 +33,20 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 - Persistent settings, saved devices, history, stored unattended verifier.
 - Controller→host file transfer: encrypted 64 KiB chunks (`PacketKind.FileChunk`), 2 GiB cap, sanitized unique filenames in `Downloads\DrishtiRemote`, cancellation/cleanup, host-size verification.
 - Host→controller file transfer: `host_file_start/complete/cancel` + `host_file_accept/reject/done/error`, viewer Receive/Decline prompt (60 s timeout), encrypted 64 KiB chunks, 2 GiB cap, sanitized unique filenames, cancellation/cleanup, controller-size verification.
+- View-only sessions: `ConsentPrompt.ViewOnly` and `ActiveHostSession.ViewOnly`/`CanOfferFiles`, host ignores input/clipboard/file messages and rejects `file_start`/`SendFileAsync`, controller blocks typed input/clipboard/file helpers and rejects host file offers.
 
 ### Avalonia desktop app
 - Fluent theme with custom dark/light palettes, sidebar shell, five pages.
-- This PC: formatted device ID, rotating security code, copy/rotate, relay/direct/LAN chips, accept toggle, unattended status, active sessions with per-session Send file (multi-select queued sequentially, progress/completion notice), nearby LAN devices.
-- Connect: relay vs direct, code vs password, validation, saved devices, Enter to connect.
+- This PC: formatted device ID, rotating security code, copy/rotate, relay/direct/LAN chips, accept toggle, unattended status, active sessions (view-only sessions are labeled and hide Send file) with per-session Send file (multi-select queued sequentially, progress/completion notice), nearby LAN devices.
+- Connect: relay vs direct, code vs password, View only toggle, validation, saved devices, Enter to connect.
 - Sessions: history with direction, mode, auth, outcome, duration.
 - Settings: names, regenerate device ID, hosting toggles, relay URL + port validation, stream default sliders, theme, Start with Windows, unattended password set/remove, Diagnostics & logs card (log folder, Export logs via save picker, Open logs folder).
-- Consent dialog with 60-second countdown and Deny default; incoming requests restore/foreground the main window and flash its taskbar button.
-- Viewer window: background JPEG decode with frame coalescing, live stats chip with connection quality (Excellent/Good/Fair/Poor from round-trip ping) that copies a plain-text session diagnostics report (also available from the ended/lost overlay), presets, display selection, clipboard sync, text/keyboard/mouse input, fullscreen, disconnect and ended overlays, Send file (multi-select or drag-and-drop, queued sequentially) with progress/completion toast and cancel, host file offer prompt with Receive/Decline and progress/completion toast, and Windows capture exclusion so the viewer does not appear in local captures.
+- Consent dialog with 60-second countdown and Deny default; view-only requests are labeled in the title, subtitle, and explanation; incoming requests restore/foreground the main window and flash its taskbar button.
+- Viewer window: background JPEG decode with frame coalescing, live stats chip with connection quality (Excellent/Good/Fair/Poor from round-trip ping) that copies a plain-text session diagnostics report (also available from the ended/lost overlay), presets, display selection, clipboard sync, text/keyboard/mouse input, fullscreen, disconnect and ended overlays, Send file (multi-select or drag-and-drop, queued sequentially) with progress/completion toast and cancel, host file offer prompt with Receive/Decline and progress/completion toast, and Windows capture exclusion so the viewer does not appear in local captures. In view-only sessions the viewer shows a VIEW ONLY badge and suppresses input, clipboard sync, file offers, and Send file while keeping stream controls, fullscreen, and Disconnect.
 - About page with license and repository link.
 
 ### Tests and tooling
-- xUnit coverage (`net11.0-windows`, references App): SRP, OTP, SecureChannel, codecs, file transfer rules/chunks, TCP transport, handshake, relay server, relay client, LAN discovery, endpoint parsing, settings, app `VirtualKeys` mapping, app view models (`SettingsViewModel`, `ConnectViewModel`, `SessionsViewModel`), command state, connection quality/diagnostics formatting, rotating log writer (sanitization, rotation, unwritable directory, report/export, `AppLog` lifecycle) and Settings log status, and host/controller integration (including controller→host and host→controller file send/decline/cancel/busy/invalid offers) with fake platform services.
+- xUnit coverage (`net11.0-windows`, references App): SRP, OTP, SecureChannel, codecs, file transfer rules/chunks, TCP transport, handshake (including view-only negotiation), relay server, relay client, LAN discovery, endpoint parsing, settings, app `VirtualKeys` mapping, app view models (`SettingsViewModel`, `ConnectViewModel`, `SessionsViewModel`), command state, connection quality/diagnostics formatting, rotating log writer (sanitization, rotation, unwritable directory, report/export, `AppLog` lifecycle) and Settings log status, view-only handshake/connect/active-session UI tests, and host/controller integration (including controller→host and host→controller file send/decline/cancel/busy/invalid offers and view-only host/controller enforcement with a legacy-host fallback) with fake platform services.
 - Resource-capped `scripts/build.ps1`.
 - GitHub Actions CI (Windows build + tests, server Docker image + health smoke test) and release workflow (app zip, server win/linux archives, GitHub release).
 
@@ -66,7 +68,7 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 - Address book and groups, custom device names for saved devices.
 - H.264/AV1/hardware encoding and WebRTC transport.
 - Clipboard image/file support (currently text only).
-- Multiple simultaneous viewers on one host (view-only mode), controller-to-controller sessions.
+- Multiple simultaneous viewers on one host, controller-to-controller sessions.
 - Custom themes and localization.
 - SPAKE2/Noise upgrade path and post-quantum key exchange exploration.
 

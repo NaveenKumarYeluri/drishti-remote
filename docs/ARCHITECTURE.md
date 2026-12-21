@@ -6,11 +6,11 @@ Drishti Remote is a .NET 11 remote-desktop application split into a reusable pro
 
 | Project | Target | Responsibility |
 |---|---|---|
-| `src/DrishtiRemote.Core` | `net11.0` | Protocol, cryptography, transports, relay client, LAN discovery, handshake, host/controller session services, bidirectional file transfer, settings/history persistence |
+| `src/DrishtiRemote.Core` | `net11.0` | Protocol, cryptography, transports, relay client, LAN discovery, handshake, host/controller session services, bidirectional file transfer, view-only session enforcement, settings/history persistence |
 | `src/DrishtiRemote.Platform.Windows` | `net11.0-windows` | GDI `BitBlt` screen capture with cursor + SkiaSharp JPEG encoding, `SendInput` mouse/keyboard/text injection, Win32 clipboard, Start with Windows registry helper, monitor enumeration |
 | `src/DrishtiRemote.Server` | `net11.0` | ASP.NET Core minimal API: WebSocket rendezvous and encrypted-frame forwarding, health/info endpoints, landing page |
 | `src/DrishtiRemote.App` | `net11.0-windows` | Avalonia 12 desktop UI (assembly name `DrishtiRemote`): views, view models, theme, composition, rotating logs |
-| `tests/DrishtiRemote.Tests` | `net11.0-windows` | xUnit tests: SRP/channel/codecs, relay server, LAN discovery, file transfer, host/controller integration with fake platform services, app `VirtualKeys` mapping, rotating log/export and Settings log status |
+| `tests/DrishtiRemote.Tests` | `net11.0-windows` | xUnit tests: SRP/channel/codecs, relay server, LAN discovery, file transfer, view-only negotiation/enforcement, host/controller integration with fake platform services, app `VirtualKeys` mapping, view-model/command state, rotating log/export and Settings log status |
 
 `Core` depends on nothing in the repository. `Platform.Windows` and `Server` depend on `Core`. `App` depends on `Core` and `Platform.Windows`.
 
@@ -50,22 +50,23 @@ Drishti Remote is a .NET 11 remote-desktop application split into a reusable pro
    - a **relay loop** (`RelayClient` → `ws://…/ws/host`) with exponential backoff while enabled.
 4. A 5-minute timer rotates the attended one-time code and raises `StateChanged`. The code also rotates after each successful attended session.
 5. Each accepted direct connection or relay `incoming` offer starts a host session task:
-   - `HostService` creates a `ConsentPrompt` for attended requests and raises `ConsentRequested`; the UI restores/foregrounds the main window, flashes its taskbar button, and shows a queued modal `ConsentDialog` with a 60-second countdown. The prompt's `Decision` task completes on Allow/Deny, dialog close (Deny), timeout (Deny), or host stop.
-   - `SessionHandshake.AcceptAsHostAsync` runs SRP, verifies the controller proof, waits for approval, then sends encrypted `accepted`.
-   - `HostSessionRunner` waits for encrypted `hello`, sends `session_info`, and only then starts the video pump and command loop.
+   - `HostService` creates a `ConsentPrompt` for attended requests (with `ViewOnly` copied from the controller's `hello`) and raises `ConsentRequested`; the UI restores/foregrounds the main window, flashes its taskbar button, and shows a queued modal `ConsentDialog` with a 60-second countdown. The dialog title, subtitle, and explanation state when the request is view only. The prompt's `Decision` task completes on Allow/Deny, dialog close (Deny), timeout (Deny), or host stop.
+   - `SessionHandshake.AcceptAsHostAsync` runs SRP, verifies the controller proof, waits for approval (recording `ViewOnly` on the handshake result for both attended and unattended paths), then sends encrypted `accepted { viewOnly }`.
+   - `HostService` creates `ActiveHostSession` (exposing `ViewOnly` and `CanOfferFiles = !ViewOnly`; the Home page subtitle appends "· View only" and per-session Send file is hidden) and `HostSessionRunner` with the view-only flag. The runner waits for encrypted `hello`, sends `session_info` advertising `viewOnly`, `supportsClipboard = false`, and `supportsFileTransfer = false` for view-only, and only then starts the video pump and command loop.
    - The session records history on exit (`completed`, `rejected`, `approval_timeout`, `auth_failed`, `connection_lost`, …) via `HistoryRecorded`.
 
 Host status (`HostStatus`) exposes relay state/message, direct listener state/error, LAN state, active sessions, discovered LAN devices, device ID, and current code for the Home page.
 
 ## Controller lifecycle
 
-1. `ConnectViewModel` validates input, builds a `ControllerConnectRequest` (mode, target, auth mode, secret, controller name, relay URL, direct port) and creates a `ControllerService`.
+1. `ConnectViewModel` validates input, builds a `ControllerConnectRequest` (mode, target, auth mode, secret, controller name, view-only flag, relay URL, direct port) and creates a `ControllerService`.
 2. `ControllerService.ConnectAsync`:
-   - **Direct:** parses `host[:port]` with `EndpointParser`, opens `TcpTransport.ConnectAsync(host, port)`, then runs `SessionHandshake.ConnectAsControllerAsync`.
+   - **Direct:** parses `host[:port]` with `EndpointParser`, opens `TcpTransport.ConnectAsync(host, port)`, then runs `SessionHandshake.ConnectAsControllerAsync(..., viewOnly: request.ViewOnly)`.
    - **Relay:** opens a controller WebSocket to `/ws/control`, sends `connect { targetId, requestId, controllerName }`, waits for `session_created` (or `connect_failed` with a code such as `offline`, `host_busy`, `rate_limited`), then wraps the WebSocket in a `RelaySessionTransport` whose text frames ride inside base64 `relay` JSON messages and binary frames are prefixed with the 16-byte session GUID.
    - After `accepted`, sends encrypted `hello`, then waits for `session_info` while buffering any video frames that arrive early.
+   - Computes `ViewOnly = request.ViewOnly || handshake.ViewOnly || sessionInfo.ViewOnly == true` and exposes `IsViewOnly` for local enforcement.
 3. On success, `MainWindowViewModel` creates a `ViewerViewModel`, opens a non-modal `ViewerWindow`, saves the target to `SavedDevices`, and returns. On failure the controller is disposed and the error message is shown inline.
-4. `ViewerViewModel` decodes JPEG frames on a background worker, displays stats, runs ping and clipboard timers, and forwards input. The toolbar "Send file" button opens a file picker and streams the chosen file through `ControllerService.SendFileAsync`, showing progress and the result in the viewer notice toast. Outgoing history is recorded once when the session ends or the viewer closes.
+4. `ViewerViewModel` decodes JPEG frames on a background worker, displays stats, runs ping and clipboard timers, and forwards input. For view-only sessions it suppresses input, clipboard polling, host-file offers, and file sending, and shows view-only wording in the title/subtitle; `ViewerWindow` blocks remote input while keeping fullscreen and Disconnect working. The toolbar "Send file" button opens a file picker and streams the chosen file through `ControllerService.SendFileAsync`, showing progress and the result in the viewer notice toast. Outgoing history is recorded once when the session ends or the viewer closes.
 
 ## Session pump
 
@@ -75,6 +76,7 @@ Host status (`HostStatus`) exposes relay state/message, direct listener state/er
 - **Ping:** controllers send `ping { id }` every 2 seconds; the host replies `pong { id, hostTimeMs }` to display round-trip latency.
 - **File transfer (controller → host):** `file_start { transferId, fileName, fileSize }` offers one file (≤ 2 GiB); the host sanitizes the name, allocates a collision-free file in its receive folder (default `Downloads\DrishtiRemote`), and replies `file_accept`. The controller then sends `FileChunk` packets (64 KiB) in exact offset order and `file_complete`; the host verifies the byte count, closes the file, and replies `file_done`. `file_error` or `file_cancel` aborts and deletes the unfinished file; session teardown does the same. The controller reports progress via `IProgress<FileTransferProgress>`.
 - **File transfer (host → controller):** the host's This PC page opens a picker per active session and streams chosen files sequentially via `HostService.SendFileAsync(sessionId, …)`. Each file starts with `host_file_start`; `ControllerService` validates the offer, raises `HostFileOffered`, and waits for the viewer's Receive/Decline decision (60-second timeout). On accept the controller allocates a collision-free file in its receive folder and replies `host_file_accept`; the host sends `FileChunk` packets and `host_file_complete`, and the controller verifies offset order and size, closes the file, and replies `host_file_done` (or `host_file_error`/`host_file_cancel` with partial-file cleanup). Only one transfer per direction is active at a time.
+- **View-only sessions:** when negotiated, `HostSessionRunner` ignores mouse/button/wheel/key/text controls, clipboard get/set controls, binary clipboard packets, and file chunks; it skips clipboard polling, rejects `file_start` with `file_error`, and refuses `SendFileAsync` with "File transfer is disabled in view-only sessions." Video, `set_stream`, `select_display`, and ping/pong still work. `ControllerService` independently blocks its typed input/clipboard/file helpers, ignores incoming clipboard/file packets, and rejects host file offers. The host UI labels view-only requests in the consent dialog and request log, marks view-only active sessions, and hides per-session Send file; the viewer displays a `VIEW ONLY` badge and suppresses input and file transfer.
 - **Shutdown:** `disconnect`, socket close, or a security error aborts the receive/send pumps, disposes the channel, removes the session, and raises UI events.
 
 ## Threading model
@@ -102,6 +104,7 @@ The server keeps no database; restarting it drops registrations and active sessi
 - Pre-handshake text frames travel in plaintext and contain only public SRP values and a controller display name. They never contain the secret.
 - Attended codes are 40-bit one-time values valid for at most 5 minutes (and single successful use). Unattended mode stores only `salt` + SRP verifier; the password is not persisted.
 - Host approval is required by default and Deny is the default action and focus.
+- View-only sessions are enforced on the host for the whole session (input, clipboard, and file transfer are ignored or rejected even if a modified controller sends them) and locally on the controller as a safeguard against older hosts. The consent dialog clearly marks view-only requests so the host user knows the difference.
 - Direct TCP is unauthenticated at the network layer but the SRP handshake authenticates the session before any screen data leaves the host.
 
 ## Platform abstractions and future targets
@@ -113,7 +116,7 @@ The server keeps no database; restarting it drops registrations and active sessi
 - `App.axaml` sets Fluent theme + `Styles/Theme.axaml`; `ViewModels/MainWindowViewModel` composes `HomeViewModel`, `ConnectViewModel`, `SessionsViewModel`, `SettingsViewModel`, and `AboutViewModel`.
 - `MainWindow.axaml` uses a fixed sidebar and a `ContentControl` mapped to page controls with `DataTemplate`s. It owns the queued consent dialogs and opens viewer windows.
 - `SettingsViewModel` validates and writes settings, calls `StartupManager` for Windows startup (rolling back on failure), and calls `ApplySettingsAsync`. The view model restarts the host only when host-relevant options changed, re-applies the theme immediately, and refreshes dependent pages.
-- `ViewerWindow` attaches tunnel handlers for `KeyDown`, `KeyUp`, and `TextInput`, tracks held keys, releases all keys when the window is deactivated, maps mouse coordinates from the letterboxed image rect to 0..1, and toggles fullscreen with F11 / Esc. On Windows it requests `WDA_EXCLUDEFROMCAPTURE` display affinity so the viewer is not captured by a local host session (avoiding same-PC mirror recursion and keeping remote sessions private on a controller PC).
+- `ViewerWindow` attaches tunnel handlers for `KeyDown`, `KeyUp`, and `TextInput`, tracks held keys, releases all keys when the window is deactivated, maps mouse coordinates from the letterboxed image rect to 0..1, and toggles fullscreen with F11 / Esc. In view-only sessions it ignores remote input events (while keeping F11/Esc fullscreen and the Disconnect action) and shows a `VIEW ONLY` warning chip over the video surface. On Windows it requests `WDA_EXCLUDEFROMCAPTURE` display affinity so the viewer is not captured by a local host session (avoiding same-PC mirror recursion and keeping remote sessions private on a controller PC).
 
 ## Logging and log export
 

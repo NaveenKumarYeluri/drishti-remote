@@ -29,6 +29,7 @@ Only the latest release and `main` are supported with security fixes during the 
 - **Code reuse after a session.** The one-time code rotates every 5 minutes and after each successful attended session.
 - **File transfer path traversal or overwrite (both directions).** Received names are reduced to a sanitized base file name, saved only inside the receiver's folder, and never overwrite existing files (unique suffixes are appended). Size is capped at 2 GiB, offsets are strictly sequential, and partial files are deleted on failure. Host→controller transfers additionally require an explicit Receive decision in the viewer (auto-declined after 60 seconds).
 - **Casual screen capture of an active viewer by another local process.** The viewer window requests Windows display-affinity `WDA_EXCLUDEFROMCAPTURE`, so supported screen-capture tools (including a Drishti host on the same PC) omit it. This is best-effort and not a defense against a compromised endpoint or kernel-level capture.
+- **Accidental or unwanted control in a view-only session.** When the controller requests `viewOnly`, the host carries the flag through the SRP handshake and `accepted`/`session_info` messages, and the host session ignores mouse/keyboard/text controls, clipboard controls and packets, and file-transfer requests even if a modified controller sends them. The controller independently disables input, clipboard sync, incoming host-file offers, and file sending locally, so an older host that ignores the request still cannot receive input from the viewer. The consent dialog marks view-only requests and the viewer shows a `VIEW ONLY` badge.
 - **Wrong-host / man-in-the-middle during the handshake.** SRP mutual proofs (M1/M2) authenticate both sides; the controller verifies the host's M2 before trusting the session.
 
 ### Not protected against
@@ -38,6 +39,7 @@ Only the latest release and `main` are supported with security fixes during the 
 - **Denial of service.** The relay has basic rate limits and size caps, but is not hardened against volumetric attacks. Put it behind a provider with DDoS protection if exposed publicly.
 - **Traffic analysis.** The relay and network observers can see connection metadata (device IDs, timing, sizes), even though content is encrypted. Use `wss://` to protect metadata in transit.
 - **Weak unattended passwords.** SRP slows online guessing but a weak password can still be brute-forced. Use a long, unique password and enable unattended access only when necessary.
+- **View-only mode as a security boundary against the host.** View-only restricts what the controller can do to the host; it does not hide the host's screen from the viewer or prevent the host user from granting a full-control session to someone else. Hosts older than the view-only feature ignore the flag, which is why the controller also enforces view-only locally.
 - **UAC / secure desktop interaction.** Windows blocks input injection into UAC prompts and some secure desktops; elevation flows are not supported yet.
 - **Compromised dependencies or build pipeline.** The project builds from public sources in GitHub Actions, but supply-chain hardening (pinned actions by SHA, reproducible builds, code signing) is not complete.
 
@@ -58,7 +60,8 @@ The handshake is identical for direct and relayed sessions. Pre-handshake text f
 
 - Keep Windows and Drishti Remote updated.
 - Use the relay only over `wss://` outside your LAN.
-- Require approval for attended sessions and review the controller name and route before allowing.
+- Require approval for attended sessions and review the controller name, route, and view-only label before allowing.
+- Use **View only** on the Connect page when you only need to look at a remote screen; check that the host's consent dialog says view only before approving.
 - Enable unattended access only on machines you physically control, with a long unique password, disk encryption, and automatic lock.
 - Restrict who can reach the relay port (firewall, VPN, or TLS reverse proxy).
 - Review **Sessions** history for unexpected incoming connections.

@@ -73,11 +73,12 @@ The same handshake runs over direct TCP and relayed sessions. `I` is the SRP ide
 ### 1. Controller → host: `hello`
 
 ```json
-{ "t": "hello", "v": 1, "auth": "code", "name": "Controller name" }
+{ "t": "hello", "v": 1, "auth": "code", "name": "Controller name", "viewOnly": false }
 ```
 
 - `auth` is `"code"` (attended) or `"password"` (unattended).
 - `name` is trimmed to 64 characters; empty becomes `"Controller"`.
+- `viewOnly` is optional (default `false`). When `true`, the host requests a view-only session: no remote input, clipboard sync, or file transfer for the whole session. Older hosts ignore the unknown field.
 
 ### 2. Host → controller: `challenge`
 
@@ -124,6 +125,16 @@ The controller verifies M2. Both sides derive session keys and immediately switc
 - Directional AES-256 keys: `HKDF-SHA256(ikm=K, info="drishti/c2h/v1")` (controller→host) and `info="drishti/h2c/v1"` (host→controller).
 
 The one-time code is 8 characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (40 bits), displayed as `XXXX-XXXX`, rotated every 5 minutes and after each successful attended session.
+
+### View-only negotiation and enforcement
+
+View-only is negotiated inside the authenticated handshake and then enforced by both endpoints:
+
+1. The controller sends `hello { ..., "viewOnly": true }`. The host records it as `AuthContext.ViewOnly`, shows it in the attended consent prompt (title/subtitle/explanation change and the request log appends `(view only)`), and carries it on unattended auto-accept as well.
+2. After approval the host sends encrypted `accepted { viewOnly: true }` and `session_info { viewOnly: true, supportsClipboard: false, supportsFileTransfer: false, ... }`. Both handshake result types expose the negotiated `ViewOnly` flag.
+3. The host's session pump treats the session as read-only: `mouse_*`, `key`, `text`, `clipboard_get`, `clipboard_set`, and binary clipboard packets are ignored, no clipboard polling runs, `file_start` is answered with `file_error` ("File transfer is disabled in view-only sessions."), and `HostService.SendFileAsync` is rejected. `set_stream`, `select_display`, and `ping`/`pong` remain available so the viewer can still watch comfortably.
+4. The controller applies a local safeguard as well: `ControllerService` computes view-only as `request.ViewOnly || handshake.ViewOnly || sessionInfo.ViewOnly`, forces `supportsClipboard`/`supportsFileTransfer` off, makes typed input/clipboard/file helpers return `false` or a failure result, ignores incoming clipboard packets and `FileChunk` packets, and rejects host `host_file_start` offers with `host_file_error`. This keeps the viewer safe even when talking to an older host that does not understand `viewOnly`.
+5. The app UI reflects view-only everywhere: the Connect page has a **View only** toggle, the host's consent dialog and active-session list label view-only sessions (hiding per-session **Send file**), and the viewer shows a `VIEW ONLY` badge, suppresses pointer/keyboard/text input, and hides **Send file** while keeping stream controls, fullscreen (F11/Esc), and Disconnect.
 
 ## Secure session packets
 

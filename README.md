@@ -11,17 +11,19 @@
 ## Features
 
 - **Remote screen viewing and control** — mouse, wheel, keyboard shortcuts, Unicode text, multi-monitor selection, fullscreen viewer.
+- **View-only sessions** — turn on **View only** on the Connect page to watch the remote screen without mouse/keyboard control, clipboard sync, or file transfer. The host ignores input and file requests for that session, the consent dialog says the request is view only, and the viewer shows a `VIEW ONLY` badge.
 - **Hybrid connectivity**
   - **LAN discovery** — nearby Drishti Remote PCs appear automatically on the This PC page.
   - **Direct TCP** — connect straight to a host (`host` or `host:port`) with no server involved.
   - **Self-hosted relay** — connect across networks using a 9-digit device ID through your own lightweight relay/rendezvous server. The server forwards encrypted packets and never sees your screen, input, code, or password.
 - **Security**
   - End-to-end encryption using **SRP-6a** (PAKE) to derive **AES-256-GCM** directional session keys. The relay cannot read or modify session content.
-  - **Attended sessions** use a rotating 8-character one-time code (every 5 minutes and after each session) plus explicit host approval with a 60-second countdown. Deny is the default, and incoming requests bring the app forward and flash the taskbar button.
+  - **Attended sessions** use a rotating 8-character one-time code (every 5 minutes and after each session) plus explicit host approval with a 60-second countdown. Deny is the default, and incoming requests bring the app forward and flash the taskbar button. **View-only** requests are labeled in the consent dialog.
+  - **View-only enforcement** is applied by the host for the whole session (input, clipboard sync, and file transfer are ignored or rejected) and again locally by the controller, so an older host that ignores the request still cannot receive input from the viewer.
   - **Unattended access** is opt-in and stores only a salted SRP verifier — never the plaintext password.
   - Counter-based AES-GCM nonces; a mismatched or tampered frame terminates the session.
 - **Modern viewer** — live stream presets (Balanced, High quality, Text & office, Low bandwidth), resolution/FPS/ping stats, clipboard text sync, remote notice toasts, connection-lost overlay, F11 fullscreen.
-- **File transfer (both directions)** — send files between controller and host over the encrypted session (2 GB limit, 64 KB chunks, progress shown in the viewer). The receiving PC saves files in `Downloads\DrishtiRemote` with a sanitized, collision-free name; partial files are deleted if the transfer is cancelled or the session ends. Files sent by the host prompt the viewer with Receive/Decline first; the host's This PC page adds a **Send file** button per active session.
+- **File transfer (both directions)** — send files between controller and host over the encrypted session (2 GB limit, 64 KB chunks, progress shown in the viewer). The receiving PC saves files in `Downloads\DrishtiRemote` with a sanitized, collision-free name; partial files are deleted if the transfer is cancelled or the session ends. Files sent by the host prompt the viewer with Receive/Decline first; the host's This PC page adds a **Send file** button per active session. File transfer is disabled in view-only sessions.
 - **Desktop app** — dark/light/system Fluent theme, sidebar navigation (This PC, Connect, Sessions, Settings, About), saved recent devices, session history, Start with Windows option, privacy-safe rotating logs with export and open-folder actions in **Settings → Diagnostics & logs** (up to 5 files × 512 KB; never logs passwords, codes, clipboard text, or screen contents).
 - **Open source** — licensed under **AGPL-3.0-or-later**.
 
@@ -42,8 +44,8 @@ Requirements: Windows 10 or 11 (x64).
 1. Download the latest `DrishtiRemote-win-x64.zip` from the [releases page](https://github.com/NaveenKumarYeluri/drishti-remote/releases) and extract it. The relay server binaries (`DrishtiRelay-win-x64.zip`, `DrishtiRelay-linux-x64.tar.gz`) are attached to the same release.
 2. Run `DrishtiRemote.exe` on both PCs.
 3. **On the PC you want to control (host):** open Drishti Remote and look at **This PC**. Share the 9-digit **Device ID** and the current **Security code**. Turn on the relay (or use direct/LAN) as appropriate.
-4. **On the PC you are connecting from:** open **Connect**, choose **Internet · Device ID** (or **Local network · Direct**), enter the target and the one-time code, and select **Connect**.
-5. **On the host:** review the connection request showing the controller's name, authentication type, and connection route, then select **Allow** (or **Deny**). Nothing is shared until you allow it.
+4. **On the PC you are connecting from:** open **Connect**, choose **Internet · Device ID** (or **Local network · Direct**), enter the target and the one-time code, optionally turn on **View only** to watch without controlling, and select **Connect**.
+5. **On the host:** review the connection request showing the controller's name, authentication type, connection route, and whether it is view only, then select **Allow** (or **Deny**). Nothing is shared until you allow it.
 6. The viewer window opens. Use the toolbar to change stream quality, switch monitors, toggle fullscreen, or disconnect.
 
 To allow connections without anyone at the host, enable **Unattended access** in **Settings** and set a password of at least 8 characters. Controllers then choose **Unattended password** instead of **One-time code**.
