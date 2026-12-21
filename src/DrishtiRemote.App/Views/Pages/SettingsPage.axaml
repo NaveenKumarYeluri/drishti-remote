@@ -179,6 +179,30 @@
         </StackPanel>
       </Border>
 
+      <!-- Diagnostics & logs -->
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <StackPanel Spacing="2">
+            <TextBlock Text="Diagnostics &amp; logs" Classes="h2" />
+            <TextBlock Text="Connection events and errors are written to a rotating log (up to 5 files, 512 KB each). Passwords, one-time codes, clipboard text, and screen contents are never written." Classes="caption" />
+          </StackPanel>
+          <Border Classes="subtle">
+            <StackPanel Spacing="4">
+              <TextBlock Text="LOG FOLDER" Classes="label" />
+              <TextBlock Text="{Binding LogDirectory}" Classes="caption mono" TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Classes="secondary" Content="Export logs" Click="OnExportLogsClick"
+                    ToolTip.Tip="Save a text report of the retained logs to share for troubleshooting" />
+            <Button Classes="secondary" Content="Open logs folder" Click="OnOpenLogsFolderClick" />
+          </StackPanel>
+          <TextBlock Text="{Binding LogStatusMessage}" Classes="statusText"
+                     Classes.success="{Binding IsLogStatusSuccess}" Classes.error="{Binding IsLogStatusError}"
+                     IsVisible="{Binding HasLogStatus}" />
+        </StackPanel>
+      </Border>
+
       <!-- Save -->
       <Border Classes="card">
         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16">

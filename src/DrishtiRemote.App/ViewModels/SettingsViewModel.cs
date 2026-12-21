@@ -1,3 +1,4 @@
+using DrishtiRemote.App.Services;
 using DrishtiRemote.Core.Net;
 using DrishtiRemote.Core.Storage;
 using DrishtiRemote.Platform.Windows;
@@ -33,6 +34,9 @@ public sealed class SettingsViewModel : ObservableObject
     private string _statusMessage = string.Empty;
     private bool _isStatusSuccess;
     private bool _isStatusError;
+    private string _logStatusMessage = string.Empty;
+    private bool _isLogStatusSuccess;
+    private bool _isLogStatusError;
 
     public SettingsViewModel(Func<AppSettings> getSettings, Func<Task> applyAsync, Action saveOnly)
     {
@@ -40,10 +44,34 @@ public sealed class SettingsViewModel : ObservableObject
         _applyAsync = applyAsync;
         _saveOnly = saveOnly;
 
-        SaveCommand = new AsyncRelayCommand(SaveAsync, onError: ex => SetStatus($"Could not save settings: {ex.Message}", error: true));
-        SetPasswordCommand = new AsyncRelayCommand(SetPasswordAsync, onError: ex => SetStatus($"Could not update unattended access: {ex.Message}", error: true));
-        RemovePasswordCommand = new AsyncRelayCommand(RemovePasswordAsync, onError: ex => SetStatus($"Could not disable unattended access: {ex.Message}", error: true));
-        RegenerateDeviceIdCommand = new AsyncRelayCommand(RegenerateDeviceIdAsync, onError: ex => SetStatus($"Could not generate a new ID: {ex.Message}", error: true));
+        SaveCommand = new AsyncRelayCommand(
+            SaveAsync,
+            onError: ex =>
+            {
+                AppLog.Error("Settings", "Could not save settings", ex);
+                SetStatus($"Could not save settings: {ex.Message}", error: true);
+            });
+        SetPasswordCommand = new AsyncRelayCommand(
+            SetPasswordAsync,
+            onError: ex =>
+            {
+                AppLog.Error("Security", "Could not update unattended access", ex);
+                SetStatus($"Could not update unattended access: {ex.Message}", error: true);
+            });
+        RemovePasswordCommand = new AsyncRelayCommand(
+            RemovePasswordAsync,
+            onError: ex =>
+            {
+                AppLog.Error("Security", "Could not disable unattended access", ex);
+                SetStatus($"Could not disable unattended access: {ex.Message}", error: true);
+            });
+        RegenerateDeviceIdCommand = new AsyncRelayCommand(
+            RegenerateDeviceIdAsync,
+            onError: ex =>
+            {
+                AppLog.Error("Security", "Could not generate a new device ID", ex);
+                SetStatus($"Could not generate a new ID: {ex.Message}", error: true);
+            });
 
         LoadFromSettings();
     }
@@ -233,9 +261,54 @@ public sealed class SettingsViewModel : ObservableObject
         private set => SetProperty(ref _isStatusError, value);
     }
 
+    /// <summary>Folder where rotating app logs are written and exported from.</summary>
+    public string LogDirectory => AppLog.LogDirectory;
+
+    public string LogStatusMessage
+    {
+        get => _logStatusMessage;
+        private set
+        {
+            if (SetProperty(ref _logStatusMessage, value))
+            {
+                OnPropertyChanged(nameof(HasLogStatus));
+            }
+        }
+    }
+
+    public bool HasLogStatus => !string.IsNullOrEmpty(LogStatusMessage);
+
+    public bool IsLogStatusSuccess
+    {
+        get => _isLogStatusSuccess;
+        private set => SetProperty(ref _isLogStatusSuccess, value);
+    }
+
+    public bool IsLogStatusError
+    {
+        get => _isLogStatusError;
+        private set => SetProperty(ref _isLogStatusError, value);
+    }
+
+    /// <summary>Shows a success message after logs are exported from the Settings page.</summary>
+    public void ReportLogExported(string destinationPath)
+    {
+        var fileName = Path.GetFileName(destinationPath);
+        SetLogStatus($"Logs exported to {fileName}.", success: true);
+    }
+
+    /// <summary>Shows a failure message when logs could not be exported.</summary>
+    public void ReportLogExportError(string message) =>
+        SetLogStatus($"Could not export logs: {message}", error: true);
+
+    /// <summary>Shows a failure message when the logs folder could not be opened.</summary>
+    public void ReportLogFolderError(string message) =>
+        SetLogStatus($"Could not open the logs folder: {message}", error: true);
+
     /// <summary>Reloads all fields from the current settings (e.g. after the host was toggled from Home).</summary>
     public void LoadFromSettings()
     {
+        OnPropertyChanged(nameof(LogDirectory));
         var s = _getSettings();
         DeviceId = s.DeviceId;
         DisplayName = s.DisplayName;
@@ -339,6 +412,7 @@ public sealed class SettingsViewModel : ObservableObject
 
         await _applyAsync();
         LoadFromSettings();
+        AppLog.Info("Settings", "Settings applied.");
         if (warning.Length > 0)
         {
             SetStatus("Settings saved." + warning, error: true);
@@ -372,6 +446,7 @@ public sealed class SettingsViewModel : ObservableObject
         NewPassword = string.Empty;
         ConfirmPassword = string.Empty;
         UnattendedEnabled = true;
+        AppLog.Info("Security", "Unattended access enabled.");
         SetStatus("Unattended access enabled. Only a salted verifier is stored on this PC.", success: true);
     }
 
@@ -382,6 +457,7 @@ public sealed class SettingsViewModel : ObservableObject
         _saveOnly();
         await _applyAsync();
         UnattendedEnabled = false;
+        AppLog.Info("Security", "Unattended access disabled.");
         SetStatus("Unattended access disabled. Approval is required for every connection again.", success: true);
     }
 
@@ -392,7 +468,15 @@ public sealed class SettingsViewModel : ObservableObject
         _saveOnly();
         await _applyAsync();
         DeviceId = s.DeviceId;
+        AppLog.Info("Security", "Device ID regenerated.");
         SetStatus("New device ID generated. Saved connections to the old ID will no longer reach this PC.", success: true);
+    }
+
+    private void SetLogStatus(string message, bool success = false, bool error = false)
+    {
+        LogStatusMessage = message;
+        IsLogStatusSuccess = success;
+        IsLogStatusError = error;
     }
 
     private void SetStatus(string message, bool success = false, bool error = false)

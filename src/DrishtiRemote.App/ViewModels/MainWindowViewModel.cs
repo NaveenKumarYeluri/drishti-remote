@@ -1,9 +1,12 @@
 using Avalonia;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using DrishtiRemote.App.Services;
 using DrishtiRemote.Core.Net;
+using DrishtiRemote.Core.Protocol;
 using DrishtiRemote.Core.Services;
 using DrishtiRemote.Core.Storage;
+using DrishtiRemote.Core.Transport;
 
 namespace DrishtiRemote.App.ViewModels;
 
@@ -170,10 +173,14 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             await _host.StartAsync(options);
             _activeHostOptions = options;
             RefreshHostUi();
+            AppLog.Info(
+                "Host",
+                $"Hosting started (relay={(options.EnableRelay ? "on" : "off")}, direct={(options.EnableDirectListener ? $"on port {options.DirectPort}" : "off")}, lan={(options.EnableLanDiscovery ? "on" : "off")}, accept={(options.AllowIncoming ? "on" : "off")}).");
         }
         catch (Exception ex)
         {
             Home.Refresh(_host.Status, _settings.AllowIncoming, _settings.UnattendedEnabled);
+            AppLog.Error("Host", "Host start failed", ex);
             System.Diagnostics.Debug.WriteLine($"Host start failed: {ex}");
         }
     }
@@ -191,6 +198,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         {
             await _host.StartAsync(options);
             _activeHostOptions = options;
+            AppLog.Info("Host", "Hosting restarted with updated settings.");
         }
 
         RefreshHostUi();
@@ -254,12 +262,16 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             _settings.AllowIncoming = previous;
             Settings.LoadFromSettings();
             RefreshHostUi();
+            AppLog.Error("Host", "Could not update incoming connection setting", ex);
             System.Diagnostics.Debug.WriteLine($"Could not update AllowIncoming: {ex}");
         }
     }
 
     private void OnControllerConnected(ControllerService controller, ControllerSessionInfo info, ControllerConnectRequest request)
     {
+        AppLog.Info(
+            "Connect",
+            $"Outgoing session established with {info.HostName} via {(info.Mode == ConnectionMode.Direct ? "direct" : "relay")} using {(info.AuthMode == ControlTypes.AuthPassword ? "unattended password" : "one-time code")}.");
         var viewer = new ViewerViewModel(controller, info, _settings, RecordHistory);
         var handler = ViewerRequested;
         if (handler is null)
@@ -273,6 +285,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     private void RecordHistory(SessionHistoryEntry entry)
     {
+        AppLog.Info(
+            "Session",
+            $"{(entry.Direction == "outgoing" ? "Outgoing" : "Incoming")} session with {entry.PeerName} ended: {entry.Outcome} ({entry.Mode}, {entry.AuthMode}, {entry.DurationSeconds}s).");
         Dispatcher.UIThread.Post(() =>
         {
             _settings.AddHistory(entry);
@@ -296,6 +311,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
+            AppLog.Error("Settings", "Could not save settings", ex);
             System.Diagnostics.Debug.WriteLine($"Could not save settings: {ex.Message}");
         }
     }
@@ -312,6 +328,17 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     private void OnHostConsentRequested(ConsentPrompt prompt)
     {
+        AppLog.Info(
+            "Consent",
+            $"Connection request from {prompt.ControllerName} via {(prompt.TransportKind == TransportKind.Relay ? "relay" : "direct")} using {(prompt.AuthMode == ControlTypes.AuthPassword ? "unattended password" : "one-time code")}.");
+        _ = prompt.Decision.ContinueWith(
+            task => AppLog.Info(
+                "Consent",
+                task.Result
+                    ? $"Approved connection request from {prompt.ControllerName}."
+                    : $"Declined or timed out connection request from {prompt.ControllerName}."),
+            TaskScheduler.Default);
+
         Dispatcher.UIThread.Post(() =>
         {
             var handler = ConsentRequested;
