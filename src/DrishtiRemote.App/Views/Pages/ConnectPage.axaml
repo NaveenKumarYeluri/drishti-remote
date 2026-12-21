@@ -57,6 +57,18 @@
             <TextBlock Text="{Binding AuthHint}" Classes="caption" />
           </StackPanel>
 
+          <Border Classes="subtle" Padding="14,10">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Text="View only" FontWeight="SemiBold" />
+                <TextBlock Text="Watch the remote screen without controlling the mouse or keyboard, syncing the clipboard, or transferring files."
+                           Classes="caption" TextWrapping="Wrap" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsViewOnly, Mode=TwoWay}" OnContent="" OffContent=""
+                            VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+
           <StackPanel Spacing="6">
             <TextBlock Text="Your name (shown to the host for approval)" Classes="label" />
             <TextBox Text="{Binding ControllerName, Mode=TwoWay}" PlaceholderText="Your name" KeyDown="OnFieldKeyDown" />

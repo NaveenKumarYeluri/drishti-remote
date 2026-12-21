@@ -1,6 +1,11 @@
+using System.Net;
 using System.Text.Json;
 using DrishtiRemote.App.ViewModels;
+using DrishtiRemote.Core.Protocol;
+using DrishtiRemote.Core.Services;
 using DrishtiRemote.Core.Storage;
+using DrishtiRemote.Core.Transport;
+using DrishtiRemote.Tests.Services;
 
 namespace DrishtiRemote.Tests.App;
 
@@ -524,6 +529,112 @@ public class ConnectViewModelTests
         vm.Target = "123456789";
         Assert.False(vm.HasError);
         Assert.Equal(string.Empty, vm.Error);
+    }
+
+    [Fact]
+    public async Task ViewOnly_ToggleDefaultsOffAndClearsError()
+    {
+        var (vm, _, _) = Create();
+        Assert.False(vm.IsViewOnly);
+
+        vm.Target = "123";
+        vm.Secret = "ABCD1234";
+        await RunAsync(vm.ConnectCommand);
+        Assert.True(vm.HasError);
+
+        vm.IsViewOnly = true;
+        Assert.True(vm.IsViewOnly);
+        Assert.False(vm.HasError);
+        Assert.Equal(string.Empty, vm.Error);
+    }
+
+    [Fact]
+    public async Task ViewOnly_ConnectRequestCarriesFlagAndResultsInViewOnlySession()
+    {
+        var port = TestPorts.GetFreeTcpPort();
+        await using var host = new HostService(new FakeScreenCapture(), new FakeInputSink(), new FakeClipboard());
+        host.ConsentRequested += prompt => prompt.Allow();
+        await host.StartAsync(new HostOptions
+        {
+            DeviceId = "123456789",
+            DisplayName = "Test Host",
+            ListenAddress = IPAddress.Loopback,
+            DirectPort = port,
+            EnableRelay = false,
+            EnableLanDiscovery = false,
+            EnableDirectListener = true,
+            AllowIncoming = true,
+            AllowAttended = true,
+            ApprovalTimeout = TimeSpan.FromSeconds(5),
+            CodeRotationInterval = TimeSpan.FromMinutes(10),
+        });
+        await TestPorts.WaitUntilAsync(() => host.Status.DirectListening, what: "direct listener started");
+
+        var settings = AppSettings.CreateDefault();
+        settings.DirectPort = port;
+        var saves = 0;
+        ControllerService? connectedController = null;
+        ControllerSessionInfo? connectedInfo = null;
+        ControllerConnectRequest? connectRequest = null;
+        var vm = new ConnectViewModel(
+            () => settings,
+            () => saves++,
+            (controller, info, request) =>
+            {
+                connectedController = controller;
+                connectedInfo = info;
+                connectRequest = request;
+            });
+
+        try
+        {
+            vm.SelectDirectModeCommand.Execute(null);
+            vm.Target = $"127.0.0.1:{port}";
+            vm.Secret = host.CurrentCode;
+            vm.IsViewOnly = true;
+
+            await RunAsync(vm.ConnectCommand);
+
+            Assert.False(vm.HasError, vm.Error);
+            Assert.Equal("Connected.", vm.StatusText);
+            Assert.True(vm.IsViewOnly);
+            Assert.Equal(1, saves);
+            Assert.NotNull(connectRequest);
+            Assert.True(connectRequest!.ViewOnly);
+            Assert.NotNull(connectedInfo);
+            Assert.True(connectedInfo!.ViewOnly);
+            Assert.False(connectedInfo.SupportsClipboard);
+            Assert.False(connectedInfo.SupportsFileTransfer);
+            Assert.NotNull(connectedController);
+            Assert.True(connectedController!.IsViewOnly);
+        }
+        finally
+        {
+            if (connectedController is not null)
+            {
+                await connectedController.DisposeAsync();
+            }
+        }
+    }
+
+    [Fact]
+    public void ActiveHostSession_ViewOnly_ReportsSubtitleAndHidesFileOffer()
+    {
+        var session = new ActiveHostSession(
+            Guid.NewGuid(),
+            "Viewer",
+            ControlTypes.AuthCode,
+            TransportKind.DirectTcp,
+            DateTimeOffset.UtcNow,
+            ViewOnly: true);
+
+        Assert.False(session.CanOfferFiles);
+        Assert.Contains("View only", session.Subtitle);
+        Assert.Contains("One-time code", session.Subtitle);
+
+        var full = session with { ViewOnly = false };
+        Assert.True(full.CanOfferFiles);
+        Assert.DoesNotContain("View only", full.Subtitle);
     }
 }
 

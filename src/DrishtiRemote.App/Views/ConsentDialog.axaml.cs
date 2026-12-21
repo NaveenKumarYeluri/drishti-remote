@@ -20,6 +20,11 @@ public partial class ConsentDialog : Window
         InitializeComponent();
 
         _totalSeconds = Math.Max(1, (prompt.ExpiresAtUtc - DateTimeOffset.UtcNow).TotalSeconds);
+        Title = prompt.ViewOnly ? "Connection request — view only" : "Connection request";
+        SubtitleText.Text = prompt.ViewOnly ? "Someone wants to view this PC (view only)" : "Someone wants to control this PC";
+        ExplanationText.Text = prompt.ViewOnly
+            ? "If you allow this request, they will be able to see your screen only. They cannot use your mouse or keyboard, read or change your clipboard, or transfer files. Only allow people you trust."
+            : "If you allow this request, they will be able to see your screen and control your mouse and keyboard until you end the session. Only allow people you trust.";
         NameText.Text = string.IsNullOrWhiteSpace(prompt.ControllerName) ? "Unknown device" : prompt.ControllerName;
         AuthText.Text = prompt.AuthMode == ControlTypes.AuthPassword
             ? "Unattended password"

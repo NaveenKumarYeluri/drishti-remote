@@ -330,7 +330,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     {
         AppLog.Info(
             "Consent",
-            $"Connection request from {prompt.ControllerName} via {(prompt.TransportKind == TransportKind.Relay ? "relay" : "direct")} using {(prompt.AuthMode == ControlTypes.AuthPassword ? "unattended password" : "one-time code")}.");
+            $"Connection request from {prompt.ControllerName} via {(prompt.TransportKind == TransportKind.Relay ? "relay" : "direct")} using {(prompt.AuthMode == ControlTypes.AuthPassword ? "unattended password" : "one-time code")}{(prompt.ViewOnly ? " (view only)" : string.Empty)}.");
         _ = prompt.Decision.ContinueWith(
             task => AppLog.Info(
                 "Consent",

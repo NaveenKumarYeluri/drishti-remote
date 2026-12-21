@@ -95,6 +95,13 @@
       <Grid>
         <Image Source="{Binding VideoSource}" Stretch="Uniform" IsVisible="{Binding IsVideoVisible}" />
 
+        <!-- View-only indicator stays visible in fullscreen -->
+        <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14"
+                Classes="chip warn" IsVisible="{Binding IsViewOnly}" IsHitTestVisible="False"
+                ToolTip.Tip="Mouse, keyboard, clipboard, and file transfer are disabled in this session">
+          <TextBlock Text="VIEW ONLY" />
+        </Border>
+
         <!-- Ended / lost overlay -->
         <Border Background="{DynamicResource OverlayBrush}" IsVisible="{Binding ShowOverlay}">
           <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" Margin="24">

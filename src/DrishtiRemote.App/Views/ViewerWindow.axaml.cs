@@ -82,7 +82,7 @@ public partial class ViewerWindow : Window
             return;
         }
 
-        if (key == Key.None)
+        if (_viewModel.IsViewOnly || key == Key.None)
         {
             return;
         }
@@ -141,9 +141,9 @@ public partial class ViewerWindow : Window
         }
 
         var key = e.Key;
-        if (key == Key.F11)
+        if (key == Key.F11 || _viewModel.IsViewOnly)
         {
-            e.Handled = true;
+            e.Handled = key == Key.F11;
             return;
         }
 
@@ -162,7 +162,7 @@ public partial class ViewerWindow : Window
 
     private void OnPreviewTextInput(object? sender, TextInputEventArgs e)
     {
-        if (_disposed || string.IsNullOrEmpty(e.Text))
+        if (_disposed || _viewModel.IsViewOnly || string.IsNullOrEmpty(e.Text))
         {
             return;
         }
@@ -201,7 +201,7 @@ public partial class ViewerWindow : Window
 
     private bool SendKeyDownOnce(Key key, int virtualKey, bool extended)
     {
-        if (!_downKeys.TryAdd(key, (virtualKey, extended)))
+        if (_viewModel.IsViewOnly || !_downKeys.TryAdd(key, (virtualKey, extended)))
         {
             return false;
         }
@@ -214,6 +214,13 @@ public partial class ViewerWindow : Window
     {
         if (_disposed)
         {
+            return;
+        }
+
+        if (_viewModel.IsViewOnly)
+        {
+            _pressedKeys.Clear();
+            _downKeys.Clear();
             return;
         }
 
@@ -230,7 +237,7 @@ public partial class ViewerWindow : Window
 
     private void OnPointerMoved(object? sender, PointerEventArgs e)
     {
-        if (_disposed || !_viewModel.IsVideoVisible)
+        if (_disposed || _viewModel.IsViewOnly || !_viewModel.IsVideoVisible)
         {
             return;
         }
@@ -243,7 +250,7 @@ public partial class ViewerWindow : Window
 
     private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (_disposed || !_viewModel.IsVideoVisible)
+        if (_disposed || _viewModel.IsViewOnly || !_viewModel.IsVideoVisible)
         {
             return;
         }
@@ -267,7 +274,7 @@ public partial class ViewerWindow : Window
 
     private void OnPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
-        if (_disposed || !_viewModel.IsVideoVisible)
+        if (_disposed || _viewModel.IsViewOnly || !_viewModel.IsVideoVisible)
         {
             return;
         }
@@ -290,7 +297,7 @@ public partial class ViewerWindow : Window
 
     private void OnPointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {
-        if (_disposed || !_viewModel.IsVideoVisible)
+        if (_disposed || _viewModel.IsViewOnly || !_viewModel.IsVideoVisible)
         {
             return;
         }

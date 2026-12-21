@@ -250,7 +250,7 @@ public sealed class HomeViewModel : ObservableObject
         }
     }
 
-    public bool CanSendFiles => !IsSendingFile && HasActiveSessions;
+    public bool CanSendFiles => !IsSendingFile && ActiveSessions.Any(s => s.CanOfferFiles);
 
     public string ActiveSessionsSummary
     {
@@ -419,7 +419,14 @@ public sealed class HomeViewModel : ObservableObject
             return;
         }
 
-        var targetName = ActiveSessions.FirstOrDefault(s => s.Id == sessionId)?.ControllerName ?? "the remote PC";
+        var session = ActiveSessions.FirstOrDefault(s => s.Id == sessionId);
+        if (session?.ViewOnly == true)
+        {
+            Notice = "File transfer is unavailable in view-only sessions.";
+            return;
+        }
+
+        var targetName = session?.ControllerName ?? "the remote PC";
         IsSendingFile = true;
         var sent = 0;
         var failures = 0;

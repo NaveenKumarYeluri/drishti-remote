@@ -111,7 +111,7 @@
           <Grid ColumnDefinitions="*,Auto">
             <StackPanel Spacing="2">
               <TextBlock Text="Active sessions" Classes="h2" />
-              <TextBlock Text="These people can currently see your screen and use your mouse and keyboard." Classes="caption" />
+              <TextBlock Text="These people can currently see your screen. Full-control sessions can also use your mouse, keyboard, clipboard, and files." Classes="caption" />
             </StackPanel>
             <Button Grid.Column="1" Classes="dangerOutline" Content="Disconnect all" Command="{Binding EndAllSessionsCommand}" VerticalAlignment="Center" />
           </Grid>
@@ -129,6 +129,7 @@
                       <TextBlock Text="{Binding Subtitle}" Classes="caption" />
                     </StackPanel>
                     <Button Grid.Column="2" Classes="secondary" Click="OnSendFileClick"
+                            IsVisible="{Binding CanOfferFiles}"
                             IsEnabled="{Binding $parent[ItemsControl].DataContext.CanSendFiles}"
                             VerticalAlignment="Center"
                             ToolTip.Tip="Send one or more files to this remote session">

@@ -18,7 +18,7 @@
       </Border>
       <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
         <TextBlock Text="Connection request" FontSize="20" FontWeight="Bold" />
-        <TextBlock Text="Someone wants to control this PC" Classes="caption" />
+        <TextBlock x:Name="SubtitleText" Text="Someone wants to control this PC" Classes="caption" />
       </StackPanel>
     </Grid>
 
@@ -41,7 +41,7 @@
       </StackPanel>
     </Border>
 
-    <TextBlock Classes="muted" FontSize="13" TextWrapping="Wrap"
+    <TextBlock x:Name="ExplanationText" Classes="muted" FontSize="13" TextWrapping="Wrap"
                Text="If you allow this request, they will be able to see your screen and control your mouse and keyboard until you end the session. Only allow people you trust." />
 
     <StackPanel Spacing="6">

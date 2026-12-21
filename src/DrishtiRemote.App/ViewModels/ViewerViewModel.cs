@@ -140,9 +140,10 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     public string HostName { get; }
     public string TransportLabel { get; }
     public string AuthLabel { get; }
-    public string WindowTitle => $"Drishti Remote — {HostName}";
+    public bool IsViewOnly => _info.ViewOnly;
+    public string WindowTitle => IsViewOnly ? $"Drishti Remote — {HostName} (view only)" : $"Drishti Remote — {HostName}";
     public string HeaderTitle => HostName;
-    public string HeaderSubtitle => $"{TransportLabel} · {AuthLabel}";
+    public string HeaderSubtitle => $"{TransportLabel} · {AuthLabel}{(IsViewOnly ? " · View only" : string.Empty)}";
 
     public ObservableCollection<DisplayChoice> Displays { get; } = [];
 
@@ -213,7 +214,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
     public bool IsSendingFile => _isSendingFile;
 
-    public bool CanSendFile => IsConnected && SupportsFileTransfer && !_isSendingFile;
+    public bool CanSendFile => IsConnected && SupportsFileTransfer && !IsViewOnly && !_isSendingFile;
 
     public bool CanCancelFileSend => _isSendingFile;
 
@@ -289,23 +290,29 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
-        try
+        if (!IsViewOnly)
         {
-            // Snapshot the local clipboard so connecting does not immediately overwrite the host's clipboard.
-            _lastClipboardText = Clipboard.GetText();
-        }
-        catch
-        {
-            _lastClipboardText = null;
+            try
+            {
+                // Snapshot the local clipboard so connecting does not immediately overwrite the host's clipboard.
+                _lastClipboardText = Clipboard.GetText();
+            }
+            catch
+            {
+                _lastClipboardText = null;
+            }
         }
 
         _statsTimer.Start();
         _pingTimer.Start();
-        _clipboardTimer.Start();
+        if (!IsViewOnly)
+        {
+            _clipboardTimer.Start();
+        }
 
         SendPing();
         _ = _controller.SetStreamAsync(_settings.DefaultJpegQuality, _settings.DefaultMaxFps, _settings.DefaultScale);
-        if (_info.SupportsClipboard)
+        if (!IsViewOnly && _info.SupportsClipboard)
         {
             _ = _controller.RequestClipboardAsync();
         }
@@ -313,7 +320,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
     public void SendMouseMove(double nx, double ny)
     {
-        if (!IsConnected)
+        if (!IsConnected || IsViewOnly)
         {
             return;
         }
@@ -330,7 +337,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
     public void SendMouseButton(string button, bool down, double nx, double ny)
     {
-        if (!IsConnected)
+        if (!IsConnected || IsViewOnly)
         {
             return;
         }
@@ -342,7 +349,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
     public void SendMouseWheel(int delta)
     {
-        if (!IsConnected || delta == 0)
+        if (!IsConnected || IsViewOnly || delta == 0)
         {
             return;
         }
@@ -352,7 +359,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
     public void SendKey(int virtualKey, bool down, bool extended)
     {
-        if (!IsConnected)
+        if (!IsConnected || IsViewOnly)
         {
             return;
         }
@@ -362,7 +369,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
     public void SendText(string text)
     {
-        if (!IsConnected || string.IsNullOrEmpty(text))
+        if (!IsConnected || IsViewOnly || string.IsNullOrEmpty(text))
         {
             return;
         }
@@ -518,6 +525,12 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
+        if (IsViewOnly)
+        {
+            DeclineIncomingFileOffer();
+            return;
+        }
+
         ClearIncomingFileOffer();
         _noticeTimer.Stop();
         offer.Accept();
@@ -637,7 +650,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
     private void PollLocalClipboard()
     {
-        if (!IsConnected || Volatile.Read(ref _disposed) != 0 || !_info.SupportsClipboard)
+        if (!IsConnected || IsViewOnly || Volatile.Read(ref _disposed) != 0 || !_info.SupportsClipboard)
         {
             return;
         }
@@ -796,9 +809,14 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
     private void OnClipboard(string text)
     {
+        if (IsViewOnly)
+        {
+            return;
+        }
+
         Dispatcher.UIThread.Post(() =>
         {
-            if (Volatile.Read(ref _disposed) != 0)
+            if (Volatile.Read(ref _disposed) != 0 || IsViewOnly)
             {
                 return;
             }
@@ -819,7 +837,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
     private void OnHostFileOffered(HostFileOffer offer)
     {
-        if (Volatile.Read(ref _disposed) != 0)
+        if (Volatile.Read(ref _disposed) != 0 || IsViewOnly)
         {
             offer.Decline();
             return;
@@ -827,7 +845,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
         Dispatcher.UIThread.Post(() =>
         {
-            if (Volatile.Read(ref _disposed) != 0 || !IsConnected || _incomingFileOffer is not null)
+            if (Volatile.Read(ref _disposed) != 0 || IsViewOnly || !IsConnected || _incomingFileOffer is not null)
             {
                 offer.Decline();
                 return;

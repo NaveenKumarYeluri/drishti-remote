@@ -27,6 +27,7 @@ public sealed class ConnectViewModel : ObservableObject
     private string _target = string.Empty;
     private string _secret = string.Empty;
     private bool _usePassword;
+    private bool _isViewOnly;
     private string _controllerName = string.Empty;
     private bool _isBusy;
     private string _error = string.Empty;
@@ -135,6 +136,19 @@ public sealed class ConnectViewModel : ObservableObject
     {
         get => !_usePassword;
         set => UsePassword = !value;
+    }
+
+    /// <summary>When enabled, the session is requested as view-only and all remote input/clipboard/file actions are disabled.</summary>
+    public bool IsViewOnly
+    {
+        get => _isViewOnly;
+        set
+        {
+            if (SetProperty(ref _isViewOnly, value))
+            {
+                Error = string.Empty;
+            }
+        }
     }
 
     public string SecretWatermark => UsePassword ? "Unattended password" : "XXXX-XXXX";
@@ -316,6 +330,7 @@ public sealed class ConnectViewModel : ObservableObject
             Secret = secret,
             AuthMode = UsePassword ? ControlTypes.AuthPassword : ControlTypes.AuthCode,
             ControllerName = controllerName,
+            ViewOnly = IsViewOnly,
             RelayUrl = settings.RelayUrl,
             DirectPort = settings.DirectPort,
         };
