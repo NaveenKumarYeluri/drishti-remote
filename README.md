@@ -64,10 +64,28 @@ The server listens on `http://0.0.0.0:47800`. Point the app's **Relay URL** sett
 
 **Production:** put the server behind a TLS reverse proxy (Caddy, Nginx, etc.) and use a `wss://` relay URL. See [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) for Docker, binary, Caddy, and firewall details.
 
-**Run locally without Docker:**
+**Run locally on Windows without Docker (one command):**
 
 ```powershell
-dotnet run --project src/DrishtiRemote.Server -c Debug
+# Foreground (Ctrl+C to stop); builds the server first if it is missing
+powershell -ExecutionPolicy Bypass -File scripts/relay.ps1
+
+# Or run it in the background and check/stop it when needed
+powershell -ExecutionPolicy Bypass -File scripts/relay.ps1 -Background
+powershell -ExecutionPolicy Bypass -File scripts/relay.ps1 -Status
+powershell -ExecutionPolicy Bypass -File scripts/relay.ps1 -Stop
+```
+
+The script listens on `0.0.0.0:47800` and prints the relay URLs. Add `-Build` to force a rebuild, or `-Port 49000` to use another port. Logs go to `%LOCALAPPDATA%\DrishtiRemote\relay.log` / `relay.err.log`.
+
+- Windows app: the default **Relay URL** is already `ws://127.0.0.1:47800`; enable the relay in **Settings**.
+- Android phone on the same Wi-Fi: set its relay URL to `ws://<this-PC-IP>:47800` (for example `ws://10.171.247.202:47800`) and allow inbound TCP `47800` in Windows Firewall.
+- Minimal .NET install to run already-built binaries (no SDK): **ASP.NET Core Runtime 11 (x64)** — it includes both the .NET runtime needed by the desktop app and ASP.NET Core needed by the relay server. The .NET 11 SDK includes these runtimes too.
+
+You can also run it directly with the SDK:
+
+```powershell
+& "$env:USERPROFILE\.dotnet\dotnet.exe" run --project src/DrishtiRemote.Server -c Debug --no-build
 ```
 
 Endpoints:
@@ -130,6 +148,7 @@ tests/
 docs/                              Architecture, protocol, self-hosting, security, roadmap, contributing
 assets/branding/                   Canonical app/relay icon (SVG, multi-size ICO, 256px PNG)
 scripts/build.ps1                  Resource-capped local build helper
+scripts/relay.ps1                  One-command local relay server (foreground/background/status/stop)
 Dockerfile, docker-compose.yml     Relay server container build
 deploy/Caddyfile.example           Reverse-proxy TLS example
 ```

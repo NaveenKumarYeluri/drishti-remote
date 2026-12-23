@@ -10,6 +10,26 @@ Drishti Remote works without a server on a LAN (direct TCP + discovery). For con
 
 Resource target: ~30–80 MB RAM idle for the relay process. There is no database.
 
+## Windows local quick start (no Docker)
+
+From the repository root in PowerShell:
+
+```powershell
+# Foreground; Ctrl+C stops it. Builds the server first if needed.
+powershell -ExecutionPolicy Bypass -File scripts/relay.ps1
+
+# Or background mode: start, check, stop
+powershell -ExecutionPolicy Bypass -File scripts/relay.ps1 -Background
+powershell -ExecutionPolicy Bypass -File scripts/relay.ps1 -Status
+powershell -ExecutionPolicy Bypass -File scripts/relay.ps1 -Stop
+```
+
+- The server listens on `0.0.0.0:47800`; `-Port 49000` changes the port and `-Build` forces a rebuild.
+- Logs and the background PID file live in `%LOCALAPPDATA%\DrishtiRemote\` (`relay.log`, `relay.err.log`, `relay.pid`).
+- Windows app: default **Relay URL** is `ws://127.0.0.1:47800`; turn on **Enable relay** in Settings.
+- Android phone on the same Wi-Fi: set its **Relay URL** to `ws://<this-PC-IP>:47800`, allow inbound TCP `47800` in Windows Firewall, and connect with the PC's 9-digit device ID.
+- Minimal runtime: if you only run already-built server/app DLLs without the SDK, install **ASP.NET Core Runtime 11 (x64)**. It includes the .NET runtime used by the desktop app and ASP.NET Core used by the relay. The .NET 11 SDK already contains both.
+
 ## Option A: Docker Compose (recommended)
 
 From the repository root:
