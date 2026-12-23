@@ -66,6 +66,29 @@
               <TextBlock Text="{Binding RelayDetail}" Classes="caption" />
               <TextBlock Text="{Binding DirectDetail}" Classes="caption" />
             </StackPanel>
+            <Border Classes="subtle" Padding="12,10" IsVisible="{Binding HasLocalDirectAddresses}">
+              <StackPanel Spacing="8">
+                <TextBlock Text="YOUR DIRECT ADDRESSES" Classes="label" />
+                <ItemsControl ItemsSource="{Binding LocalDirectAddresses}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,0,0,4">
+                        <TextBlock Text="{Binding}" Classes="mono" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Classes="ghost" Padding="10,4"
+                                Command="{Binding $parent[ItemsControl].DataContext.CopyLocalDirectAddressCommand}"
+                                CommandParameter="{Binding}">
+                          <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="&#xE8C8;" Classes="glyph" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="Copy" FontSize="12" VerticalAlignment="Center" />
+                          </StackPanel>
+                        </Button>
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="On the same Wi-Fi or LAN, the other device can connect directly with one of these addresses." Classes="caption" />
+              </StackPanel>
+            </Border>
           </StackPanel>
         </Border>
 

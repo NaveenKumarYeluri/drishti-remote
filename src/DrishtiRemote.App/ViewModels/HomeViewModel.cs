@@ -3,6 +3,7 @@ using Avalonia.Threading;
 using DrishtiRemote.Core.Net;
 using DrishtiRemote.Core.Protocol;
 using DrishtiRemote.Core.Services;
+using DrishtiRemote.Core.Storage;
 using DrishtiRemote.Platform.Windows;
 
 namespace DrishtiRemote.App.ViewModels;
@@ -42,6 +43,8 @@ public sealed class HomeViewModel : ObservableObject
     private bool _hasActiveSessions;
     private string _activeSessionsSummary = string.Empty;
     private bool _isSendingFile;
+    private int _directPort = AppSettings.DefaultDirectPort;
+    private int _addressRefreshTicks;
 
     public HomeViewModel(
         HostService host,
@@ -57,6 +60,13 @@ public sealed class HomeViewModel : ObservableObject
         CopyDeviceIdCommand = new RelayCommand(CopyDeviceId);
         CopyCodeCommand = new RelayCommand(CopyCode);
         RefreshCodeCommand = new RelayCommand(RefreshCode);
+        CopyLocalDirectAddressCommand = new RelayCommand(p =>
+        {
+            if (p is string address && !string.IsNullOrWhiteSpace(address) && CopyToClipboard(address))
+            {
+                Notice = $"Direct address {address} copied to clipboard.";
+            }
+        });
         EndAllSessionsCommand = new RelayCommand(() => _host.DisconnectAllSessions(), () => HasActiveSessions);
         GoToConnectCommand = new RelayCommand(() => _goToConnect());
         ConnectToLanDeviceCommand = new RelayCommand(p =>
@@ -68,13 +78,14 @@ public sealed class HomeViewModel : ObservableObject
         });
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _timer.Tick += (_, _) => UpdateCountdown();
+        _timer.Tick += (_, _) => OnTimerTick();
         _timer.Start();
     }
 
     public RelayCommand CopyDeviceIdCommand { get; }
     public RelayCommand CopyCodeCommand { get; }
     public RelayCommand RefreshCodeCommand { get; }
+    public RelayCommand CopyLocalDirectAddressCommand { get; }
     public RelayCommand EndAllSessionsCommand { get; }
     public RelayCommand GoToConnectCommand { get; }
     public RelayCommand ConnectToLanDeviceCommand { get; }
@@ -264,6 +275,11 @@ public sealed class HomeViewModel : ObservableObject
 
     public bool NoLanDevices => LanDevices.Count == 0;
 
+    /// <summary>Local "ip:port" direct endpoints other devices on the same network can connect to.</summary>
+    public ObservableCollection<string> LocalDirectAddresses { get; } = [];
+
+    public bool HasLocalDirectAddresses => DirectOnline && LocalDirectAddresses.Count > 0;
+
     /// <summary>Updates every host-derived property. Must be called on the UI thread.</summary>
     public void Refresh(HostStatus status, bool allowIncoming, bool unattendedEnabled)
     {
@@ -317,6 +333,7 @@ public sealed class HomeViewModel : ObservableObject
         };
 
         // Direct listener chip
+        _directPort = status.DirectPort;
         if (status.DirectListening)
         {
             DirectOnline = true;
@@ -338,6 +355,8 @@ public sealed class HomeViewModel : ObservableObject
             DirectStateText = "Direct off";
             DirectDetail = "Direct TCP listener is disabled in Settings.";
         }
+
+        RefreshLocalAddresses();
 
         // LAN discovery chip
         if (status.LanDiscoveryActive)
@@ -495,6 +514,23 @@ public sealed class HomeViewModel : ObservableObject
         {
             Notice = $"Sent {sent} of {localPaths.Count} files to {targetName}; {failures} failed.";
         }
+    }
+
+    private void OnTimerTick()
+    {
+        UpdateCountdown();
+        if (++_addressRefreshTicks >= 5)
+        {
+            _addressRefreshTicks = 0;
+            RefreshLocalAddresses();
+        }
+    }
+
+    private void RefreshLocalAddresses()
+    {
+        var endpoints = EndpointParser.FormatDirectEndpoints(EndpointParser.GetLocalIPv4Addresses(), _directPort);
+        SyncCollection(LocalDirectAddresses, endpoints);
+        OnPropertyChanged(nameof(HasLocalDirectAddresses));
     }
 
     private void UpdateCountdown()
