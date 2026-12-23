@@ -78,13 +78,80 @@ public sealed class FakeInputSink : IInputSink
 
 public sealed class FakeClipboard : IClipboardAccess
 {
-    public volatile string? Text;
+    private string? _text;
+    private byte[]? _imagePng;
+    private string[] _files = [];
+
+    public string? Text
+    {
+        get => Volatile.Read(ref _text);
+        set
+        {
+            Volatile.Write(ref _text, value);
+            if (!string.IsNullOrEmpty(value))
+            {
+                Volatile.Write(ref _imagePng, null);
+                Volatile.Write(ref _files, []);
+            }
+        }
+    }
+
+    public byte[]? ImagePng
+    {
+        get => Volatile.Read(ref _imagePng);
+        set
+        {
+            Volatile.Write(ref _imagePng, value);
+            if (value is not null)
+            {
+                Volatile.Write(ref _text, null);
+                Volatile.Write(ref _files, []);
+            }
+        }
+    }
+
+    public IReadOnlyList<string> Files
+    {
+        get => Volatile.Read(ref _files);
+        set
+        {
+            var copy = value?.ToArray() ?? [];
+            Volatile.Write(ref _files, copy);
+            if (copy.Length > 0)
+            {
+                Volatile.Write(ref _text, null);
+                Volatile.Write(ref _imagePng, null);
+            }
+        }
+    }
 
     public string? GetText() => Text;
 
     public bool SetText(string value)
     {
-        Text = value;
+        Volatile.Write(ref _text, value);
+        Volatile.Write(ref _imagePng, null);
+        Volatile.Write(ref _files, []);
+        return true;
+    }
+
+    public byte[]? GetImagePng() => ImagePng;
+
+    public bool SetImagePng(byte[] png)
+    {
+        Volatile.Write(ref _imagePng, png);
+        Volatile.Write(ref _text, null);
+        Volatile.Write(ref _files, []);
+        return true;
+    }
+
+    public IReadOnlyList<string> GetFiles() => Files;
+
+    public bool SetFiles(IReadOnlyList<string> paths)
+    {
+        Volatile.Write(ref _files, paths.ToArray());
+        Volatile.Write(ref _text, null);
+        Volatile.Write(ref _imagePng, null);
         return true;
     }
 }

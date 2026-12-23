@@ -27,6 +27,9 @@ internal sealed class HostSessionRunner
     private readonly bool _viewOnly;
     private readonly string _receiveDirectory;
     private readonly Dictionary<Guid, IncomingFile> _incomingFiles = new();
+    private readonly Dictionary<string, ClipboardFileBatch> _clipboardFileGroups = new();
+    private readonly object _clipboardFileGroupsLock = new();
+    private readonly SemaphoreSlim _clipboardFileSendGate = new(1, 1);
     private readonly SemaphoreSlim _outgoingFileGate = new(1, 1);
     private readonly object _outgoingFileLock = new();
     private readonly object _streamGate = new();
@@ -44,7 +47,7 @@ internal sealed class HostSessionRunner
     private double _scale;
     private bool _paused;
     private long _streamRevision;
-    private string? _lastClipboardText;
+    private string? _clipboardSignature;
     private long _clipboardAppliedAtMs = long.MinValue / 2;
     private string _outcome = "completed";
 
@@ -118,6 +121,10 @@ internal sealed class HostSessionRunner
         }
 
         CleanupIncomingFiles();
+        lock (_clipboardFileGroupsLock)
+        {
+            _clipboardFileGroups.Clear();
+        }
 
         try
         {
@@ -157,6 +164,14 @@ internal sealed class HostSessionRunner
                         if (!_viewOnly)
                         {
                             ApplyClipboardFromController(clipboard.Text);
+                        }
+
+                        break;
+
+                    case SessionPacket.ClipboardImage clipboardImage:
+                        if (!_viewOnly)
+                        {
+                            ApplyClipboardImageFromController(clipboardImage.Png);
                         }
 
                         break;
@@ -260,26 +275,7 @@ internal sealed class HostSessionRunner
                     return true;
                 }
 
-                string? current = null;
-                try
-                {
-                    current = _clipboard.GetText();
-                }
-                catch
-                {
-                    // Clipboard contention; ignore the request.
-                }
-
-                if (current is not null)
-                {
-                    if (current.Length > MaxClipboardChars)
-                    {
-                        current = current[..MaxClipboardChars];
-                    }
-
-                    await _session.SendClipboardAsync(current, ct).ConfigureAwait(false);
-                }
-
+                await AnswerClipboardGetAsync(ct).ConfigureAwait(false);
                 return true;
 
             case ControlTypes.ClipboardSet:
@@ -332,7 +328,12 @@ internal sealed class HostSessionRunner
     /// Sends a local file from this host to the connected controller using encrypted file-chunk
     /// packets. The controller must accept the offer first and saves the file in its receive folder.
     /// </summary>
-    public async Task<FileTransferResult> SendFileAsync(string localPath, IProgress<FileTransferProgress>? progress, CancellationToken cancellationToken)
+    public async Task<FileTransferResult> SendFileAsync(
+        string localPath,
+        IProgress<FileTransferProgress>? progress,
+        CancellationToken cancellationToken,
+        string? clipboardGroup = null,
+        bool clipboardLast = false)
     {
         if (_viewOnly)
         {
@@ -342,6 +343,17 @@ internal sealed class HostSessionRunner
         if (string.IsNullOrWhiteSpace(localPath))
         {
             return FileTransferResult.Fail("Choose a file to send.");
+        }
+
+        string? normalizedGroup = null;
+        if (clipboardGroup is not null)
+        {
+            if (!Guid.TryParse(clipboardGroup, out var parsedGroup) || parsedGroup == Guid.Empty)
+            {
+                return FileTransferResult.Fail("The clipboard file group is not valid.");
+            }
+
+            normalizedGroup = parsedGroup.ToString("D");
         }
 
         FileInfo fileInfo;
@@ -362,6 +374,11 @@ internal sealed class HostSessionRunner
         if (size < 0 || size > FileTransferRules.MaxFileSize)
         {
             return FileTransferResult.Fail("Files larger than 2 GB are not supported.");
+        }
+
+        if (normalizedGroup is not null && size > ClipboardRules.MaxFileBytes)
+        {
+            return FileTransferResult.Fail($"Clipboard sync skips files larger than {ClipboardRules.MaxFileBytes / (1024 * 1024)} MB.");
         }
 
         if (_session.IsClosed)
@@ -440,6 +457,8 @@ internal sealed class HostSessionRunner
                     FileName = fileInfo.Name,
                     FileSize = size,
                     ResumeKey = resumeKey,
+                    ClipboardGroup = normalizedGroup,
+                    ClipboardLast = normalizedGroup is null ? null : clipboardLast,
                 }, cancellationToken).ConfigureAwait(false))
                 {
                     return cancellationToken.IsCancellationRequested
@@ -929,73 +948,45 @@ internal sealed class HostSessionRunner
 
         try
         {
-            try
+            var initial = ClipboardRules.Read(_clipboard);
+            if (initial is not null)
             {
                 lock (_clipboardGate)
                 {
-                    _lastClipboardText = _clipboard.GetText();
+                    _clipboardSignature = initial.Signature;
                 }
-            }
-            catch
-            {
-                // Clipboard unavailable at session start; poll below will retry.
             }
 
             while (!ct.IsCancellationRequested)
             {
                 await Task.Delay(700, ct).ConfigureAwait(false);
 
-                string? text;
-                try
-                {
-                    text = _clipboard.GetText();
-                }
-                catch
+                var content = ClipboardRules.Read(_clipboard);
+                if (content is null)
                 {
                     continue;
-                }
-
-                if (text is null)
-                {
-                    continue;
-                }
-
-                if (text.Length > MaxClipboardChars)
-                {
-                    text = text[..MaxClipboardChars];
                 }
 
                 var shouldSend = false;
                 lock (_clipboardGate)
                 {
-                    if (text != _lastClipboardText)
+                    if (content.Signature != _clipboardSignature)
                     {
                         if (Environment.TickCount64 - _clipboardAppliedAtMs <= 1500)
                         {
-                            // A stale read racing with a controller clipboard_set; ignore it.
+                            // A stale read racing with a controller clipboard apply; ignore it.
                         }
                         else
                         {
-                            _lastClipboardText = text;
+                            _clipboardSignature = content.Signature;
                             shouldSend = true;
                         }
                     }
                 }
 
-                if (shouldSend)
+                if (shouldSend && !await SendLocalClipboardAsync(content, ct).ConfigureAwait(false))
                 {
-                    try
-                    {
-                        await _session.SendClipboardAsync(text, ct).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        break;
-                    }
-                    catch
-                    {
-                        break;
-                    }
+                    break;
                 }
             }
         }
@@ -1006,6 +997,125 @@ internal sealed class HostSessionRunner
         catch
         {
             // Ignore clipboard polling failures.
+        }
+    }
+
+    private async Task<bool> SendLocalClipboardAsync(ClipboardContent content, CancellationToken ct)
+    {
+        try
+        {
+            if (content.Text is not null)
+            {
+                var text = content.Text.Length > MaxClipboardChars ? content.Text[..MaxClipboardChars] : content.Text;
+                await _session.SendClipboardAsync(text, ct).ConfigureAwait(false);
+                return true;
+            }
+
+            if (content.ImagePng is not null)
+            {
+                await _session.SendClipboardImageAsync(content.ImagePng, ct).ConfigureAwait(false);
+                return true;
+            }
+
+            if (content.Files.Length > 0)
+            {
+                await SendClipboardFilesAsync(content.Files, ct).ConfigureAwait(false);
+            }
+
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private async Task SendClipboardFilesAsync(IReadOnlyList<string> files, CancellationToken ct)
+    {
+        if (files.Count == 0 || !await _clipboardFileSendGate.WaitAsync(0, ct).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        try
+        {
+            var group = Guid.NewGuid().ToString("D");
+            for (var i = 0; i < files.Count; i++)
+            {
+                if (ct.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                await SendFileAsync(files[i], null, ct, group, clipboardLast: i == files.Count - 1).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Session is ending.
+        }
+        finally
+        {
+            _clipboardFileSendGate.Release();
+        }
+    }
+
+    private async Task AnswerClipboardGetAsync(CancellationToken ct)
+    {
+        var content = ClipboardRules.Read(_clipboard);
+        if (content is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (content.Text is not null)
+            {
+                var text = content.Text.Length > MaxClipboardChars ? content.Text[..MaxClipboardChars] : content.Text;
+                await _session.SendClipboardAsync(text, ct).ConfigureAwait(false);
+                return;
+            }
+
+            if (content.ImagePng is not null)
+            {
+                await _session.SendClipboardImageAsync(content.ImagePng, ct).ConfigureAwait(false);
+                return;
+            }
+
+            if (content.Files.Length > 0)
+            {
+                lock (_clipboardGate)
+                {
+                    _clipboardSignature = content.Signature;
+                }
+
+                var files = content.Files;
+                // Sending files awaits controller accept/done controls, so it must run off the receive loop.
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await SendClipboardFilesAsync(files, ct).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // Best effort clipboard sync.
+                    }
+                }, CancellationToken.None);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Session is ending.
+        }
+        catch
+        {
+            // Transport failures are observed by the receive loop.
         }
     }
 
@@ -1023,11 +1133,55 @@ internal sealed class HostSessionRunner
 
         lock (_clipboardGate)
         {
-            _lastClipboardText = text;
+            _clipboardSignature = ClipboardRules.TextSignature(text);
             _clipboardAppliedAtMs = Environment.TickCount64;
             try
             {
                 _clipboard.SetText(text);
+            }
+            catch
+            {
+                // Best effort.
+            }
+        }
+    }
+
+    private void ApplyClipboardImageFromController(byte[] png)
+    {
+        if (_viewOnly || !ClipboardRules.IsValidImage(png))
+        {
+            return;
+        }
+
+        lock (_clipboardGate)
+        {
+            _clipboardSignature = ClipboardRules.ImageSignature(png);
+            _clipboardAppliedAtMs = Environment.TickCount64;
+            try
+            {
+                _clipboard.SetImagePng(png);
+            }
+            catch
+            {
+                // Best effort.
+            }
+        }
+    }
+
+    private void ApplyClipboardFilesFromController(IReadOnlyList<string> paths)
+    {
+        if (_viewOnly || paths.Count == 0)
+        {
+            return;
+        }
+
+        lock (_clipboardGate)
+        {
+            _clipboardSignature = ClipboardRules.FilesSignature(paths);
+            _clipboardAppliedAtMs = Environment.TickCount64;
+            try
+            {
+                _clipboard.SetFiles(paths);
             }
             catch
             {
@@ -1080,6 +1234,50 @@ internal sealed class HostSessionRunner
             resumeKey = normalizedKey;
         }
 
+        string? clipboardGroup = null;
+        var clipboardLast = false;
+        if (!string.IsNullOrEmpty(message.ClipboardGroup))
+        {
+            if (!Guid.TryParse(message.ClipboardGroup, out var parsedGroup) || parsedGroup == Guid.Empty)
+            {
+                await SendFileErrorAsync(transferId, "The clipboard file group is not valid.", ct).ConfigureAwait(false);
+                return;
+            }
+
+            if (size > ClipboardRules.MaxFileBytes)
+            {
+                await SendFileErrorAsync(
+                    transferId,
+                    $"Clipboard sync skips files larger than {ClipboardRules.MaxFileBytes / (1024 * 1024)} MB.",
+                    ct).ConfigureAwait(false);
+                return;
+            }
+
+            clipboardGroup = parsedGroup.ToString("D");
+            clipboardLast = message.ClipboardLast ?? false;
+            string? groupError = null;
+            lock (_clipboardFileGroupsLock)
+            {
+                if (_clipboardFileGroups.TryGetValue(clipboardGroup, out var batch))
+                {
+                    if (batch.Paths.Count >= ClipboardRules.MaxFiles)
+                    {
+                        groupError = $"Clipboard sync supports at most {ClipboardRules.MaxFiles} files at a time.";
+                    }
+                    else if (batch.TotalBytes + size > ClipboardRules.MaxFilesTotalBytes)
+                    {
+                        groupError = $"Clipboard sync skips more than {ClipboardRules.MaxFilesTotalBytes / (1024 * 1024)} MB of files at a time.";
+                    }
+                }
+            }
+
+            if (groupError is not null)
+            {
+                await SendFileErrorAsync(transferId, groupError, ct).ConfigureAwait(false);
+                return;
+            }
+        }
+
         IncomingFile incoming;
         try
         {
@@ -1096,6 +1294,8 @@ internal sealed class HostSessionRunner
                     Stream = stream,
                     Received = offset,
                     WasResumed = offset > 0,
+                    ClipboardGroup = clipboardGroup,
+                    ClipboardLast = clipboardLast,
                 };
             }
             else
@@ -1108,6 +1308,8 @@ internal sealed class HostSessionRunner
                     Path = path,
                     Size = size,
                     Stream = stream,
+                    ClipboardGroup = clipboardGroup,
+                    ClipboardLast = clipboardLast,
                 };
             }
         }
@@ -1172,17 +1374,19 @@ internal sealed class HostSessionRunner
         }
 
         var finalName = incoming.FileName;
+        var finalPath = incoming.Path;
         try
         {
             await incoming.Stream.FlushAsync(ct).ConfigureAwait(false);
             await incoming.Stream.DisposeAsync().ConfigureAwait(false);
             if (incoming.ResumeKey is not null)
             {
-                var (savedName, _) = FileTransferRules.FinalizeResumablePartial(
+                var (savedName, savedPath) = FileTransferRules.FinalizeResumablePartial(
                     _receiveDirectory,
                     incoming.ResumeKey,
                     incoming.FileName);
                 finalName = savedName;
+                finalPath = savedPath;
             }
 
             incoming.MarkClosed();
@@ -1194,6 +1398,28 @@ internal sealed class HostSessionRunner
         }
 
         _incomingFiles.Remove(transferId);
+
+        string[]? clipboardFiles = null;
+        if (incoming.ClipboardGroup is not null && !string.IsNullOrEmpty(finalPath))
+        {
+            lock (_clipboardFileGroupsLock)
+            {
+                if (!_clipboardFileGroups.TryGetValue(incoming.ClipboardGroup, out var batch))
+                {
+                    batch = new ClipboardFileBatch();
+                    _clipboardFileGroups[incoming.ClipboardGroup] = batch;
+                }
+
+                batch.Paths.Add(finalPath!);
+                batch.TotalBytes += incoming.Size;
+                if (incoming.ClipboardLast)
+                {
+                    clipboardFiles = batch.Paths.ToArray();
+                    _clipboardFileGroups.Remove(incoming.ClipboardGroup);
+                }
+            }
+        }
+
         await _session.SendControlAsync(new ControlMessage
         {
             Type = ControlTypes.FileDone,
@@ -1201,6 +1427,11 @@ internal sealed class HostSessionRunner
             FileName = finalName,
             FileSize = incoming.Size,
         }, ct).ConfigureAwait(false);
+
+        if (clipboardFiles is not null && !_viewOnly)
+        {
+            ApplyClipboardFilesFromController(clipboardFiles);
+        }
     }
 
     private void HandleFileCancel(ControlMessage message)
@@ -1208,12 +1439,14 @@ internal sealed class HostSessionRunner
         if (Guid.TryParse(message.TransferId, out var transferId) &&
             _incomingFiles.Remove(transferId, out var incoming))
         {
+            ClearIncomingClipboardGroup(incoming.ClipboardGroup);
             incoming.CancelAndPreserve();
         }
     }
 
     private async Task FailIncomingAsync(IncomingFile incoming, string error, CancellationToken ct)
     {
+        ClearIncomingClipboardGroup(incoming.ClipboardGroup);
         if (_incomingFiles.Remove(incoming.Id))
         {
             incoming.AbortAndDelete();
@@ -1238,6 +1471,29 @@ internal sealed class HostSessionRunner
         }
 
         _incomingFiles.Clear();
+        lock (_clipboardFileGroupsLock)
+        {
+            _clipboardFileGroups.Clear();
+        }
+    }
+
+    private void ClearIncomingClipboardGroup(string? group)
+    {
+        if (group is null)
+        {
+            return;
+        }
+
+        lock (_clipboardFileGroupsLock)
+        {
+            _clipboardFileGroups.Remove(group);
+        }
+    }
+
+    private sealed class ClipboardFileBatch
+    {
+        public List<string> Paths { get; } = [];
+        public long TotalBytes { get; set; }
     }
 
     private sealed class IncomingFile
@@ -1253,6 +1509,8 @@ internal sealed class HostSessionRunner
         public required FileStream Stream { get; init; }
         public long Received { get; set; }
         public bool WasResumed { get; init; }
+        public string? ClipboardGroup { get; init; }
+        public bool ClipboardLast { get; init; }
 
         public void MarkClosed() => _closed = true;
 

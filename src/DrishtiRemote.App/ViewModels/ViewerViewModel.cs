@@ -60,9 +60,10 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private int _pingCounter;
     private int _pendingPingId = -1;
     private long _pingSentAtTicks;
-    private string? _lastClipboardText;
-    private string? _appliedFromHostText;
+    private string? _lastClipboardSignature;
+    private string? _appliedFromHostSignature;
     private long _clipboardAppliedTick;
+    private bool _clipboardFilesSyncing;
     private bool _initializing = true;
     private bool _isConnected = true;
     private bool _showOverlay;
@@ -118,6 +119,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         controller.VideoFrameReceived += OnFrame;
         controller.ControlReceived += OnControl;
         controller.ClipboardReceived += OnClipboard;
+        controller.ClipboardImageReceived += OnClipboardImage;
+        controller.ClipboardFilesReceived += OnClipboardFiles;
         controller.HostFileOffered += OnHostFileOffered;
         controller.HostFileProgress += OnHostFileProgress;
         controller.HostFileCompleted += OnHostFileCompleted;
@@ -292,15 +295,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
         if (!IsViewOnly)
         {
-            try
-            {
-                // Snapshot the local clipboard so connecting does not immediately overwrite the host's clipboard.
-                _lastClipboardText = Clipboard.GetText();
-            }
-            catch
-            {
-                _lastClipboardText = null;
-            }
+            // Snapshot the local clipboard so connecting does not immediately overwrite the host's clipboard.
+            _lastClipboardSignature = ClipboardRules.Read(Clipboard)?.Signature;
         }
 
         _statsTimer.Start();
@@ -591,7 +587,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             var text = BuildDiagnostics().ToText();
             Clipboard.SetText(text);
             // Treat our own copy as already seen so the clipboard poller does not send it to the host.
-            _lastClipboardText = text;
+            _lastClipboardSignature = ClipboardRules.TextSignature(text);
             _clipboardAppliedTick = Environment.TickCount64;
             if (Volatile.Read(ref _disposed) == 0)
             {
@@ -662,28 +658,83 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
-        string? local;
+        var content = ClipboardRules.Read(Clipboard);
+        if (content is null)
+        {
+            return;
+        }
+
+        if (content.Text is not null && content.Text.Length > MaxClipboardCharsToSend)
+        {
+            return;
+        }
+
+        if (content.Signature == _lastClipboardSignature || content.Signature == _appliedFromHostSignature)
+        {
+            return;
+        }
+
+        if (content.Files.Length > 0)
+        {
+            if (_clipboardFilesSyncing)
+            {
+                return;
+            }
+
+            _lastClipboardSignature = content.Signature;
+            _ = SyncClipboardFilesAsync(content.Files);
+            return;
+        }
+
+        _lastClipboardSignature = content.Signature;
+        if (content.ImagePng is not null)
+        {
+            _ = _controller.SendClipboardImageAsync(content.ImagePng);
+        }
+        else if (content.Text is not null)
+        {
+            _ = _controller.SetClipboardAsync(content.Text);
+        }
+    }
+
+    private async Task SyncClipboardFilesAsync(string[] files)
+    {
+        _clipboardFilesSyncing = true;
         try
         {
-            local = Clipboard.GetText();
+            var group = Guid.NewGuid().ToString("D");
+            for (var i = 0; i < files.Length; i++)
+            {
+                if (!IsConnected || IsViewOnly || Volatile.Read(ref _disposed) != 0)
+                {
+                    return;
+                }
+
+                var result = await _controller.SendFileAsync(
+                    files[i],
+                    null,
+                    CancellationToken.None,
+                    group,
+                    clipboardLast: i == files.Length - 1);
+                if (!result.Success)
+                {
+                    if (IsConnected && !IsViewOnly && Volatile.Read(ref _disposed) == 0)
+                    {
+                        ShowTransientNotice($"Clipboard files not synced: {result.ErrorMessage}");
+                    }
+
+                    return;
+                }
+            }
         }
         catch
         {
-            return;
+            // Clipboard sync is best effort; session/transport failures are handled by the controller.
         }
-
-        if (string.IsNullOrEmpty(local) || local.Length > MaxClipboardCharsToSend || local == _lastClipboardText)
+        finally
         {
-            return;
+            _clipboardFilesSyncing = false;
         }
-
-        _lastClipboardText = local;
-        if (local == _appliedFromHostText)
-        {
-            return;
-        }
-
-        _ = _controller.SetClipboardAsync(local);
     }
 
     private void OnFrame(VideoFramePacket frame)
@@ -822,9 +873,10 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
                 return;
             }
 
-            _appliedFromHostText = text;
+            var signature = ClipboardRules.TextSignature(text);
+            _appliedFromHostSignature = signature;
             _clipboardAppliedTick = Environment.TickCount64;
-            _lastClipboardText = text;
+            _lastClipboardSignature = signature;
             try
             {
                 Clipboard.SetText(text);
@@ -833,6 +885,69 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             {
                 // Local clipboard may be locked; ignore.
             }
+        });
+    }
+
+    private void OnClipboardImage(byte[] png)
+    {
+        if (IsViewOnly || !ClipboardRules.IsValidImage(png))
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (Volatile.Read(ref _disposed) != 0 || IsViewOnly)
+            {
+                return;
+            }
+
+            var signature = ClipboardRules.ImageSignature(png);
+            _appliedFromHostSignature = signature;
+            _clipboardAppliedTick = Environment.TickCount64;
+            _lastClipboardSignature = signature;
+            try
+            {
+                Clipboard.SetImagePng(png);
+            }
+            catch
+            {
+                // Local clipboard may be locked; ignore.
+            }
+        });
+    }
+
+    private void OnClipboardFiles(IReadOnlyList<string> paths)
+    {
+        if (IsViewOnly || paths.Count == 0)
+        {
+            return;
+        }
+
+        var files = paths.ToArray();
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (Volatile.Read(ref _disposed) != 0 || IsViewOnly)
+            {
+                return;
+            }
+
+            var signature = ClipboardRules.FilesSignature(files);
+            _appliedFromHostSignature = signature;
+            _clipboardAppliedTick = Environment.TickCount64;
+            _lastClipboardSignature = signature;
+            try
+            {
+                Clipboard.SetFiles(files);
+            }
+            catch
+            {
+                // Local clipboard may be locked; ignore.
+            }
+
+            ShowTransientNotice(files.Length == 1
+                ? $"Clipboard file received: {Path.GetFileName(files[0])}"
+                : $"Clipboard files received: {files.Length}");
         });
     }
 

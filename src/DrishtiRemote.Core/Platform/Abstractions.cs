@@ -38,10 +38,22 @@ public interface IInputSink
     void Text(string text);
 }
 
-/// <summary>Plain-text clipboard abstraction.</summary>
+/// <summary>Clipboard abstraction: plain text, PNG images, and copied file paths.</summary>
 public interface IClipboardAccess
 {
     string? GetText();
 
     bool SetText(string text);
+
+    /// <summary>Returns the clipboard image as PNG bytes, or null when there is no image.</summary>
+    byte[]? GetImagePng() => null;
+
+    /// <summary>Places a PNG image on the clipboard (replacing other clipboard contents).</summary>
+    bool SetImagePng(byte[] png) => false;
+
+    /// <summary>Returns existing regular files currently copied to the clipboard.</summary>
+    IReadOnlyList<string> GetFiles() => [];
+
+    /// <summary>Places file paths on the clipboard as a file-drop list (replacing other clipboard contents).</summary>
+    bool SetFiles(IReadOnlyList<string> paths) => false;
 }

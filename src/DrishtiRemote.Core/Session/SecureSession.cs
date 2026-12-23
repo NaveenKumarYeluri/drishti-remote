@@ -48,6 +48,12 @@ public sealed class SecureSession : IAsyncDisposable
         await SendPlaintextAsync(plaintext, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task SendClipboardImageAsync(byte[] png, CancellationToken cancellationToken = default)
+    {
+        var plaintext = SessionPacketCodec.EncodeClipboardImage(png);
+        await SendPlaintextAsync(plaintext, cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task SendFileChunkAsync(FileChunkPacket chunk, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(chunk);

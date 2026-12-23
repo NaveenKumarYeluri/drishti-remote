@@ -166,4 +166,19 @@ public class SessionPacketTests
         Assert.Equal((byte)PacketKind.Clipboard, encoded[0]);
         Assert.Equal("abc", Encoding.UTF8.GetString(encoded.AsSpan(1)));
     }
+
+    [Fact]
+    public void SessionPacketCodec_ClipboardImageRoundTrip()
+    {
+        var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3 };
+        var encoded = SessionPacketCodec.EncodeClipboardImage(png);
+
+        Assert.Equal((byte)PacketKind.ClipboardImage, encoded[0]);
+        var packet = SessionPacketCodec.Decode(encoded);
+        var image = Assert.IsType<SessionPacket.ClipboardImage>(packet);
+        Assert.Equal(png, image.Png);
+
+        Assert.Null(SessionPacketCodec.Decode([(byte)PacketKind.ClipboardImage, 1, 2, 3]));
+        Assert.Throws<ArgumentException>(() => SessionPacketCodec.EncodeClipboardImage([1, 2, 3]));
+    }
 }

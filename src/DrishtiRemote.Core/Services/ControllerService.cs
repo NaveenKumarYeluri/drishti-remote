@@ -110,6 +110,8 @@ public sealed class ControllerService : IAsyncDisposable
     private readonly object _transferGate = new();
     private readonly Dictionary<Guid, PendingFileTransfer> _pendingTransfers = new();
     private readonly object _hostFileGate = new();
+    private readonly object _hostClipboardGroupsLock = new();
+    private readonly Dictionary<string, ClipboardFileBatch> _hostClipboardGroups = new();
     private string _receivedFilesDirectory = FileTransferRules.GetDefaultReceiveDirectory();
     private HostFileOffer? _pendingHostOffer;
     private IncomingHostFile? _incomingHostFile;
@@ -126,6 +128,12 @@ public sealed class ControllerService : IAsyncDisposable
 
     /// <summary>Raised on the receive loop when the host clipboard text arrives.</summary>
     public event Action<string>? ClipboardReceived;
+
+    /// <summary>Raised on the receive loop when the host clipboard image (PNG bytes) arrives.</summary>
+    public event Action<byte[]>? ClipboardImageReceived;
+
+    /// <summary>Raised once all files of a host clipboard copy batch have been saved locally.</summary>
+    public event Action<IReadOnlyList<string>>? ClipboardFilesReceived;
 
     /// <summary>Raised on the receive loop when the host offers a file; the subscriber accepts or declines the offer.</summary>
     public event Action<HostFileOffer>? HostFileOffered;
@@ -400,6 +408,14 @@ public sealed class ControllerService : IAsyncDisposable
 
                         break;
 
+                    case SessionPacket.ClipboardImage clipboardImage:
+                        if (!IsViewOnly)
+                        {
+                            RaiseClipboardImage(clipboardImage.Png);
+                        }
+
+                        break;
+
                     case SessionPacket.FileChunk chunk:
                         await HandleHostFileChunkAsync(chunk.Chunk, ct).ConfigureAwait(false);
                         break;
@@ -540,6 +556,36 @@ public sealed class ControllerService : IAsyncDisposable
             ? Task.FromResult(false)
             : SendControlAsync(new ControlMessage { Type = ControlTypes.ClipboardSet, Text = text }, cancellationToken);
 
+    /// <summary>Sends a PNG clipboard image to the host. Disabled in view-only sessions or when the image is invalid/too large.</summary>
+    public async Task<bool> SendClipboardImageAsync(byte[] png, CancellationToken cancellationToken = default)
+    {
+        if (IsViewOnly || !ClipboardRules.IsValidImage(png))
+        {
+            return false;
+        }
+
+        var session = _session;
+        if (session is null || session.IsClosed || Volatile.Read(ref _closedRaised) != 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            await session.SendClipboardImageAsync(png, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch
+        {
+            Finish("connection_lost");
+            return false;
+        }
+    }
+
     public Task<bool> PingAsync(int id, CancellationToken cancellationToken = default) =>
         SendControlAsync(new ControlMessage
         {
@@ -553,7 +599,12 @@ public sealed class ControllerService : IAsyncDisposable
     /// receive folder (Downloads\DrishtiRemote by default) under a sanitized, collision-free name.
     /// Returns a failed result instead of throwing when the connection drops or the transfer is rejected.
     /// </summary>
-    public async Task<FileTransferResult> SendFileAsync(string localPath, IProgress<FileTransferProgress>? progress = null, CancellationToken cancellationToken = default)
+    public async Task<FileTransferResult> SendFileAsync(
+        string localPath,
+        IProgress<FileTransferProgress>? progress = null,
+        CancellationToken cancellationToken = default,
+        string? clipboardGroup = null,
+        bool clipboardLast = false)
     {
         if (IsViewOnly)
         {
@@ -563,6 +614,17 @@ public sealed class ControllerService : IAsyncDisposable
         if (string.IsNullOrWhiteSpace(localPath))
         {
             return FileTransferResult.Fail("Choose a file to send.");
+        }
+
+        string? normalizedGroup = null;
+        if (clipboardGroup is not null)
+        {
+            if (!Guid.TryParse(clipboardGroup, out var parsedGroup) || parsedGroup == Guid.Empty)
+            {
+                return FileTransferResult.Fail("The clipboard file group is not valid.");
+            }
+
+            normalizedGroup = parsedGroup.ToString("D");
         }
 
         FileInfo fileInfo;
@@ -583,6 +645,11 @@ public sealed class ControllerService : IAsyncDisposable
         if (size < 0 || size > FileTransferRules.MaxFileSize)
         {
             return FileTransferResult.Fail("Files larger than 2 GB are not supported.");
+        }
+
+        if (normalizedGroup is not null && size > ClipboardRules.MaxFileBytes)
+        {
+            return FileTransferResult.Fail($"Clipboard sync skips files larger than {ClipboardRules.MaxFileBytes / (1024 * 1024)} MB.");
         }
 
         if (!IsConnected)
@@ -657,6 +724,8 @@ public sealed class ControllerService : IAsyncDisposable
                     FileName = fileName,
                     FileSize = size,
                     ResumeKey = resumeKey,
+                    ClipboardGroup = normalizedGroup,
+                    ClipboardLast = normalizedGroup is null ? null : clipboardLast,
                 }, cancellationToken).ConfigureAwait(false))
                 {
                     return cancellationToken.IsCancellationRequested
@@ -927,7 +996,59 @@ public sealed class ControllerService : IAsyncDisposable
             resumeOffset = FileTransferRules.InspectResumableOffset(_receivedFilesDirectory, resumeKey, size);
         }
 
-        var offer = new HostFileOffer(transferId, safeName, size, DateTimeOffset.UtcNow + HostFileOfferTimeout, resumeKey, resumeOffset);
+        string? clipboardGroup = null;
+        var clipboardLast = false;
+        if (!string.IsNullOrEmpty(message.ClipboardGroup))
+        {
+            if (!Guid.TryParse(message.ClipboardGroup, out var parsedGroup) || parsedGroup == Guid.Empty)
+            {
+                _ = RejectHostFileOfferAsync(transferId, "The clipboard file group is not valid.");
+                return;
+            }
+
+            if (size > ClipboardRules.MaxFileBytes)
+            {
+                _ = RejectHostFileOfferAsync(
+                    transferId,
+                    $"Clipboard sync skips files larger than {ClipboardRules.MaxFileBytes / (1024 * 1024)} MB.");
+                return;
+            }
+
+            clipboardGroup = parsedGroup.ToString("D");
+            clipboardLast = message.ClipboardLast ?? false;
+
+            string? groupError = null;
+            lock (_hostClipboardGroupsLock)
+            {
+                if (_hostClipboardGroups.TryGetValue(clipboardGroup, out var batch))
+                {
+                    if (batch.Paths.Count >= ClipboardRules.MaxFiles)
+                    {
+                        groupError = $"Clipboard sync supports at most {ClipboardRules.MaxFiles} files at a time.";
+                    }
+                    else if (batch.TotalBytes + size > ClipboardRules.MaxFilesTotalBytes)
+                    {
+                        groupError = $"Clipboard sync skips more than {ClipboardRules.MaxFilesTotalBytes / (1024 * 1024)} MB of files at a time.";
+                    }
+                }
+            }
+
+            if (groupError is not null)
+            {
+                _ = RejectHostFileOfferAsync(transferId, groupError);
+                return;
+            }
+        }
+
+        var offer = new HostFileOffer(
+            transferId,
+            safeName,
+            size,
+            DateTimeOffset.UtcNow + HostFileOfferTimeout,
+            resumeKey,
+            resumeOffset,
+            clipboardGroup,
+            clipboardLast);
         var busy = false;
         lock (_hostFileGate)
         {
@@ -947,20 +1068,28 @@ public sealed class ControllerService : IAsyncDisposable
             return;
         }
 
-        var handler = HostFileOffered;
-        if (handler is null)
+        if (clipboardGroup is not null)
         {
-            offer.Decline();
+            // Clipboard file batches are accepted automatically (no prompt); limits were checked above.
+            offer.Accept();
         }
         else
         {
-            try
-            {
-                handler(offer);
-            }
-            catch
+            var handler = HostFileOffered;
+            if (handler is null)
             {
                 offer.Decline();
+            }
+            else
+            {
+                try
+                {
+                    handler(offer);
+                }
+                catch
+                {
+                    offer.Decline();
+                }
             }
         }
 
@@ -1019,6 +1148,8 @@ public sealed class ControllerService : IAsyncDisposable
                     Stream = stream,
                     Received = resumeOffset,
                     WasResumed = resumeOffset > 0,
+                    ClipboardGroup = offer.ClipboardGroup,
+                    ClipboardLast = offer.ClipboardLast,
                 };
             }
             else
@@ -1031,6 +1162,8 @@ public sealed class ControllerService : IAsyncDisposable
                     Path = path,
                     Size = offer.FileSize,
                     Stream = stream,
+                    ClipboardGroup = offer.ClipboardGroup,
+                    ClipboardLast = offer.ClipboardLast,
                 };
             }
         }
@@ -1080,7 +1213,7 @@ public sealed class ControllerService : IAsyncDisposable
             return;
         }
 
-        if (Volatile.Read(ref _closedRaised) == 0)
+        if (Volatile.Read(ref _closedRaised) == 0 && incoming.ClipboardGroup is null)
         {
             RaiseHostFileProgress(new FileTransferProgress(incoming.FileName, incoming.Received, incoming.Size)
             {
@@ -1126,10 +1259,13 @@ public sealed class ControllerService : IAsyncDisposable
             return;
         }
 
-        RaiseHostFileProgress(new FileTransferProgress(incoming.FileName, incoming.Received, incoming.Size)
+        if (incoming.ClipboardGroup is null)
         {
-            Resumed = incoming.WasResumed,
-        });
+            RaiseHostFileProgress(new FileTransferProgress(incoming.FileName, incoming.Received, incoming.Size)
+            {
+                Resumed = incoming.WasResumed,
+            });
+        }
     }
 
     private async Task HandleHostFileCompleteAsync(ControlMessage message, CancellationToken ct)
@@ -1153,6 +1289,7 @@ public sealed class ControllerService : IAsyncDisposable
 
         if (incoming.Received != incoming.Size)
         {
+            ClearHostClipboardGroup(incoming.ClipboardGroup);
             incoming.AbortAndDelete();
             await SendControlAsync(new ControlMessage
             {
@@ -1160,28 +1297,35 @@ public sealed class ControllerService : IAsyncDisposable
                 TransferId = transferId.ToString("D"),
                 Message = "The file size did not match the announcement.",
             }, ct).ConfigureAwait(false);
-            RaiseHostFileCompleted(FileTransferResult.Fail("The received file was incomplete."));
+            if (incoming.ClipboardGroup is null)
+            {
+                RaiseHostFileCompleted(FileTransferResult.Fail("The received file was incomplete."));
+            }
+
             return;
         }
 
         var finalName = incoming.FileName;
+        var finalPath = incoming.Path;
         try
         {
             await incoming.Stream.FlushAsync(ct).ConfigureAwait(false);
             await incoming.Stream.DisposeAsync().ConfigureAwait(false);
             if (incoming.ResumeKey is not null)
             {
-                var (savedName, _) = FileTransferRules.FinalizeResumablePartial(
+                var (savedName, savedPath) = FileTransferRules.FinalizeResumablePartial(
                     _receivedFilesDirectory,
                     incoming.ResumeKey,
                     incoming.FileName);
                 finalName = savedName;
+                finalPath = savedPath;
             }
 
             incoming.MarkClosed();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
         {
+            ClearHostClipboardGroup(incoming.ClipboardGroup);
             incoming.AbortAndDelete();
             await SendControlAsync(new ControlMessage
             {
@@ -1189,8 +1333,33 @@ public sealed class ControllerService : IAsyncDisposable
                 TransferId = transferId.ToString("D"),
                 Message = "This PC could not finish writing the file.",
             }, ct).ConfigureAwait(false);
-            RaiseHostFileCompleted(FileTransferResult.Fail("This PC could not finish saving the file."));
+            if (incoming.ClipboardGroup is null)
+            {
+                RaiseHostFileCompleted(FileTransferResult.Fail("This PC could not finish saving the file."));
+            }
+
             return;
+        }
+
+        string[]? clipboardFiles = null;
+        if (incoming.ClipboardGroup is not null && !string.IsNullOrEmpty(finalPath))
+        {
+            lock (_hostClipboardGroupsLock)
+            {
+                if (!_hostClipboardGroups.TryGetValue(incoming.ClipboardGroup, out var batch))
+                {
+                    batch = new ClipboardFileBatch();
+                    _hostClipboardGroups[incoming.ClipboardGroup] = batch;
+                }
+
+                batch.Paths.Add(finalPath!);
+                batch.TotalBytes += incoming.Size;
+                if (incoming.ClipboardLast)
+                {
+                    clipboardFiles = batch.Paths.ToArray();
+                    _hostClipboardGroups.Remove(incoming.ClipboardGroup);
+                }
+            }
         }
 
         await SendControlAsync(new ControlMessage
@@ -1200,7 +1369,15 @@ public sealed class ControllerService : IAsyncDisposable
             FileName = finalName,
             FileSize = incoming.Size,
         }, ct).ConfigureAwait(false);
-        RaiseHostFileCompleted(FileTransferResult.Ok(finalName, incoming.WasResumed));
+        if (incoming.ClipboardGroup is null)
+        {
+            RaiseHostFileCompleted(FileTransferResult.Ok(finalName, incoming.WasResumed));
+        }
+
+        if (clipboardFiles is not null && !IsViewOnly)
+        {
+            RaiseClipboardFiles(clipboardFiles);
+        }
     }
 
     private void HandleHostFileCancel(ControlMessage message)
@@ -1225,8 +1402,12 @@ public sealed class ControllerService : IAsyncDisposable
             return;
         }
 
+        ClearHostClipboardGroup(incoming.ClipboardGroup);
         incoming.CancelAndPreserve();
-        RaiseHostFileCompleted(FileTransferResult.Fail("The file transfer was canceled."));
+        if (incoming.ClipboardGroup is null)
+        {
+            RaiseHostFileCompleted(FileTransferResult.Fail("The file transfer was canceled."));
+        }
     }
 
     private async Task FailIncomingHostFileAsync(IncomingHostFile incoming, string error, CancellationToken ct)
@@ -1239,13 +1420,16 @@ public sealed class ControllerService : IAsyncDisposable
                 TransferId = incoming.Id.ToString("D"),
                 Message = error,
             }, ct).ConfigureAwait(false);
-            RaiseHostFileCompleted(FileTransferResult.Fail(error));
+            if (incoming.ClipboardGroup is null)
+            {
+                RaiseHostFileCompleted(FileTransferResult.Fail(error));
+            }
         }
     }
 
     private void FailIncomingHostFile(IncomingHostFile incoming, string error)
     {
-        if (RemoveIncomingHostFile(incoming))
+        if (RemoveIncomingHostFile(incoming) && incoming.ClipboardGroup is null)
         {
             RaiseHostFileCompleted(FileTransferResult.Fail(error));
         }
@@ -1264,6 +1448,7 @@ public sealed class ControllerService : IAsyncDisposable
         }
 
         incoming.AbortAndDelete();
+        ClearHostClipboardGroup(incoming.ClipboardGroup);
         return removed;
     }
 
@@ -1293,8 +1478,36 @@ public sealed class ControllerService : IAsyncDisposable
         offer?.Decline();
         if (incoming is not null)
         {
+            ClearHostClipboardGroup(incoming.ClipboardGroup);
             incoming.CancelAndPreserve();
-            RaiseHostFileCompleted(FileTransferResult.Fail(error));
+            if (incoming.ClipboardGroup is null)
+            {
+                RaiseHostFileCompleted(FileTransferResult.Fail(error));
+            }
+        }
+
+        lock (_hostClipboardGroupsLock)
+        {
+            _hostClipboardGroups.Clear();
+        }
+    }
+
+    private sealed class ClipboardFileBatch
+    {
+        public List<string> Paths { get; } = [];
+        public long TotalBytes { get; set; }
+    }
+
+    private void ClearHostClipboardGroup(string? group)
+    {
+        if (group is null)
+        {
+            return;
+        }
+
+        lock (_hostClipboardGroupsLock)
+        {
+            _hostClipboardGroups.Remove(group);
         }
     }
 
@@ -1353,6 +1566,8 @@ public sealed class ControllerService : IAsyncDisposable
         public required FileStream Stream { get; init; }
         public long Received { get; set; }
         public bool WasResumed { get; init; }
+        public string? ClipboardGroup { get; init; }
+        public bool ClipboardLast { get; init; }
 
         public void MarkClosed() => _closed = true;
 
@@ -1597,6 +1812,40 @@ public sealed class ControllerService : IAsyncDisposable
         try
         {
             ClipboardReceived?.Invoke(text);
+        }
+        catch
+        {
+            // ignored
+        }
+    }
+
+    private void RaiseClipboardImage(byte[] png)
+    {
+        if (IsViewOnly)
+        {
+            return;
+        }
+
+        try
+        {
+            ClipboardImageReceived?.Invoke(png);
+        }
+        catch
+        {
+            // ignored
+        }
+    }
+
+    private void RaiseClipboardFiles(IReadOnlyList<string> paths)
+    {
+        if (IsViewOnly || paths.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            ClipboardFilesReceived?.Invoke(paths);
         }
         catch
         {

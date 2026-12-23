@@ -41,6 +41,10 @@ internal static class NativeMethods
     internal const uint MAPVK_VK_TO_VSC = 0;
 
     internal const uint CF_UNICODETEXT = 13;
+    internal const uint CF_DIB = 8;
+    internal const uint CF_HDROP = 15;
+    internal const uint CF_DIBV5 = 17;
+    internal const uint BI_BITFIELDS = 3;
     internal const uint GMEM_MOVEABLE = 0x0002;
 
     // ---- GDI ----
@@ -120,6 +124,12 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern uint RegisterClipboardFormat(string lpszFormat);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    internal static extern uint DragQueryFile(IntPtr hDrop, uint iFile, [Out] char[]? lpszFile, uint cch);
+
     // ---- Global memory ----
     [DllImport("kernel32.dll", SetLastError = true)]
     internal static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
@@ -155,6 +165,15 @@ internal static class NativeMethods
     {
         public int X;
         public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct DROPFILES
+    {
+        public uint pFiles;
+        public POINT pt;
+        public int fNC;
+        public int fWide;
     }
 
     [StructLayout(LayoutKind.Sequential)]

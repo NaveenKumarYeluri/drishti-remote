@@ -114,6 +114,10 @@ public sealed class ControlMessage
     public long? FileSize { get; set; }
     public string? ResumeKey { get; set; }
     public long? ResumeOffset { get; set; }
+
+    // clipboard file sync (file_start / host_file_start): files of one copy batch share ClipboardGroup
+    public string? ClipboardGroup { get; set; }
+    public bool? ClipboardLast { get; set; }
 }
 
 public static class ControlMessageSerializer

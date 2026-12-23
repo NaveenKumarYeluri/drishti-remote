@@ -8,7 +8,7 @@ public sealed class HostFileOffer
 {
     private readonly TaskCompletionSource<bool> _decision = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    internal HostFileOffer(Guid transferId, string fileName, long fileSize, DateTimeOffset expiresAtUtc, string? resumeKey = null, long resumeOffset = 0)
+    internal HostFileOffer(Guid transferId, string fileName, long fileSize, DateTimeOffset expiresAtUtc, string? resumeKey = null, long resumeOffset = 0, string? clipboardGroup = null, bool clipboardLast = false)
     {
         TransferId = transferId;
         FileName = fileName;
@@ -16,6 +16,8 @@ public sealed class HostFileOffer
         ExpiresAtUtc = expiresAtUtc;
         ResumeKey = resumeKey;
         ResumeOffset = Math.Clamp(resumeOffset, 0, Math.Max(0, fileSize));
+        ClipboardGroup = clipboardGroup;
+        ClipboardLast = clipboardLast;
     }
 
     public Guid TransferId { get; }
@@ -30,6 +32,12 @@ public sealed class HostFileOffer
     public bool IsResume => ResumeOffset > 0;
 
     internal string? ResumeKey { get; }
+
+    /// <summary>Non-null when this file is part of an automatic clipboard-files sync batch (accepted without a prompt).</summary>
+    internal string? ClipboardGroup { get; }
+
+    /// <summary>True for the last file of a clipboard-files sync batch; its completion updates the clipboard.</summary>
+    internal bool ClipboardLast { get; }
 
     public DateTimeOffset ExpiresAtUtc { get; }
 

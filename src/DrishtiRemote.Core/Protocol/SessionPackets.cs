@@ -9,6 +9,7 @@ public enum PacketKind : byte
     Control = 2,
     Clipboard = 3,
     FileChunk = 4,
+    ClipboardImage = 5,
 }
 
 public sealed record DisplayInfo
@@ -164,6 +165,7 @@ public abstract record SessionPacket
     public sealed record Video(VideoFramePacket Frame) : SessionPacket;
     public sealed record Control(ControlMessage Message) : SessionPacket;
     public sealed record ClipboardText(string Text) : SessionPacket;
+    public sealed record ClipboardImage(byte[] Png) : SessionPacket;
     public sealed record FileChunk(FileChunkPacket Chunk) : SessionPacket;
 }
 
@@ -193,6 +195,20 @@ public static class SessionPacketCodec
         var output = new byte[1 + bytes.Length];
         output[0] = (byte)PacketKind.Clipboard;
         bytes.CopyTo(output.AsSpan(1));
+        return output;
+    }
+
+    public static byte[] EncodeClipboardImage(byte[] png)
+    {
+        ArgumentNullException.ThrowIfNull(png);
+        if (!ClipboardRules.IsValidImage(png))
+        {
+            throw new ArgumentException("Clipboard image must be a PNG within the size limit.", nameof(png));
+        }
+
+        var output = new byte[1 + png.Length];
+        output[0] = (byte)PacketKind.ClipboardImage;
+        png.CopyTo(output.AsSpan(1));
         return output;
     }
 
@@ -233,6 +249,10 @@ public static class SessionPacketCodec
 
             case PacketKind.Clipboard:
                 return new SessionPacket.ClipboardText(Encoding.UTF8.GetString(payload));
+
+            case PacketKind.ClipboardImage:
+                var png = payload.ToArray();
+                return ClipboardRules.IsValidImage(png) ? new SessionPacket.ClipboardImage(png) : null;
 
             case PacketKind.VideoFrame:
                 return VideoFramePacket.TryDecode(payload, out var frame) && frame is not null
