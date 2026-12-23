@@ -40,10 +40,10 @@ public class EndpointParserTests
     public void FormatDirectEndpoints_FiltersAndOrdersPrivateLanFirst()
     {
         var result = EndpointParser.FormatDirectEndpoints(
-            ["8.8.8.8", "192.168.1.20", "127.0.0.1", "169.254.10.20", "::1", "not-an-ip", "10.171.247.202", "192.168.1.20", " 172.20.0.5  "],
+            ["8.8.8.8", "192.168.1.20", "127.0.0.1", "169.254.10.20", "::1", "not-an-ip", "10.20.30.40", "192.168.1.20", " 172.20.0.5  "],
             47821);
 
-        Assert.Equal(["192.168.1.20:47821", "10.171.247.202:47821", "172.20.0.5:47821", "8.8.8.8:47821"], result);
+        Assert.Equal(["192.168.1.20:47821", "10.20.30.40:47821", "172.20.0.5:47821", "8.8.8.8:47821"], result);
     }
 
     [Theory]

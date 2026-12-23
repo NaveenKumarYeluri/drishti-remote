@@ -149,7 +149,7 @@ public class LocalRelayTests
     [InlineData("ws://127.0.0.1:47800", 47800, "ws://127.0.0.1:47800")]
     [InlineData("ws://127.0.0.1:47800/", 47800, "ws://127.0.0.1:47800")]
     [InlineData("http://127.0.0.1:47800", 47800, "ws://127.0.0.1:47800")]
-    [InlineData("  ws://10.171.247.202:49000  ", 49000, "ws://10.171.247.202:49000")]
+    [InlineData("  ws://10.20.30.40:49000  ", 49000, "ws://10.20.30.40:49000")]
     public void RelayUrl_AcceptsPlainWebSocketRootUrls(string input, int expectedPort, string expectedUrl)
     {
         Assert.True(LocalRelayService.TryParseLocalRelayUrl(input, out var port, out var url, out var problem));
