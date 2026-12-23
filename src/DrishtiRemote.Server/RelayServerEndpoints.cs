@@ -1,4 +1,8 @@
+using System.Net;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using DrishtiRemote.Core.Protocol;
 
 namespace DrishtiRemote.Server;
@@ -7,11 +11,17 @@ namespace DrishtiRemote.Server;
 public static class RelayServerEndpoints
 {
     public const string Version = "0.1.0";
+    public const string ControlTokenHeader = RelayControl.TokenHeader;
+    public const string ControlTokenEnvironmentVariable = RelayControl.TokenEnvironmentVariable;
 
     private static readonly byte[] FaviconSvg = LoadBrandAsset("DrishtiRemote.Server.Assets.favicon.svg");
     private static readonly byte[] FaviconIco = LoadBrandAsset("DrishtiRemote.Server.Assets.favicon.ico");
+    private static readonly JsonSerializerOptions ControlJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+    };
 
-    public static void MapRelayEndpoints(this WebApplication app)
+    public static void MapRelayEndpoints(this WebApplication app, string? controlToken = null)
     {
         app.UseWebSockets(new WebSocketOptions
         {
@@ -23,6 +33,7 @@ public static class RelayServerEndpoints
             status = "ok",
             service = "drishti-relay",
             version = Version,
+            paused = hub.IsPaused,
             onlineHosts = hub.OnlineHosts,
             activeSessions = hub.ActiveSessions,
             timeUtc = DateTime.UtcNow,
@@ -41,6 +52,57 @@ public static class RelayServerEndpoints
         app.MapGet("/favicon.svg", () => Results.Bytes(FaviconSvg, "image/svg+xml"));
         app.MapGet("/favicon.ico", () => Results.Bytes(FaviconIco, "image/x-icon"));
         app.MapGet("/", () => Results.Content(LandingHtml, "text/html; charset=utf-8"));
+
+        if (!string.IsNullOrEmpty(controlToken))
+        {
+            // Loopback-only lifecycle control used when the desktop app hosts a local relay.
+            // Only mapped when a per-launch token is configured; production relays do not expose it.
+            app.MapPost(RelayControl.Path, async (HttpContext context) =>
+            {
+                if (context.Connection.RemoteIpAddress is { } remote && !IPAddress.IsLoopback(remote))
+                {
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                }
+
+                var provided = context.Request.Headers[ControlTokenHeader].ToString();
+                if (!FixedTimeEquals(provided, controlToken))
+                {
+                    return Results.StatusCode(StatusCodes.Status401Unauthorized);
+                }
+
+                ControlRequest? request;
+                try
+                {
+                    request = await JsonSerializer.DeserializeAsync<ControlRequest>(context.Request.Body, ControlJsonOptions, context.RequestAborted).ConfigureAwait(false);
+                }
+                catch (JsonException)
+                {
+                    return Results.BadRequest(new { error = "invalid_json" });
+                }
+
+                var action = request?.Action?.Trim().ToLowerInvariant();
+                var hub = context.RequestServices.GetRequiredService<RelayHub>();
+                switch (action)
+                {
+                    case RelayControl.ActionPause:
+                        hub.SetPaused(true);
+                        return Results.Json(new { status = "ok", paused = hub.IsPaused });
+                    case RelayControl.ActionResume:
+                        hub.SetPaused(false);
+                        return Results.Json(new { status = "ok", paused = hub.IsPaused });
+                    case RelayControl.ActionShutdown:
+                        var lifetime = context.RequestServices.GetRequiredService<IHostApplicationLifetime>();
+                        _ = Task.Run(async () =>
+                        {
+                            await Task.Delay(100).ConfigureAwait(false);
+                            lifetime.StopApplication();
+                        });
+                        return Results.Json(new { status = "stopping" });
+                    default:
+                        return Results.BadRequest(new { error = "unknown_action" });
+                }
+            });
+        }
 
         app.Map("/ws/host", async context =>
         {
@@ -69,6 +131,19 @@ public static class RelayServerEndpoints
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             await hub.HandleControllerAsync(socket, context.RequestAborted);
         });
+    }
+
+    private static bool FixedTimeEquals(string provided, string expected)
+    {
+        var providedBytes = Encoding.UTF8.GetBytes(provided);
+        var expectedBytes = Encoding.UTF8.GetBytes(expected);
+        return providedBytes.Length == expectedBytes.Length &&
+               CryptographicOperations.FixedTimeEquals(providedBytes, expectedBytes);
+    }
+
+    private sealed class ControlRequest
+    {
+        public string? Action { get; set; }
     }
 
     private static byte[] LoadBrandAsset(string resourceName)

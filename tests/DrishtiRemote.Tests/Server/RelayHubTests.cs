@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
 using DrishtiRemote.Core.Protocol;
 using DrishtiRemote.Tests.Server;
 
@@ -13,6 +15,25 @@ public class RelayHubTests : IClassFixture<RelayServerFixture>
     public RelayHubTests(RelayServerFixture fixture)
     {
         _fixture = fixture;
+    }
+
+    private async Task<HttpResponseMessage> SendControlAsync(HttpClient http, string action, string? token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{_fixture.HttpUrl}{RelayControl.Path}");
+        if (token is not null)
+        {
+            request.Headers.TryAddWithoutValidation(RelayControl.TokenHeader, token);
+        }
+
+        request.Content = new StringContent($"{{\"action\":\"{action}\"}}", Encoding.UTF8, "application/json");
+        return await http.SendAsync(request);
+    }
+
+    private static async Task<bool> GetPausedAsync(HttpClient http, string httpUrl)
+    {
+        var health = await http.GetFromJsonAsync<Dictionary<string, JsonElement>>($"{httpUrl}/healthz");
+        Assert.NotNull(health);
+        return health!["paused"].GetBoolean();
     }
 
     private async Task<(TestWsClient Host, TestWsClient Controller, Guid SessionId)> CreateSessionAsync(string hostName = "Host PC")
@@ -222,5 +243,108 @@ public class RelayHubTests : IClassFixture<RelayServerFixture>
         var peerLeft = await controller.ReceiveSignalAsync(SignalTypes.PeerLeft);
         Assert.Equal(sid.ToString("N"), peerLeft.SessionId);
         Assert.Equal("host_disconnected", peerLeft.Reason);
+    }
+
+    [Fact]
+    public async Task ControlEndpoint_RequiresTokenAndTogglesPause()
+    {
+        using var http = new HttpClient();
+        Assert.False(await GetPausedAsync(http, _fixture.HttpUrl));
+
+        using (var wrongToken = await SendControlAsync(http, RelayControl.ActionPause, "wrong-token"))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, wrongToken.StatusCode);
+        }
+
+        using (var missingToken = await SendControlAsync(http, RelayControl.ActionPause, null))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, missingToken.StatusCode);
+        }
+
+        try
+        {
+            using var pause = await SendControlAsync(http, RelayControl.ActionPause, RelayServerFixture.ControlToken);
+            Assert.Equal(HttpStatusCode.OK, pause.StatusCode);
+            Assert.True(await GetPausedAsync(http, _fixture.HttpUrl));
+
+            using var resume = await SendControlAsync(http, RelayControl.ActionResume, RelayServerFixture.ControlToken);
+            Assert.Equal(HttpStatusCode.OK, resume.StatusCode);
+            Assert.False(await GetPausedAsync(http, _fixture.HttpUrl));
+        }
+        finally
+        {
+            using var cleanup = await SendControlAsync(http, RelayControl.ActionResume, RelayServerFixture.ControlToken);
+            await cleanup.Content.ReadAsStringAsync();
+        }
+    }
+
+    [Fact]
+    public async Task PausedRelay_RefusesNewHostsAndControllers_ButKeepsExistingSession()
+    {
+        var (host, controller, sid) = await CreateSessionAsync();
+        await using var _h = host;
+        await using var _c = controller;
+        using var http = new HttpClient();
+
+        using var pause = await SendControlAsync(http, RelayControl.ActionPause, RelayServerFixture.ControlToken);
+        Assert.Equal(HttpStatusCode.OK, pause.StatusCode);
+
+        try
+        {
+            Assert.True(await GetPausedAsync(http, _fixture.HttpUrl));
+
+            await using var rejectedHost = new TestWsClient();
+            await rejectedHost.ConnectAsync(_fixture.WsUrl("/ws/host"));
+            await rejectedHost.SendJsonAsync(new SignalMessage
+            {
+                Type = SignalTypes.Register,
+                DeviceId = Random.Shared.Next(100000000, 999999999).ToString(),
+                Name = "Paused Host",
+            });
+            var registerFailed = await rejectedHost.ReceiveSignalAsync(SignalTypes.RegisterFailed);
+            Assert.Equal(SignalTypes.ErrRelayPaused, registerFailed.Code);
+
+            await using var rejectedController = new TestWsClient();
+            await rejectedController.ConnectAsync(_fixture.WsUrl("/ws/control"));
+            await rejectedController.SendJsonAsync(new SignalMessage
+            {
+                Type = SignalTypes.Connect,
+                RequestId = "req-paused",
+                TargetId = HostId,
+                ControllerName = "Paused Controller",
+            });
+            var connectFailed = await rejectedController.ReceiveSignalAsync(SignalTypes.ConnectFailed);
+            Assert.Equal("req-paused", connectFailed.RequestId);
+            Assert.Equal(SignalTypes.ErrRelayPaused, connectFailed.Code);
+
+            // Existing paired sessions keep relaying while paused.
+            await controller.SendJsonAsync(new SignalMessage
+            {
+                Type = SignalTypes.Relay,
+                SessionId = sid.ToString("N"),
+                Data = "cGF1c2Vk",
+            });
+            var relayed = await host.ReceiveSignalAsync(SignalTypes.Relay);
+            Assert.Equal("cGF1c2Vk", relayed.Data);
+        }
+        finally
+        {
+            using var resume = await SendControlAsync(http, RelayControl.ActionResume, RelayServerFixture.ControlToken);
+            await resume.Content.ReadAsStringAsync();
+        }
+
+        Assert.False(await GetPausedAsync(http, _fixture.HttpUrl));
+
+        await using var acceptedHost = new TestWsClient();
+        await acceptedHost.ConnectAsync(_fixture.WsUrl("/ws/host"));
+        var acceptedId = Random.Shared.Next(100000000, 999999999).ToString();
+        await acceptedHost.SendJsonAsync(new SignalMessage
+        {
+            Type = SignalTypes.Register,
+            DeviceId = acceptedId,
+            Name = "Resumed Host",
+        });
+        var registered = await acceptedHost.ReceiveSignalAsync(SignalTypes.Registered);
+        Assert.Equal(acceptedId, registered.DeviceId);
     }
 }

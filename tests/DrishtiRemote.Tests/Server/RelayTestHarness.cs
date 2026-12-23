@@ -14,6 +14,7 @@ namespace DrishtiRemote.Tests.Server;
 
 public sealed class RelayServerFixture : IAsyncLifetime
 {
+    public const string ControlToken = "test-control-token";
     private WebApplication? _app;
 
     public string HttpUrl { get; private set; } = string.Empty;
@@ -28,7 +29,7 @@ public sealed class RelayServerFixture : IAsyncLifetime
         builder.Services.AddSingleton<RelayHub>();
 
         _app = builder.Build();
-        _app.MapRelayEndpoints();
+        _app.MapRelayEndpoints(ControlToken);
         await _app.StartAsync();
 
         var addresses = _app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses;

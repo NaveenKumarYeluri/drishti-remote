@@ -41,6 +41,7 @@ public static class SignalTypes
     public const string ErrSessionNotFound = "session_not_found";
     public const string ErrRateLimited = "rate_limited";
     public const string ErrServerBusy = "server_busy";
+    public const string ErrRelayPaused = "relay_paused";
     public const string ErrInvalidMessage = "invalid_message";
     public const string ErrMessageTooLarge = "message_too_large";
 }

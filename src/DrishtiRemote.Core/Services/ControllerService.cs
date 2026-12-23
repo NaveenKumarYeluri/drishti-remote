@@ -80,6 +80,7 @@ public static class ControllerErrors
     public const string Timeout = "timeout";
     public const string Offline = "offline";
     public const string HostBusy = "host_busy";
+    public const string Paused = "relay_paused";
     public const string ProtocolError = HandshakeErrors.ProtocolError;
 
     public static string ToUserMessage(string? code, string? detail = null) => code switch
@@ -90,6 +91,7 @@ public static class ControllerErrors
         Timeout => detail ?? "The connection timed out. Check the address and network, then try again.",
         Offline => "That device is offline or does not exist on this relay. Check the 9-digit ID and make sure the host is online.",
         HostBusy => "That device already has the maximum number of active sessions. Try again in a moment.",
+        Paused => "The relay server is paused. Try again shortly.",
         ProtocolError => "The remote device sent an unexpected response.",
         _ => detail ?? HandshakeErrors.ToUserMessage(code),
     };

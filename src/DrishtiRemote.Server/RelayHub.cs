@@ -21,6 +21,7 @@ public sealed class RelayHub
     private readonly ConcurrentDictionary<string, HostConnection> _hosts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Guid, RelaySession> _sessions = new();
     private readonly ILogger<RelayHub> _logger;
+    private int _paused;
 
     public RelayHub(ILogger<RelayHub> logger)
     {
@@ -32,6 +33,11 @@ public sealed class RelayHub
     public int ActiveSessions => _sessions.Count;
 
     public bool IsHostOnline(string deviceId) => _hosts.ContainsKey(deviceId);
+
+    /// <summary>When paused, new host registrations and controller connect requests are refused; existing sessions keep relaying.</summary>
+    public bool IsPaused => Volatile.Read(ref _paused) != 0;
+
+    public void SetPaused(bool paused) => Volatile.Write(ref _paused, paused ? 1 : 0);
 
     public async Task HandleHostAsync(WebSocket socket, CancellationToken cancellationToken)
     {
@@ -62,6 +68,18 @@ public sealed class RelayHub
             if (!IsValidDeviceId(deviceId))
             {
                 await SendAndCloseAsync(peer, Error(SignalTypes.ErrInvalidRequest, "Device ID must be exactly 9 digits."), cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            if (IsPaused)
+            {
+                await SendAndCloseAsync(peer, Json(new SignalMessage
+                {
+                    Type = SignalTypes.RegisterFailed,
+                    Code = SignalTypes.ErrRelayPaused,
+                    Message = "The relay server is paused. Try again shortly.",
+                    DeviceId = deviceId,
+                }), cancellationToken).ConfigureAwait(false);
                 return;
             }
 
@@ -238,6 +256,12 @@ public sealed class RelayHub
         if (!IsValidDeviceId(targetId))
         {
             await SendConnectFailedAsync(controller, requestId, SignalTypes.ErrInvalidRequest, "Remote ID must be exactly 9 digits.").ConfigureAwait(false);
+            return;
+        }
+
+        if (IsPaused)
+        {
+            await SendConnectFailedAsync(controller, requestId, SignalTypes.ErrRelayPaused, "The relay server is paused. Try again shortly.").ConfigureAwait(false);
             return;
         }
 
