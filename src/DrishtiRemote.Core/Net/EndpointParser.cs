@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Sockets;
 
 namespace DrishtiRemote.Core.Net;
 
@@ -163,17 +164,21 @@ public static class EndpointParser
             foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (nic.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up ||
-                    nic.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback)
+                    nic.NetworkInterfaceType is System.Net.NetworkInformation.NetworkInterfaceType.Loopback
+                        or System.Net.NetworkInformation.NetworkInterfaceType.Tunnel)
                 {
                     continue;
                 }
 
                 foreach (var unicast in nic.GetIPProperties().UnicastAddresses)
                 {
-                    if (unicast.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
-                        !IPAddress.IsLoopback(unicast.Address))
+                    var address = unicast.Address;
+                    if (address.AddressFamily == AddressFamily.InterNetwork &&
+                        !IPAddress.IsLoopback(address) &&
+                        !address.Equals(IPAddress.Any) &&
+                        !IsIPv4LinkLocal(address))
                     {
-                        var text = unicast.Address.ToString();
+                        var text = address.ToString();
                         if (!results.Contains(text))
                         {
                             results.Add(text);
@@ -188,5 +193,56 @@ public static class EndpointParser
         }
 
         return results;
+    }
+
+    /// <summary>
+    /// Formats local IPv4 addresses as "ip:port" direct-connect endpoints for display.
+    /// Invalid, loopback, and link-local addresses are dropped; private LAN ranges come first.
+    /// </summary>
+    public static IReadOnlyList<string> FormatDirectEndpoints(IEnumerable<string>? addresses, int port)
+    {
+        if (addresses is null || port is < 1 or > 65535)
+        {
+            return [];
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var results = new List<(string Endpoint, int Priority)>();
+        foreach (var raw in addresses)
+        {
+            if (string.IsNullOrWhiteSpace(raw) || !IPAddress.TryParse(raw.Trim(), out var address) ||
+                address.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(address) ||
+                address.Equals(IPAddress.Any) || IsIPv4LinkLocal(address))
+            {
+                continue;
+            }
+
+            var endpoint = $"{address}:{port}";
+            if (seen.Add(endpoint))
+            {
+                results.Add((endpoint, IsPrivateIPv4(address) ? 0 : 1));
+            }
+        }
+
+        return results.OrderBy(r => r.Priority).Select(r => r.Endpoint).ToList();
+    }
+
+    private static bool IsIPv4LinkLocal(IPAddress address)
+    {
+        Span<byte> bytes = stackalloc byte[4];
+        return address.TryWriteBytes(bytes, out var written) && written == 4 && bytes[0] == 169 && bytes[1] == 254;
+    }
+
+    private static bool IsPrivateIPv4(IPAddress address)
+    {
+        Span<byte> bytes = stackalloc byte[4];
+        if (!address.TryWriteBytes(bytes, out var written) || written != 4)
+        {
+            return false;
+        }
+
+        return bytes[0] == 10 ||
+               (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+               (bytes[0] == 192 && bytes[1] == 168);
     }
 }
