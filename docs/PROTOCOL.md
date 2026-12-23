@@ -134,7 +134,7 @@ View-only is negotiated inside the authenticated handshake and then enforced by 
 2. After approval the host sends encrypted `accepted { viewOnly: true }` and `session_info { viewOnly: true, supportsClipboard: false, supportsFileTransfer: false, ... }`. Both handshake result types expose the negotiated `ViewOnly` flag.
 3. The host's session pump treats the session as read-only: `mouse_*`, `key`, `text`, `clipboard_get`, `clipboard_set`, binary clipboard text/image packets, and clipboard/file chunks are ignored, no clipboard polling runs, `file_start` (including clipboard file batches) is answered with `file_error` ("File transfer is disabled in view-only sessions."), and `HostService.SendFileAsync` is rejected. `set_stream`, `select_display`, and `ping`/`pong` remain available so the viewer can still watch comfortably.
 4. The controller applies a local safeguard as well: `ControllerService` computes view-only as `request.ViewOnly || handshake.ViewOnly || sessionInfo.ViewOnly`, forces `supportsClipboard`/`supportsFileTransfer` off, makes typed input/clipboard/image/file helpers return `false` or a failure result, ignores incoming clipboard text/image packets and `FileChunk` packets, and rejects host `host_file_start` offers with `host_file_error`. This keeps the viewer safe even when talking to an older host that does not understand `viewOnly`.
-5. The app UI reflects view-only everywhere: the Connect page has a **View only** toggle, the host's consent dialog and active-session list label view-only sessions (hiding per-session **Send file**), and the viewer shows a `VIEW ONLY` badge, suppresses pointer/keyboard/text input, and hides **Send file** while keeping stream controls, fullscreen (F11/Esc), and Disconnect.
+- **The app UI reflects view-only everywhere:** the Connect page has a **View only** toggle, the host's consent dialog and active-session list label view-only sessions (hiding per-session **Send file**), and the viewer shows a `VIEW ONLY` badge, suppresses pointer/keyboard/text input, and hides **Send file** while keeping stream controls, fullscreen (F11/Esc), Disconnect, and in-session chat available. Chat stays allowed because it does not control the remote PC.
 
 ## Secure session packets
 
@@ -209,6 +209,7 @@ Controller → host:
 | `clipboard_set` | `text` | Set the host clipboard to plain text; images use packet kind 5 and copied files use `file_start` with `clipboardGroup` |
 | `ping` | `id` | Latency probe |
 | `disconnect` | — | End the session |
+| `chat` | `chatText` | End-to-end encrypted in-session chat message (1–2000 chars after normalization); allowed in view-only sessions |
 | `file_start` | `transferId`, `fileName`, `fileSize`, `resumeKey?`, `clipboardGroup?`, `clipboardLast?` | Offer a file (max 2 GiB for regular files; clipboard batches max 16 MiB per file, 8 files and 32 MiB total per group); `resumeKey` is the file's SHA-256 hex hash so the host can resume a staged partial; `clipboardGroup` marks a copied-file clipboard batch and `clipboardLast` marks its final file; host replies `file_accept` or `file_error` |
 | `file_complete` | `transferId`, `fileSize` | Finish after all chunks; host verifies size, then replies `file_done` or `file_error` |
 | `file_cancel` | `transferId` | Cancel the transfer; resumable staged partial is kept for a retry, legacy partials are deleted |
@@ -226,6 +227,7 @@ Host → controller:
 | `rejected` | `reason` | Approval denied/timed out (`rejected`, `approval_timeout`) |
 | `pong` | `id`, `hostTimeMs` | Latency response |
 | `clipboard` | `text` | Clipboard contents |
+| `chat` | `chatText` | End-to-end encrypted in-session chat message (1–2000 chars after normalization); allowed in view-only sessions |
 | `notice` | `message`, `level?` | Transient UI notice |
 | `error` | `code`, `message` | Fatal or recoverable error |
 | `file_accept` | `transferId`, `fileName`, `resumeOffset?` | Host opened its destination/staged partial and is ready for chunks; `resumeOffset` is how many bytes are already staged |
@@ -245,6 +247,15 @@ Clipboard sync runs in both directions and supports plain text, PNG images, and 
 - **`clipboard_get`:** host answers plain text/image immediately; for copied files it updates its signature and starts a background host → controller clipboard batch so it never blocks the receive loop.
 - **View-only:** `clipboard_get`, `clipboard_set`, packet kind 3, packet kind 5, clipboard file batches, and all clipboard polling are ignored/blocked in view-only sessions on both sides.
 - **Legacy peers:** optional `clipboardGroup`/`clipboardLast` fields are ignored by older hosts/controllers and unknown packet kind 5 is skipped, so plain-text sync keeps working. An older host receiving a controller clipboard file batch treats it as ordinary file transfers and does not update its clipboard; an older controller receiving a host clipboard batch prompts per file via the normal file-offer flow and does not update its clipboard automatically.
+
+### In-session chat
+
+Chat messages travel as `chat { chatText }` control messages (packet kind 2) in either direction over the same end-to-end encrypted session. `ChatRules.TryNormalize` converts CRLF/CR to LF, strips control characters other than tab/newline, trims outer whitespace, rejects empty/whitespace-only messages, and enforces a 2000-character limit (`ChatRules.MaxMessageChars`); both senders validate before sending and receivers validate again, silently ignoring invalid or oversized messages.
+
+- **View-only:** chat remains available in view-only sessions because it is communication, not remote control; input, clipboard, and file transfer stay blocked.
+- **Host state:** `HostService` retains an ephemeral per-session transcript (last 200 entries, `ChatRules.MaxHistoryEntries`) and an unread count for messages sent by the controller. `ChatMessageAdded` fires for incoming and outgoing lines; the host UI marks messages read when the chat window is focused. The transcript and unread counters are cleared when the session ends and are never persisted to settings or logs.
+- **Controller state:** `ControllerService` raises `ChatMessageReceived` for valid host `chat` controls; the viewer keeps the transcript in memory and tracks unread messages while the chat panel is closed or in fullscreen.
+- **Legacy peers:** older clients ignore the unknown `chat` control type and optional `chatText` field, so existing sessions continue to work. Chat messages are never written to disk or the rotating application log.
 
 ### File transfer flow (controller → host)
 

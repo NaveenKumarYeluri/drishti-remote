@@ -51,6 +51,9 @@ internal sealed class HostSessionRunner
     private long _clipboardAppliedAtMs = long.MinValue / 2;
     private string _outcome = "completed";
 
+    /// <summary>Raised on the receive loop when the controller sends a valid chat message.</summary>
+    public event Action<string>? ChatMessageReceived;
+
     public HostSessionRunner(
         SecureSession session,
         HostOptions options,
@@ -319,8 +322,57 @@ internal sealed class HostSessionRunner
                 CompletePendingOutgoingFile(message);
                 return true;
 
+            case ControlTypes.Chat:
+                // Chat is communication, not remote control, so it stays available in view-only sessions.
+                if (ChatRules.TryNormalize(message.ChatText, out var chatText, out _))
+                {
+                    try
+                    {
+                        ChatMessageReceived?.Invoke(chatText);
+                    }
+                    catch
+                    {
+                        // Listener failures must not break the session receive loop.
+                    }
+                }
+
+                return true;
+
             default:
                 return true;
+        }
+    }
+
+    /// <summary>Sends an encrypted chat message to the connected controller.</summary>
+    public async Task<ChatSendResult> SendChatAsync(string text, CancellationToken cancellationToken = default)
+    {
+        if (!ChatRules.TryNormalize(text, out var normalized, out var error))
+        {
+            return ChatSendResult.Fail(error ?? "Enter a message to send.");
+        }
+
+        if (_session.IsClosed)
+        {
+            return ChatSendResult.Fail("The session is not connected.");
+        }
+
+        try
+        {
+            await _session.SendControlAsync(new ControlMessage
+            {
+                Type = ControlTypes.Chat,
+                ChatText = normalized,
+                TimestampMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            }, cancellationToken).ConfigureAwait(false);
+            return ChatSendResult.Ok();
+        }
+        catch (OperationCanceledException)
+        {
+            return ChatSendResult.Fail("Chat message was canceled.");
+        }
+        catch
+        {
+            return ChatSendResult.Fail("The connection to the controller was lost.");
         }
     }
 

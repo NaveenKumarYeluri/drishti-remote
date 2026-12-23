@@ -25,6 +25,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private object _currentPage;
     private bool _hasActiveSession;
     private string _activeSessionText = string.Empty;
+    private bool _hasUnreadChat;
+    private string _unreadChatText = string.Empty;
     private bool _disposed;
 
     public MainWindowViewModel(SettingsStore store, AppSettings settings, HostService host, string version)
@@ -43,6 +45,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         });
 
         EndSessionsCommand = new RelayCommand(() => _host.DisconnectAllSessions(), () => HasActiveSession);
+        OpenUnreadChatCommand = new RelayCommand(OpenUnreadChat, () => HasUnreadChat);
 
         Connect = new ConnectViewModel(
             () => _settings,
@@ -57,7 +60,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 SelectedPage = "Connect";
                 Connect.PrefillDirect(device.EndPointText);
             },
-            setAllowIncoming: SetAllowIncoming);
+            setAllowIncoming: SetAllowIncoming,
+            openChat: OpenHostChat);
 
         Sessions = new SessionsViewModel(ClearHistory);
         _localRelay = new LocalRelayService(() => _settings.RelayUrl);
@@ -69,6 +73,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         host.StateChanged += OnHostStateChanged;
         host.ConsentRequested += OnHostConsentRequested;
         host.HistoryRecorded += OnHostHistoryRecorded;
+        host.ChatMessageAdded += OnHostChatMessageAdded;
 
         Sessions.Refresh(_settings.History);
     }
@@ -79,6 +84,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>Raised on the UI thread when a controller session was established and a viewer should open.</summary>
     public event Action<ViewerViewModel>? ViewerRequested;
 
+    /// <summary>Raised on the UI thread when the host should open a chat window for a session.</summary>
+    public event Action<HostChatViewModel>? HostChatRequested;
+
     public HomeViewModel Home { get; }
     public ConnectViewModel Connect { get; }
     public SessionsViewModel Sessions { get; }
@@ -87,6 +95,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     public RelayCommand NavigateCommand { get; }
     public RelayCommand EndSessionsCommand { get; }
+    public RelayCommand OpenUnreadChatCommand { get; }
 
     public string SelectedPage
     {
@@ -163,6 +172,24 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _activeSessionText, value);
     }
 
+    public bool HasUnreadChat
+    {
+        get => _hasUnreadChat;
+        private set
+        {
+            if (SetProperty(ref _hasUnreadChat, value))
+            {
+                OpenUnreadChatCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public string UnreadChatText
+    {
+        get => _unreadChatText;
+        private set => SetProperty(ref _unreadChatText, value);
+    }
+
     /// <summary>Applies theme, starts hosting, and loads initial state. Call once from the UI thread.</summary>
     public async Task StartAsync()
     {
@@ -217,6 +244,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         _host.StateChanged -= OnHostStateChanged;
         _host.ConsentRequested -= OnHostConsentRequested;
         _host.HistoryRecorded -= OnHostHistoryRecorded;
+        _host.ChatMessageAdded -= OnHostChatMessageAdded;
         Settings.Dispose();
         _localRelay.Dispose();
         try
@@ -358,6 +386,53 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     private void OnHostHistoryRecorded(SessionHistoryEntry entry) => RecordHistory(entry);
 
+    private void OnHostChatMessageAdded(Guid sessionId, HostChatMessage message)
+    {
+        if (!message.FromController || _disposed)
+        {
+            return;
+        }
+
+        var session = _host.Status.Sessions.FirstOrDefault(s => s.Id == sessionId);
+        var name = session?.ControllerName ?? "a remote session";
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            Home.ShowNotice($"New chat message from {name}.");
+        });
+    }
+
+    private void OpenHostChat(ActiveHostSession session)
+    {
+        Home.ClearNotice();
+        var handler = HostChatRequested;
+        if (handler is null)
+        {
+            return;
+        }
+
+        handler(new HostChatViewModel(_host, session));
+    }
+
+    private void OpenUnreadChat()
+    {
+        var unread = _host.Status.Sessions.Where(s => s.UnreadChatCount > 0).ToArray();
+        if (unread.Length == 1)
+        {
+            OpenHostChat(unread[0]);
+            return;
+        }
+
+        if (unread.Length > 1)
+        {
+            SelectedPage = "Home";
+        }
+    }
+
     private void RefreshHostUi()
     {
         if (_disposed)
@@ -384,6 +459,17 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         {
             ActiveSessionText = string.Empty;
         }
+
+        var unread = sessions.Where(s => s.UnreadChatCount > 0).ToArray();
+        HasUnreadChat = unread.Length > 0;
+        UnreadChatText = unread.Length switch
+        {
+            0 => string.Empty,
+            1 => unread[0].UnreadChatCount == 1
+                ? $"{unread[0].ControllerName} sent a new chat message."
+                : $"{unread[0].ControllerName} sent {unread[0].UnreadChatCount} chat messages.",
+            _ => $"{unread.Length} sessions have unread chat messages: {string.Join(", ", unread.Select(s => $"{s.ControllerName} ({s.UnreadChatCount})"))}.",
+        };
     }
 
     private static string AuthLabel(string authMode) => authMode == "password" ? "unattended password" : "one-time code";

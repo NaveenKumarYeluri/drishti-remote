@@ -24,6 +24,9 @@ public static class ControlTypes
     public const string FileComplete = "file_complete";
     public const string FileCancel = "file_cancel";
 
+    // Controller <-> Host: encrypted in-session chat
+    public const string Chat = "chat";
+
     // Host -> Controller
     public const string Accepted = "accepted";
     public const string Rejected = "rejected";
@@ -118,6 +121,9 @@ public sealed class ControlMessage
     // clipboard file sync (file_start / host_file_start): files of one copy batch share ClipboardGroup
     public string? ClipboardGroup { get; set; }
     public bool? ClipboardLast { get; set; }
+
+    // in-session chat (chat)
+    public string? ChatText { get; set; }
 }
 
 public static class ControlMessageSerializer

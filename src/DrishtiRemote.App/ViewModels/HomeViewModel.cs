@@ -16,6 +16,7 @@ public sealed class HomeViewModel : ObservableObject
     private readonly Action _goToConnect;
     private readonly Action<DiscoveredDevice> _connectToLanDevice;
     private readonly Action<bool> _setAllowIncoming;
+    private readonly Action<ActiveHostSession> _openChat;
     private readonly DispatcherTimer _timer;
 
     private bool _syncing;
@@ -50,12 +51,14 @@ public sealed class HomeViewModel : ObservableObject
         HostService host,
         Action goToConnect,
         Action<DiscoveredDevice> connectToLanDevice,
-        Action<bool> setAllowIncoming)
+        Action<bool> setAllowIncoming,
+        Action<ActiveHostSession> openChat)
     {
         _host = host;
         _goToConnect = goToConnect;
         _connectToLanDevice = connectToLanDevice;
         _setAllowIncoming = setAllowIncoming;
+        _openChat = openChat;
 
         CopyDeviceIdCommand = new RelayCommand(CopyDeviceId);
         CopyCodeCommand = new RelayCommand(CopyCode);
@@ -76,6 +79,13 @@ public sealed class HomeViewModel : ObservableObject
                 _connectToLanDevice(device);
             }
         });
+        OpenChatCommand = new RelayCommand(p =>
+        {
+            if (p is ActiveHostSession session)
+            {
+                _openChat(session);
+            }
+        });
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => OnTimerTick();
@@ -89,6 +99,7 @@ public sealed class HomeViewModel : ObservableObject
     public RelayCommand EndAllSessionsCommand { get; }
     public RelayCommand GoToConnectCommand { get; }
     public RelayCommand ConnectToLanDeviceCommand { get; }
+    public RelayCommand OpenChatCommand { get; }
 
     public string DeviceId
     {
@@ -240,6 +251,17 @@ public sealed class HomeViewModel : ObservableObject
     }
 
     public bool HasNotice => !string.IsNullOrEmpty(Notice);
+
+    /// <summary>Shows a transient Home notice (e.g. an incoming chat message while no chat window is focused).</summary>
+    public void ShowNotice(string message)
+    {
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            Notice = message;
+        }
+    }
+
+    public void ClearNotice() => Notice = string.Empty;
 
     public ObservableCollection<ActiveHostSession> ActiveSessions { get; } = [];
 

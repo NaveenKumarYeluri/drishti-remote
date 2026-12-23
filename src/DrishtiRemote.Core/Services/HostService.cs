@@ -28,6 +28,9 @@ public sealed class HostService : IAsyncDisposable
     private readonly ConcurrentDictionary<Guid, ActiveHostSession> _sessions = new();
     private readonly ConcurrentDictionary<Guid, SecureSession> _liveSessions = new();
     private readonly ConcurrentDictionary<Guid, HostSessionRunner> _runners = new();
+    private readonly object _chatGate = new();
+    private readonly Dictionary<Guid, List<HostChatMessage>> _chatHistory = new();
+    private readonly Dictionary<Guid, int> _unreadChat = new();
 
     private HostOptions _options = new();
     private CancellationTokenSource? _cts;
@@ -70,6 +73,9 @@ public sealed class HostService : IAsyncDisposable
     /// <summary>Raised when a session ends (or a connection attempt fails late). Persist via SettingsStore.</summary>
     public event Action<SessionHistoryEntry>? HistoryRecorded;
 
+    /// <summary>Raised when a chat line is added to a session transcript (incoming or outgoing).</summary>
+    public event Action<Guid, HostChatMessage>? ChatMessageAdded;
+
     public string CurrentCode
     {
         get
@@ -98,6 +104,14 @@ public sealed class HostService : IAsyncDisposable
         {
             lock (_gate)
             {
+                var sessions = _sessions.Values
+                    .OrderBy(s => s.ConnectedAtUtc)
+                    .Select(s =>
+                    {
+                        var unread = GetUnreadChatCount(s.Id);
+                        return unread == s.UnreadChatCount ? s : s with { UnreadChatCount = unread };
+                    })
+                    .ToArray();
                 return new HostStatus
                 {
                     Running = _running,
@@ -112,7 +126,7 @@ public sealed class HostService : IAsyncDisposable
                     LanDiscoveryActive = _lanActive,
                     SecurityCode = _code,
                     SecurityCodeExpiresAtUtc = _codeExpiresAtUtc,
-                    Sessions = _sessions.Values.OrderBy(s => s.ConnectedAtUtc).ToArray(),
+                    Sessions = sessions,
                     LanDevices = _lanDevices,
                 };
             }
@@ -238,6 +252,12 @@ public sealed class HostService : IAsyncDisposable
             _liveSessions.Clear();
             _runners.Clear();
             _sessions.Clear();
+            lock (_chatGate)
+            {
+                _chatHistory.Clear();
+                _unreadChat.Clear();
+            }
+
             _running = false;
             _directListening = false;
             _directError = null;
@@ -365,6 +385,114 @@ public sealed class HostService : IAsyncDisposable
         }
 
         return runner.SendFileAsync(localPath, progress, cancellationToken);
+    }
+
+    /// <summary>Sends an encrypted chat message to the controller connected under <paramref name="sessionId"/>.</summary>
+    public async Task<ChatSendResult> SendChatAsync(Guid sessionId, string text, CancellationToken cancellationToken = default)
+    {
+        if (!ChatRules.TryNormalize(text, out var normalized, out var error))
+        {
+            return ChatSendResult.Fail(error ?? "Enter a message to send.");
+        }
+
+        if (!_runners.TryGetValue(sessionId, out var runner))
+        {
+            return ChatSendResult.Fail("That session is no longer active.");
+        }
+
+        var result = await runner.SendChatAsync(normalized, cancellationToken).ConfigureAwait(false);
+        if (!result.Success)
+        {
+            return result;
+        }
+
+        AddChatMessage(sessionId, new HostChatMessage(false, normalized, DateTimeOffset.UtcNow));
+        return ChatSendResult.Ok();
+    }
+
+    /// <summary>Returns a snapshot of the retained chat transcript for a session (oldest first).</summary>
+    public IReadOnlyList<HostChatMessage> GetChatHistory(Guid sessionId)
+    {
+        lock (_chatGate)
+        {
+            return _chatHistory.TryGetValue(sessionId, out var history) ? history.ToArray() : [];
+        }
+    }
+
+    /// <summary>Number of unread controller chat messages for a session.</summary>
+    public int GetUnreadChatCount(Guid sessionId)
+    {
+        lock (_chatGate)
+        {
+            return _unreadChat.TryGetValue(sessionId, out var count) ? count : 0;
+        }
+    }
+
+    /// <summary>Marks all controller chat messages for a session as read.</summary>
+    public void MarkChatRead(Guid sessionId)
+    {
+        var changed = false;
+        lock (_chatGate)
+        {
+            if (_unreadChat.TryGetValue(sessionId, out var count) && count > 0)
+            {
+                _unreadChat[sessionId] = 0;
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            NotifyStateChanged();
+        }
+    }
+
+    private void AddChatMessage(Guid sessionId, HostChatMessage message)
+    {
+        var stored = false;
+        lock (_chatGate)
+        {
+            if (!_sessions.ContainsKey(sessionId))
+            {
+                return;
+            }
+
+            if (!_chatHistory.TryGetValue(sessionId, out var history))
+            {
+                history = [];
+                _chatHistory[sessionId] = history;
+            }
+
+            history.Add(message);
+            if (history.Count > ChatRules.MaxHistoryEntries)
+            {
+                history.RemoveRange(0, history.Count - ChatRules.MaxHistoryEntries);
+            }
+
+            if (message.FromController)
+            {
+                _unreadChat.TryGetValue(sessionId, out var unread);
+                _unreadChat[sessionId] = unread + 1;
+            }
+
+            stored = true;
+        }
+
+        if (!stored)
+        {
+            return;
+        }
+
+        try
+        {
+            ChatMessageAdded?.Invoke(sessionId, message);
+        }
+        catch
+        {
+            // Subscriber failures must not disrupt the session receive loop.
+        }
+
+        NotifyStateChanged();
     }
 
     private void RotateCodeInternal()
@@ -850,6 +978,7 @@ public sealed class HostService : IAsyncDisposable
         try
         {
             var runner = new HostSessionRunner(session, options, _capture, _input, _clipboard, result.ViewOnly);
+            runner.ChatMessageReceived += text => AddChatMessage(id, new HostChatMessage(true, text, DateTimeOffset.UtcNow));
             _runners[id] = runner;
             _sessions[id] = info;
             _liveSessions[id] = session;
@@ -874,6 +1003,12 @@ public sealed class HostService : IAsyncDisposable
             _runners.TryRemove(id, out _);
             _sessions.TryRemove(id, out _);
             _liveSessions.TryRemove(id, out _);
+            lock (_chatGate)
+            {
+                _chatHistory.Remove(id);
+                _unreadChat.Remove(id);
+            }
+
             var duration = (int)Math.Max(0, (DateTimeOffset.UtcNow - started).TotalSeconds);
             RecordHistory("incoming", info.ControllerName, transport.Kind, info.AuthMode, outcome, duration);
             NotifyStateChanged();

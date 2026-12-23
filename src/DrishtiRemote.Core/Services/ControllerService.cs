@@ -144,6 +144,9 @@ public sealed class ControllerService : IAsyncDisposable
     /// <summary>Raised once an accepted host file finishes, fails, or is canceled.</summary>
     public event Action<FileTransferResult>? HostFileCompleted;
 
+    /// <summary>Raised on the receive loop when the host sends a chat message.</summary>
+    public event Action<ChatMessage>? ChatMessageReceived;
+
     /// <summary>Raised exactly once when the session ends (reason: disconnected, host_closed, connection_lost, security_error, disposed).</summary>
     public event Action<string>? Closed;
 
@@ -457,6 +460,14 @@ public sealed class ControllerService : IAsyncDisposable
                                 case ControlTypes.HostFileCancel:
                                     HandleHostFileCancel(control.Message);
                                     break;
+
+                                case ControlTypes.Chat:
+                                    if (ChatRules.TryNormalize(control.Message.ChatText, out var chatText, out _))
+                                    {
+                                        RaiseChat(new ChatMessage(chatText, DateTimeOffset.UtcNow));
+                                    }
+
+                                    break;
                             }
                         }
 
@@ -593,6 +604,44 @@ public sealed class ControllerService : IAsyncDisposable
             Id = id,
             TimestampMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
         }, cancellationToken);
+
+    /// <summary>
+    /// Sends an encrypted in-session chat message to the host. Chat stays available in view-only
+    /// sessions because it does not control the remote machine.
+    /// </summary>
+    public async Task<ChatSendResult> SendChatAsync(string text, CancellationToken cancellationToken = default)
+    {
+        if (!ChatRules.TryNormalize(text, out var normalized, out var error))
+        {
+            return ChatSendResult.Fail(error ?? "Enter a message to send.");
+        }
+
+        var session = _session;
+        if (session is null || session.IsClosed || Volatile.Read(ref _closedRaised) != 0)
+        {
+            return ChatSendResult.Fail("The session is not connected.");
+        }
+
+        try
+        {
+            await session.SendControlAsync(new ControlMessage
+            {
+                Type = ControlTypes.Chat,
+                ChatText = normalized,
+                TimestampMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            }, cancellationToken).ConfigureAwait(false);
+            return ChatSendResult.Ok();
+        }
+        catch (OperationCanceledException)
+        {
+            return ChatSendResult.Fail("Chat message was canceled.");
+        }
+        catch
+        {
+            Finish("connection_lost");
+            return ChatSendResult.Fail("The connection to the remote PC was lost.");
+        }
+    }
 
     /// <summary>
     /// Sends a local file to the host using encrypted file-chunk packets. The host saves it in its
@@ -1795,6 +1844,18 @@ public sealed class ControllerService : IAsyncDisposable
         try
         {
             ControlReceived?.Invoke(message);
+        }
+        catch
+        {
+            // ignored
+        }
+    }
+
+    private void RaiseChat(ChatMessage message)
+    {
+        try
+        {
+            ChatMessageReceived?.Invoke(message);
         }
         catch
         {

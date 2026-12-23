@@ -9,6 +9,7 @@ public partial class MainWindow : Window
 {
     private readonly MainWindowViewModel _viewModel;
     private readonly Queue<ConsentPrompt> _consentQueue = new();
+    private readonly Dictionary<Guid, HostChatWindow> _chatWindows = new();
     private bool _showingConsent;
 
     public MainWindow(MainWindowViewModel viewModel)
@@ -20,6 +21,7 @@ public partial class MainWindow : Window
 
         _viewModel.ConsentRequested += OnConsentRequested;
         _viewModel.ViewerRequested += OnViewerRequested;
+        _viewModel.HostChatRequested += OnHostChatRequested;
     }
 
     private void OnConsentRequested(ConsentPrompt prompt)
@@ -65,6 +67,21 @@ public partial class MainWindow : Window
     private void OnViewerRequested(ViewerViewModel viewer)
     {
         var window = new ViewerWindow(viewer);
+        window.Show(this);
+    }
+
+    private void OnHostChatRequested(HostChatViewModel chat)
+    {
+        if (_chatWindows.TryGetValue(chat.SessionId, out var existing))
+        {
+            chat.Dispose();
+            existing.Activate();
+            return;
+        }
+
+        var window = new HostChatWindow(chat);
+        _chatWindows[chat.SessionId] = window;
+        window.Closed += (_, _) => _chatWindows.Remove(chat.SessionId);
         window.Show(this);
     }
 }

@@ -151,16 +151,28 @@
                       <TextBlock Text="{Binding ControllerName}" FontWeight="SemiBold" />
                       <TextBlock Text="{Binding Subtitle}" Classes="caption" />
                     </StackPanel>
-                    <Button Grid.Column="2" Classes="secondary" Click="OnSendFileClick"
-                            IsVisible="{Binding CanOfferFiles}"
-                            IsEnabled="{Binding $parent[ItemsControl].DataContext.CanSendFiles}"
-                            VerticalAlignment="Center"
-                            ToolTip.Tip="Send one or more files to this remote session">
-                      <StackPanel Orientation="Horizontal" Spacing="7">
-                        <TextBlock Text="&#xE898;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
-                        <TextBlock Text="Send file" VerticalAlignment="Center" />
-                      </StackPanel>
-                    </Button>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                      <Button Classes="secondary"
+                              Command="{Binding $parent[ItemsControl].DataContext.OpenChatCommand}"
+                              CommandParameter="{Binding}"
+                              VerticalAlignment="Center"
+                              ToolTip.Tip="Open encrypted chat with this remote session">
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                          <TextBlock Text="&#xE8BD;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
+                          <TextBlock Text="{Binding ChatButtonText}" VerticalAlignment="Center" />
+                        </StackPanel>
+                      </Button>
+                      <Button Classes="secondary" Click="OnSendFileClick"
+                              IsVisible="{Binding CanOfferFiles}"
+                              IsEnabled="{Binding $parent[ItemsControl].DataContext.CanSendFiles}"
+                              VerticalAlignment="Center"
+                              ToolTip.Tip="Send one or more files to this remote session">
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                          <TextBlock Text="&#xE898;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
+                          <TextBlock Text="Send file" VerticalAlignment="Center" />
+                        </StackPanel>
+                      </Button>
+                    </StackPanel>
                   </Grid>
                 </Border>
               </DataTemplate>

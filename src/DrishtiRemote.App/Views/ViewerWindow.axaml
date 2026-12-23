@@ -8,9 +8,9 @@
         WindowStartupLocation="CenterScreen"
         Foreground="{DynamicResource TextPrimaryBrush}"
         Background="#05070B">
-  <Grid RowDefinitions="Auto,*">
+  <Grid RowDefinitions="Auto,*" ColumnDefinitions="*,Auto">
     <!-- Toolbar -->
-    <Border Grid.Row="0"
+    <Border Grid.Row="0" Grid.ColumnSpan="2"
             Background="{DynamicResource SurfaceBrush}"
             BorderBrush="{DynamicResource CardBorderBrush}"
             BorderThickness="0,0,0,1"
@@ -63,6 +63,13 @@
               <TextBlock Text="Send file" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
+          <Button Classes="secondary" Click="OnToggleChatClick"
+                  ToolTip.Tip="Open the encrypted in-session chat">
+            <StackPanel Orientation="Horizontal" Spacing="7">
+              <TextBlock Text="&#xE8BD;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding ChatButtonText}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
           <Button Classes="secondary" Click="OnFullscreenClick" ToolTip.Tip="F11">
             <StackPanel Orientation="Horizontal" Spacing="7">
               <TextBlock Text="&#xE740;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
@@ -80,14 +87,14 @@
     </Border>
 
     <!-- Fullscreen hint -->
-    <Border Grid.Row="0" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,14,0,0"
+    <Border Grid.Row="0" Grid.ColumnSpan="2" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,14,0,0"
             Background="#99000000" CornerRadius="20" Padding="14,7"
             IsVisible="{Binding IsFullscreen}" IsHitTestVisible="False">
       <TextBlock Text="Press F11 or Esc to leave fullscreen" Foreground="White" FontSize="12" />
     </Border>
 
     <!-- Video surface: receives mouse events and keyboard focus -->
-    <Border Grid.Row="1" x:Name="Surface" Background="#05070B" ClipToBounds="True" Focusable="True"
+    <Border Grid.Row="1" Grid.Column="0" x:Name="Surface" Background="#05070B" ClipToBounds="True" Focusable="True"
             PointerMoved="OnPointerMoved"
             PointerPressed="OnPointerPressed"
             PointerReleased="OnPointerReleased"
@@ -141,6 +148,76 @@
                 Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"
                 CornerRadius="10" Padding="14,8" IsVisible="{Binding HasNotice}" IsHitTestVisible="False">
           <TextBlock Text="{Binding NoticeText}" Foreground="{DynamicResource AccentTextBrush}" FontSize="13" />
+        </Border>
+      </Grid>
+    </Border>
+
+    <!-- In-session chat panel -->
+    <Border Grid.Row="1" Grid.Column="1" Width="320"
+            Background="{DynamicResource SurfaceBrush}"
+            BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="1,0,0,0"
+            IsVisible="{Binding IsChatPanelVisible}">
+      <Grid RowDefinitions="Auto,*,Auto,Auto">
+        <Border Grid.Row="0" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,0,1" Padding="14,10">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <StackPanel Spacing="1" VerticalAlignment="Center">
+              <TextBlock Text="{Binding ChatTitle}" FontWeight="SemiBold" FontSize="13.5" />
+              <TextBlock Text="End-to-end encrypted. Not saved." Classes="caption" />
+            </StackPanel>
+            <Button Grid.Column="1" Classes="ghost" Padding="8" Click="OnCloseChatClick"
+                    ToolTip.Tip="Close chat" VerticalAlignment="Center">
+              <TextBlock Text="&#xE711;" Classes="glyph" FontSize="12" />
+            </Button>
+          </Grid>
+        </Border>
+
+        <Border Grid.Row="1" Background="{DynamicResource AppBackgroundBrush}">
+          <Grid>
+            <TextBlock Text="No messages yet. Say hello or share a quick note."
+                       Classes="caption" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       TextAlignment="Center" Margin="20" MaxWidth="230"
+                       IsVisible="{Binding NoChatLines}" />
+            <ScrollViewer x:Name="ChatScroll" VerticalScrollBarVisibility="Auto" Padding="10,10">
+              <ItemsControl ItemsSource="{Binding ChatLines}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border Classes="chatBubble" Classes.mine="{Binding IsOutgoing}" Margin="0,0,0,8">
+                      <StackPanel Spacing="2">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                          <TextBlock Text="{Binding Author}" Classes="chatAuthor" />
+                          <TextBlock Grid.Column="1" Text="{Binding TimeText}" Classes="chatAuthor" FontWeight="Normal" />
+                        </Grid>
+                        <TextBlock Text="{Binding Text}" Classes="chatText" />
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Grid>
+        </Border>
+
+        <Border Grid.Row="2" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,1,0,0" Padding="10">
+          <StackPanel Spacing="6">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+              <TextBox x:Name="ChatInputBox"
+                       Text="{Binding ChatInput, Mode=TwoWay}"
+                       IsEnabled="{Binding IsConnected}"
+                       PlaceholderText="Type a message..."
+                       AcceptsReturn="False"
+                       KeyDown="OnChatInputKeyDown" />
+              <Button Grid.Column="1" Classes="primary" Content="Send" Command="{Binding SendChatCommand}"
+                      VerticalAlignment="Stretch" Padding="14,8" />
+            </Grid>
+            <TextBlock Text="{Binding ChatStatusText}" Classes="caption"
+                       Foreground="{DynamicResource DangerTextBrush}"
+                       IsVisible="{Binding HasChatStatus}" />
+          </StackPanel>
+        </Border>
+
+        <Border Grid.Row="3" Padding="10,0,10,10">
+          <TextBlock Text="Press Enter to send. Chat stays available in view-only sessions." Classes="caption" />
         </Border>
       </Grid>
     </Border>

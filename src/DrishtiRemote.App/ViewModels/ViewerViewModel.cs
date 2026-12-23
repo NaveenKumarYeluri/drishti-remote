@@ -81,6 +81,10 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private int _currentFileSendIndex = -1;
     private HostFileOffer? _incomingFileOffer;
     private string _incomingFileOfferText = string.Empty;
+    private bool _isChatOpen;
+    private string _chatInput = string.Empty;
+    private string _chatStatusText = string.Empty;
+    private int _chatUnreadCount;
 
     public ViewerViewModel(
         ControllerService controller,
@@ -124,7 +128,10 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         controller.HostFileOffered += OnHostFileOffered;
         controller.HostFileProgress += OnHostFileProgress;
         controller.HostFileCompleted += OnHostFileCompleted;
+        controller.ChatMessageReceived += OnChatMessage;
         controller.Closed += OnClosed;
+
+        SendChatCommand = new AsyncRelayCommand(SendChatAsync, () => CanSendChat);
 
         _statsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _statsTimer.Tick += (_, _) => OnStatsTick();
@@ -209,6 +216,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             if (SetProperty(ref _isConnected, value))
             {
                 OnPropertyChanged(nameof(CanSendFile));
+                OnPropertyChanged(nameof(CanSendChat));
+                SendChatCommand?.RaiseCanExecuteChanged();
             }
         }
     }
@@ -255,11 +264,84 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             if (SetProperty(ref _isFullscreen, value))
             {
                 OnPropertyChanged(nameof(IsToolbarVisible));
+                OnPropertyChanged(nameof(IsChatPanelVisible));
+                if (IsChatPanelVisible)
+                {
+                    ClearChatUnread();
+                }
             }
         }
     }
 
     public bool IsToolbarVisible => !IsFullscreen;
+
+    public ObservableCollection<ChatDisplayLine> ChatLines { get; } = [];
+
+    public AsyncRelayCommand SendChatCommand { get; }
+
+    public string ChatTitle => $"Chat with {HostName}";
+
+    public bool IsChatOpen
+    {
+        get => _isChatOpen;
+        private set
+        {
+            if (SetProperty(ref _isChatOpen, value))
+            {
+                OnPropertyChanged(nameof(IsChatPanelVisible));
+                if (IsChatPanelVisible)
+                {
+                    ClearChatUnread();
+                }
+            }
+        }
+    }
+
+    public bool IsChatPanelVisible => _isChatOpen && !IsFullscreen;
+
+    public bool HasChatLines => ChatLines.Count > 0;
+
+    public bool NoChatLines => ChatLines.Count == 0;
+
+    public int ChatUnreadCount => _chatUnreadCount;
+
+    public bool HasUnreadChat => _chatUnreadCount > 0;
+
+    public string ChatButtonText => _chatUnreadCount > 0 ? $"Chat ({_chatUnreadCount})" : "Chat";
+
+    public string ChatInput
+    {
+        get => _chatInput;
+        set
+        {
+            if (SetProperty(ref _chatInput, value))
+            {
+                if (!string.IsNullOrEmpty(ChatStatusText))
+                {
+                    ChatStatusText = string.Empty;
+                }
+
+                OnPropertyChanged(nameof(CanSendChat));
+                SendChatCommand?.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool CanSendChat => IsConnected && !string.IsNullOrWhiteSpace(_chatInput);
+
+    public string ChatStatusText
+    {
+        get => _chatStatusText;
+        private set
+        {
+            if (SetProperty(ref _chatStatusText, value))
+            {
+                OnPropertyChanged(nameof(HasChatStatus));
+            }
+        }
+    }
+
+    public bool HasChatStatus => !string.IsNullOrEmpty(_chatStatusText);
 
     public string StatsText
     {
@@ -371,6 +453,106 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         }
 
         _ = _controller.TextAsync(text);
+    }
+
+    public void ToggleChat() => IsChatOpen = !IsChatOpen;
+
+    public void CloseChat() => IsChatOpen = false;
+
+    /// <summary>Validates and sends the draft chat message over the encrypted control channel.</summary>
+    public async Task SendChatAsync()
+    {
+        if (!IsConnected || Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        if (!ChatRules.TryNormalize(ChatInput, out var normalized, out var error))
+        {
+            ChatStatusText = error ?? "Enter a message to send.";
+            return;
+        }
+
+        ChatStatusText = string.Empty;
+        var result = await _controller.SendChatAsync(normalized);
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        if (result.Success)
+        {
+            AppendChatLine(fromHost: false, normalized, DateTimeOffset.UtcNow);
+            ChatInput = string.Empty;
+        }
+        else
+        {
+            ChatStatusText = result.ErrorMessage ?? "Message not sent.";
+        }
+    }
+
+    private void AppendChatLine(bool fromHost, string text, DateTimeOffset timestamp)
+    {
+        ChatLines.Add(new ChatDisplayLine
+        {
+            Author = fromHost ? HostName : "You",
+            Text = text,
+            TimeText = timestamp.ToLocalTime().ToString("HH:mm"),
+            IsOutgoing = !fromHost,
+        });
+        while (ChatLines.Count > ChatRules.MaxHistoryEntries)
+        {
+            ChatLines.RemoveAt(0);
+        }
+
+        OnPropertyChanged(nameof(HasChatLines));
+        OnPropertyChanged(nameof(NoChatLines));
+    }
+
+    private void NotifyChatUnreadChanged()
+    {
+        OnPropertyChanged(nameof(ChatUnreadCount));
+        OnPropertyChanged(nameof(HasUnreadChat));
+        OnPropertyChanged(nameof(ChatButtonText));
+    }
+
+    private void ClearChatUnread()
+    {
+        if (_chatUnreadCount == 0)
+        {
+            return;
+        }
+
+        _chatUnreadCount = 0;
+        NotifyChatUnreadChanged();
+    }
+
+    private void OnChatMessage(ChatMessage message)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            AppendChatLine(fromHost: true, message.Text, message.ReceivedAtUtc);
+            if (IsChatPanelVisible)
+            {
+                ClearChatUnread();
+            }
+            else
+            {
+                _chatUnreadCount++;
+                NotifyChatUnreadChanged();
+                ShowTransientNotice($"New chat message from {HostName}.");
+            }
+        });
     }
 
     public async Task DisconnectAsync()
@@ -1122,6 +1304,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         _controller.HostFileOffered -= OnHostFileOffered;
         _controller.HostFileProgress -= OnHostFileProgress;
         _controller.HostFileCompleted -= OnHostFileCompleted;
+        _controller.ChatMessageReceived -= OnChatMessage;
         _controller.Closed -= OnClosed;
 
         var pendingOffer = _incomingFileOffer;

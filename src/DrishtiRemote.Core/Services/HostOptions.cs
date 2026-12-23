@@ -71,7 +71,8 @@ public sealed record ActiveHostSession(
     string AuthMode,
     TransportKind TransportKind,
     DateTimeOffset ConnectedAtUtc,
-    bool ViewOnly = false)
+    bool ViewOnly = false,
+    int UnreadChatCount = 0)
 {
     public bool IsUnattended => AuthMode == ControlTypes.AuthPassword;
 
@@ -80,6 +81,10 @@ public sealed record ActiveHostSession(
     public string AuthLabel => IsUnattended ? "Unattended password" : "One-time code";
 
     public bool CanOfferFiles => !ViewOnly;
+
+    public bool HasUnreadChat => UnreadChatCount > 0;
+
+    public string ChatButtonText => UnreadChatCount > 0 ? $"Chat ({UnreadChatCount})" : "Chat";
 
     public string Subtitle => $"{TransportLabel} · {AuthLabel}{(ViewOnly ? " · View only" : string.Empty)}";
 }

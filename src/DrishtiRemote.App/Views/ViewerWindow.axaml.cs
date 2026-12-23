@@ -1,8 +1,10 @@
+using System.Collections.Specialized;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using DrishtiRemote.App.Services;
 using DrishtiRemote.App.ViewModels;
 using DrishtiRemote.Core.Protocol;
@@ -37,6 +39,10 @@ public partial class ViewerWindow : Window
 
         // Losing focus (e.g. Alt+Tab) must not leave keys stuck down on the remote host.
         Deactivated += (_, _) => ReleaseAllKeys();
+
+        // Typing in chat must never reach the remote host; release held keys when focus moves there.
+        ChatInputBox.GotFocus += (_, _) => ReleaseAllKeys();
+        _viewModel.ChatLines.CollectionChanged += OnChatLinesChanged;
     }
 
     protected override void OnOpened(EventArgs e)
@@ -52,6 +58,7 @@ public partial class ViewerWindow : Window
         if (!_disposed)
         {
             _disposed = true;
+            _viewModel.ChatLines.CollectionChanged -= OnChatLinesChanged;
             _ = _viewModel.DisposeAsync();
         }
 
@@ -79,6 +86,12 @@ public partial class ViewerWindow : Window
         {
             SetFullscreen(false);
             e.Handled = true;
+            return;
+        }
+
+        if (ChatInputBox.IsFocused)
+        {
+            // Let the chat text box handle every other key locally.
             return;
         }
 
@@ -135,7 +148,7 @@ public partial class ViewerWindow : Window
 
     private void OnPreviewKeyUp(object? sender, KeyEventArgs e)
     {
-        if (_disposed)
+        if (_disposed || ChatInputBox.IsFocused)
         {
             return;
         }
@@ -162,7 +175,7 @@ public partial class ViewerWindow : Window
 
     private void OnPreviewTextInput(object? sender, TextInputEventArgs e)
     {
-        if (_disposed || _viewModel.IsViewOnly || string.IsNullOrEmpty(e.Text))
+        if (_disposed || _viewModel.IsViewOnly || ChatInputBox.IsFocused || string.IsNullOrEmpty(e.Text))
         {
             return;
         }
@@ -444,6 +457,54 @@ public partial class ViewerWindow : Window
     private void OnOfferBannerPointerPressed(object? sender, PointerPressedEventArgs e) => e.Handled = true;
 
     private void OnCopyDiagnosticsClick(object? sender, RoutedEventArgs e) => _viewModel.CopyDiagnostics();
+
+    private void OnToggleChatClick(object? sender, RoutedEventArgs e)
+    {
+        _viewModel.ToggleChat();
+        if (_viewModel.IsChatPanelVisible)
+        {
+            ChatInputBox.Focus();
+            ScrollChatToEnd();
+        }
+        else
+        {
+            Surface.Focus();
+        }
+    }
+
+    private void OnCloseChatClick(object? sender, RoutedEventArgs e)
+    {
+        _viewModel.CloseChat();
+        Surface.Focus();
+    }
+
+    private void OnChatInputKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || e.KeyModifiers.HasFlag(KeyModifiers.Shift) || e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            return;
+        }
+
+        if (_viewModel.SendChatCommand.CanExecute(null))
+        {
+            _viewModel.SendChatCommand.Execute(null);
+        }
+
+        e.Handled = true;
+    }
+
+    private void OnChatLinesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        Dispatcher.UIThread.Post(ScrollChatToEnd, DispatcherPriority.Background);
+    }
+
+    private void ScrollChatToEnd()
+    {
+        if (!_disposed && _viewModel.IsChatPanelVisible)
+        {
+            ChatScroll.ScrollToEnd();
+        }
+    }
 
     private void OnFullscreenClick(object? sender, RoutedEventArgs e) => ToggleFullscreen();
 

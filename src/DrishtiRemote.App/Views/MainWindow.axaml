@@ -93,7 +93,7 @@
     </Border>
 
     <!-- Content -->
-    <Grid Grid.Column="1" RowDefinitions="Auto,*">
+    <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*">
       <Border Grid.Row="0" Classes="banner" IsVisible="{Binding HasActiveSession}">
         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
           <Ellipse Width="10" Height="10" Fill="{DynamicResource DangerBrush}" VerticalAlignment="Center" />
@@ -103,7 +103,22 @@
           <Button Grid.Column="2" Classes="danger" Content="End session" Command="{Binding EndSessionsCommand}" />
         </Grid>
       </Border>
-      <ContentControl Grid.Row="1" Content="{Binding CurrentPage}" />
+      <Border Grid.Row="1"
+              Background="{DynamicResource AccentSoftBrush}"
+              BorderBrush="{DynamicResource AccentBrush}"
+              BorderThickness="0,0,0,1"
+              Padding="22,10"
+              IsVisible="{Binding HasUnreadChat}">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+          <TextBlock Text="&#xE8BD;" Classes="glyph" FontSize="14"
+                     Foreground="{DynamicResource AccentTextBrush}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Text="{Binding UnreadChatText}"
+                     Foreground="{DynamicResource AccentTextBrush}" FontWeight="SemiBold"
+                     VerticalAlignment="Center" TextWrapping="Wrap" />
+          <Button Grid.Column="2" Classes="secondary" Content="Open chat" Command="{Binding OpenUnreadChatCommand}" />
+        </Grid>
+      </Border>
+      <ContentControl Grid.Row="2" Content="{Binding CurrentPage}" />
     </Grid>
   </Grid>
 </Window>
