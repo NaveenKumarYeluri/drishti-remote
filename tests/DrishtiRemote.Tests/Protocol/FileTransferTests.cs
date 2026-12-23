@@ -126,6 +126,183 @@ public class FileTransferTests
         Assert.Equal(100, new FileTransferProgress("empty.bin", 0, 0).Percent);
         Assert.Equal(100, new FileTransferProgress("a.bin", 200, 100).Percent);
         Assert.Equal(0, new FileTransferProgress("a.bin", -5, 100).Percent);
+        Assert.False(new FileTransferProgress("a.bin", 50, 100).Resumed);
+        Assert.True(new FileTransferProgress("a.bin", 50, 100) { Resumed = true }.Resumed);
+    }
+
+    [Fact]
+    public void FileTransferResult_OkCarriesResumedFlag()
+    {
+        var plain = FileTransferResult.Ok("a.bin");
+        Assert.True(plain.Success);
+        Assert.False(plain.Resumed);
+
+        var resumed = FileTransferResult.Ok("a.bin", resumed: true);
+        Assert.True(resumed.Success);
+        Assert.True(resumed.Resumed);
+        Assert.Equal("a.bin", resumed.SavedFileName);
+
+        Assert.False(FileTransferResult.Fail("nope").Success);
+    }
+
+    [Fact]
+    public void ControlMessage_RoundTripsResumeFields()
+    {
+        var message = new ControlMessage
+        {
+            Type = ControlTypes.FileAccept,
+            TransferId = Guid.NewGuid().ToString("D"),
+            ResumeKey = new string('a', 64),
+            ResumeOffset = 123_456,
+        };
+
+        var decoded = ControlMessageSerializer.Deserialize(ControlMessageSerializer.SerializeToUtf8(message));
+        Assert.NotNull(decoded);
+        Assert.Equal(message.ResumeKey, decoded!.ResumeKey);
+        Assert.Equal(message.ResumeOffset, decoded.ResumeOffset);
+    }
+
+    [Theory]
+    [InlineData("0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789abcdef", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")]
+    [InlineData("  ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789  ", "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")]
+    public void TryValidateResumeKey_NormalizesValidHex(string input, string expected)
+    {
+        Assert.True(FileTransferRules.TryValidateResumeKey(input, out var normalized));
+        Assert.Equal(expected, normalized);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("abc")]
+    [InlineData("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde")] // 63 chars
+    [InlineData("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0")] // 65 chars
+    [InlineData("../0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab")]
+    [InlineData("gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg")]
+    public void TryValidateResumeKey_RejectsInvalidValues(string? input)
+    {
+        Assert.False(FileTransferRules.TryValidateResumeKey(input, out var normalized));
+        Assert.Equal(string.Empty, normalized);
+    }
+
+    [Fact]
+    public async Task ComputeResumeKey_IsDeterministicAndContentSensitive()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "drishti-resume-key-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+
+        try
+        {
+            var first = Path.Combine(root, "a.bin");
+            var second = Path.Combine(root, "b.bin");
+            await File.WriteAllBytesAsync(first, [1, 2, 3, 4]);
+            await File.WriteAllBytesAsync(second, [1, 2, 3, 5]);
+
+            var keyA = await FileTransferRules.ComputeResumeKeyAsync(first);
+            var keyB = await FileTransferRules.ComputeResumeKeyAsync(first);
+            var keyC = await FileTransferRules.ComputeResumeKeyAsync(second);
+
+            Assert.True(FileTransferRules.TryValidateResumeKey(keyA, out _));
+            Assert.Equal(keyA, keyB);
+            Assert.NotEqual(keyA, keyC);
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public void ResumablePartial_StagesResumesFinalizesAndAvoidsCollisions()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "drishti-partial-test-" + Guid.NewGuid().ToString("N"));
+        var directory = Path.Combine(root, "received");
+        var key = new string('a', 64);
+        var payload = Enumerable.Range(0, 200_000).Select(i => (byte)(i % 251)).ToArray();
+
+        try
+        {
+            var (firstStream, firstOffset) = FileTransferRules.OpenResumablePartial(directory, key, payload.Length);
+            Assert.Equal(0, firstOffset);
+            firstStream.Write(payload, 0, 70_000);
+            firstStream.Dispose();
+
+            Assert.Equal(70_000, FileTransferRules.InspectResumableOffset(directory, key, payload.Length));
+            Assert.Equal(0, FileTransferRules.InspectResumableOffset(directory, key, 69_999));
+
+            var (resumeStream, resumeOffset) = FileTransferRules.OpenResumablePartial(directory, key, payload.Length);
+            Assert.Equal(70_000, resumeOffset);
+            resumeStream.Write(payload, 70_000, payload.Length - 70_000);
+            resumeStream.Dispose();
+
+            // Pre-existing destination forces a unique final name.
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, "report.bin"), "old");
+            var (savedName, finalPath) = FileTransferRules.FinalizeResumablePartial(directory, key, "report.bin");
+
+            Assert.Equal("report (1).bin", savedName);
+            Assert.Equal(Path.Combine(directory, "report (1).bin"), finalPath);
+            Assert.Equal(payload, File.ReadAllBytes(finalPath));
+            Assert.False(File.Exists(FileTransferRules.GetPartialPath(directory, key)));
+            Assert.Equal("old", File.ReadAllText(Path.Combine(directory, "report.bin")));
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public void ResumablePartial_OversizedStalePartialIsDiscardedAndOldPartialsPruned()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "drishti-partial-test-" + Guid.NewGuid().ToString("N"));
+        var directory = Path.Combine(root, "received");
+        var key = new string('b', 64);
+        var oldKey = new string('c', 64);
+
+        try
+        {
+            var partialPath = FileTransferRules.GetPartialPath(directory, key);
+            var oldPartialPath = FileTransferRules.GetPartialPath(directory, oldKey);
+            Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+            File.WriteAllBytes(partialPath, new byte[100]);
+            File.WriteAllBytes(oldPartialPath, new byte[32]);
+            File.SetLastWriteTimeUtc(oldPartialPath, DateTime.UtcNow - TimeSpan.FromDays(30));
+
+            var (stream, offset) = FileTransferRules.OpenResumablePartial(directory, key, expectedSize: 50);
+            using (stream)
+            {
+                Assert.Equal(0, offset);
+                Assert.Equal(0, stream.Length);
+            }
+
+            Assert.False(File.Exists(oldPartialPath));
+
+            var freshKey = new string('d', 64);
+            File.WriteAllBytes(FileTransferRules.GetPartialPath(directory, freshKey), new byte[10]);
+            var removed = FileTransferRules.PruneStalePartials(directory, DateTimeOffset.UtcNow);
+            Assert.Equal(0, removed);
+            Assert.True(File.Exists(FileTransferRules.GetPartialPath(directory, freshKey)));
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    private static void TryDelete(string directory)
+    {
+        try
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+        catch
+        {
+            // Best effort cleanup.
+        }
     }
 
     [Fact]

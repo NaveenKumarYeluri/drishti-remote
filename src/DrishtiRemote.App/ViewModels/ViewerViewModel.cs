@@ -433,9 +433,10 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
                 {
                     if (IsConnected && IsSendingFile && _currentFileSendIndex == fileIndex)
                     {
+                        var verb = p.Resumed ? "Resuming" : "Sending";
                         NoticeText = localPaths.Count == 1
-                            ? $"Sending {p.FileName} · {p.Percent:0}%"
-                            : $"Sending {p.FileName} ({ordinal}/{localPaths.Count}) · {p.Percent:0}%";
+                            ? $"{verb} {p.FileName} · {p.Percent:0}%"
+                            : $"{verb} {p.FileName} ({ordinal}/{localPaths.Count}) · {p.Percent:0}%";
                     }
                 }));
 
@@ -852,7 +853,10 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             }
 
             _incomingFileOffer = offer;
-            _incomingFileOfferText = $"{offer.FileName} · {SessionDiagnostics.FormatBytes(offer.FileSize)}";
+            var resumeText = offer.IsResume && offer.FileSize > 0
+                ? $" · resume at {(double)offer.ResumeOffset / offer.FileSize * 100:0}%"
+                : string.Empty;
+            _incomingFileOfferText = $"{offer.FileName} · {SessionDiagnostics.FormatBytes(offer.FileSize)}{resumeText}";
             OnPropertyChanged(nameof(IncomingFileOfferText));
             OnPropertyChanged(nameof(HasIncomingFileOffer));
 
@@ -879,7 +883,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             }
 
             _noticeTimer.Stop();
-            NoticeText = $"Receiving {progress.FileName} · {progress.Percent:0}%";
+            var verb = progress.Resumed ? "Resuming" : "Receiving";
+            NoticeText = $"{verb} {progress.FileName} · {progress.Percent:0}%";
         });
     }
 
@@ -895,9 +900,10 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             ClearIncomingFileOffer();
             if (result.Success)
             {
+                var resumedText = result.Resumed ? " (resumed)" : string.Empty;
                 ShowTransientNotice(string.IsNullOrWhiteSpace(result.SavedFileName)
-                    ? "File received."
-                    : $"File received: {result.SavedFileName}");
+                    ? $"File received{resumedText}."
+                    : $"File received{resumedText}: {result.SavedFileName}");
             }
             else
             {

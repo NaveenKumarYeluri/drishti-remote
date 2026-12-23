@@ -591,6 +591,33 @@ public sealed class ControllerService : IAsyncDisposable
         }
 
         var fileName = fileInfo.Name;
+        string resumeKey;
+        try
+        {
+            resumeKey = await FileTransferRules.ComputeResumeKeyAsync(fileInfo.FullName, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return FileTransferResult.Fail("Transfer canceled.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            return FileTransferResult.Fail("Could not read the file.");
+        }
+
+        try
+        {
+            fileInfo.Refresh();
+            if (!fileInfo.Exists || fileInfo.Length != size)
+            {
+                return FileTransferResult.Fail("The file changed while starting the transfer.");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return FileTransferResult.Fail("Could not read the file.");
+        }
+
         var transferId = Guid.NewGuid();
         var pending = new PendingFileTransfer(transferId);
         lock (_transferGate)
@@ -629,6 +656,7 @@ public sealed class ControllerService : IAsyncDisposable
                     TransferId = transferId.ToString("D"),
                     FileName = fileName,
                     FileSize = size,
+                    ResumeKey = resumeKey,
                 }, cancellationToken).ConfigureAwait(false))
                 {
                     return cancellationToken.IsCancellationRequested
@@ -661,9 +689,30 @@ public sealed class ControllerService : IAsyncDisposable
                     }
                 }
 
-                progress?.Report(new FileTransferProgress(fileName, 0, size));
+                var resumeOffset = pending.ResumeOffset;
+                if (resumeOffset < 0 || resumeOffset > size)
+                {
+                    await SendFileCancelBestEffortAsync(transferId).ConfigureAwait(false);
+                    return FileTransferResult.Fail("The remote PC sent an invalid resume position.");
+                }
+
+                if (resumeOffset > 0)
+                {
+                    try
+                    {
+                        stream.Seek(resumeOffset, SeekOrigin.Begin);
+                    }
+                    catch (Exception ex) when (ex is IOException or NotSupportedException or ArgumentException)
+                    {
+                        await SendFileCancelBestEffortAsync(transferId).ConfigureAwait(false);
+                        return FileTransferResult.Fail("Could not read the file.");
+                    }
+                }
+
+                var resumed = resumeOffset > 0;
+                progress?.Report(new FileTransferProgress(fileName, resumeOffset, size) { Resumed = resumed });
                 var buffer = new byte[FileTransferRules.ChunkSize];
-                long offset = 0;
+                long offset = resumeOffset;
                 var lastReportMs = Environment.TickCount64;
 
                 while (offset < size)
@@ -725,7 +774,7 @@ public sealed class ControllerService : IAsyncDisposable
                     if (offset >= size || now - lastReportMs >= 100)
                     {
                         lastReportMs = now;
-                        progress?.Report(new FileTransferProgress(fileName, offset, size));
+                        progress?.Report(new FileTransferProgress(fileName, offset, size) { Resumed = resumed });
                     }
                 }
 
@@ -828,11 +877,12 @@ public sealed class ControllerService : IAsyncDisposable
         switch (message.Type)
         {
             case ControlTypes.FileAccept:
+                pending.ResumeOffset = Math.Max(0, message.ResumeOffset ?? 0);
                 pending.Accepted.TrySetResult(true);
                 break;
 
             case ControlTypes.FileDone:
-                pending.Finished.TrySetResult(FileTransferResult.Ok(message.FileName));
+                pending.Finished.TrySetResult(FileTransferResult.Ok(message.FileName, pending.ResumeOffset > 0));
                 break;
 
             case ControlTypes.FileError:
@@ -863,7 +913,21 @@ public sealed class ControllerService : IAsyncDisposable
             return;
         }
 
-        var offer = new HostFileOffer(transferId, safeName, size, DateTimeOffset.UtcNow + HostFileOfferTimeout);
+        string? resumeKey = null;
+        long resumeOffset = 0;
+        if (!string.IsNullOrEmpty(message.ResumeKey))
+        {
+            if (!FileTransferRules.TryValidateResumeKey(message.ResumeKey, out var normalizedKey))
+            {
+                _ = RejectHostFileOfferAsync(transferId, "The resume key is not valid.");
+                return;
+            }
+
+            resumeKey = normalizedKey;
+            resumeOffset = FileTransferRules.InspectResumableOffset(_receivedFilesDirectory, resumeKey, size);
+        }
+
+        var offer = new HostFileOffer(transferId, safeName, size, DateTimeOffset.UtcNow + HostFileOfferTimeout, resumeKey, resumeOffset);
         var busy = false;
         lock (_hostFileGate)
         {
@@ -942,15 +1006,33 @@ public sealed class ControllerService : IAsyncDisposable
         IncomingHostFile? incoming = null;
         try
         {
-            var (stream, savedName, path) = FileTransferRules.CreateUniqueReceiveFile(_receivedFilesDirectory, offer.FileName);
-            incoming = new IncomingHostFile
+            if (offer.ResumeKey is not null)
             {
-                Id = offer.TransferId,
-                FileName = savedName,
-                Path = path,
-                Size = offer.FileSize,
-                Stream = stream,
-            };
+                var (stream, resumeOffset) = FileTransferRules.OpenResumablePartial(_receivedFilesDirectory, offer.ResumeKey, offer.FileSize);
+                incoming = new IncomingHostFile
+                {
+                    Id = offer.TransferId,
+                    FileName = offer.FileName,
+                    ResumeKey = offer.ResumeKey,
+                    PartialPath = FileTransferRules.GetPartialPath(_receivedFilesDirectory, offer.ResumeKey),
+                    Size = offer.FileSize,
+                    Stream = stream,
+                    Received = resumeOffset,
+                    WasResumed = resumeOffset > 0,
+                };
+            }
+            else
+            {
+                var (stream, savedName, path) = FileTransferRules.CreateUniqueReceiveFile(_receivedFilesDirectory, offer.FileName);
+                incoming = new IncomingHostFile
+                {
+                    Id = offer.TransferId,
+                    FileName = savedName,
+                    Path = path,
+                    Size = offer.FileSize,
+                    Stream = stream,
+                };
+            }
         }
         catch
         {
@@ -991,6 +1073,7 @@ public sealed class ControllerService : IAsyncDisposable
             Type = ControlTypes.HostFileAccept,
             TransferId = offer.TransferId.ToString("D"),
             FileName = incoming.FileName,
+            ResumeOffset = incoming.Received,
         }, _cts.Token).ConfigureAwait(false))
         {
             FailIncomingHostFile(incoming, "The connection was lost.");
@@ -999,7 +1082,10 @@ public sealed class ControllerService : IAsyncDisposable
 
         if (Volatile.Read(ref _closedRaised) == 0)
         {
-            RaiseHostFileProgress(new FileTransferProgress(incoming.FileName, 0, incoming.Size));
+            RaiseHostFileProgress(new FileTransferProgress(incoming.FileName, incoming.Received, incoming.Size)
+            {
+                Resumed = incoming.WasResumed,
+            });
         }
     }
 
@@ -1040,7 +1126,10 @@ public sealed class ControllerService : IAsyncDisposable
             return;
         }
 
-        RaiseHostFileProgress(new FileTransferProgress(incoming.FileName, incoming.Received, incoming.Size));
+        RaiseHostFileProgress(new FileTransferProgress(incoming.FileName, incoming.Received, incoming.Size)
+        {
+            Resumed = incoming.WasResumed,
+        });
     }
 
     private async Task HandleHostFileCompleteAsync(ControlMessage message, CancellationToken ct)
@@ -1075,10 +1164,20 @@ public sealed class ControllerService : IAsyncDisposable
             return;
         }
 
+        var finalName = incoming.FileName;
         try
         {
             await incoming.Stream.FlushAsync(ct).ConfigureAwait(false);
             await incoming.Stream.DisposeAsync().ConfigureAwait(false);
+            if (incoming.ResumeKey is not null)
+            {
+                var (savedName, _) = FileTransferRules.FinalizeResumablePartial(
+                    _receivedFilesDirectory,
+                    incoming.ResumeKey,
+                    incoming.FileName);
+                finalName = savedName;
+            }
+
             incoming.MarkClosed();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
@@ -1098,10 +1197,10 @@ public sealed class ControllerService : IAsyncDisposable
         {
             Type = ControlTypes.HostFileDone,
             TransferId = transferId.ToString("D"),
-            FileName = incoming.FileName,
+            FileName = finalName,
             FileSize = incoming.Size,
         }, ct).ConfigureAwait(false);
-        RaiseHostFileCompleted(FileTransferResult.Ok(incoming.FileName));
+        RaiseHostFileCompleted(FileTransferResult.Ok(finalName, incoming.WasResumed));
     }
 
     private void HandleHostFileCancel(ControlMessage message)
@@ -1126,7 +1225,7 @@ public sealed class ControllerService : IAsyncDisposable
             return;
         }
 
-        incoming.AbortAndDelete();
+        incoming.CancelAndPreserve();
         RaiseHostFileCompleted(FileTransferResult.Fail("The file transfer was canceled."));
     }
 
@@ -1194,7 +1293,7 @@ public sealed class ControllerService : IAsyncDisposable
         offer?.Decline();
         if (incoming is not null)
         {
-            incoming.AbortAndDelete();
+            incoming.CancelAndPreserve();
             RaiseHostFileCompleted(FileTransferResult.Fail(error));
         }
     }
@@ -1247,13 +1346,17 @@ public sealed class ControllerService : IAsyncDisposable
 
         public required Guid Id { get; init; }
         public required string FileName { get; init; }
-        public required string Path { get; init; }
+        public string? Path { get; init; }
+        public string? ResumeKey { get; init; }
+        public string? PartialPath { get; init; }
         public required long Size { get; init; }
         public required FileStream Stream { get; init; }
         public long Received { get; set; }
+        public bool WasResumed { get; init; }
 
         public void MarkClosed() => _closed = true;
 
+        /// <summary>Uses the same cleanup semantics as <see cref="AbortAndDelete"/>.</summary>
         public void AbortAndDelete()
         {
             if (_closed)
@@ -1272,11 +1375,52 @@ public sealed class ControllerService : IAsyncDisposable
                 // ignored
             }
 
+            DeleteFile(PartialPath);
+            DeleteFile(Path);
+        }
+
+        /// <summary>
+        /// A canceled or disconnected resumable transfer keeps its staged partial so the same file
+        /// can resume later. Non-resumable transfers and empty partials are deleted.
+        /// </summary>
+        public void CancelAndPreserve()
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            _closed = true;
+
             try
             {
-                if (File.Exists(Path))
+                Stream.Dispose();
+            }
+            catch
+            {
+                // ignored
+            }
+
+            if (ResumeKey is not null)
+            {
+                if (Received <= 0)
                 {
-                    File.Delete(Path);
+                    DeleteFile(PartialPath);
+                }
+            }
+            else
+            {
+                DeleteFile(Path);
+            }
+        }
+
+        private static void DeleteFile(string? path)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                {
+                    File.Delete(path);
                 }
             }
             catch
@@ -1311,6 +1455,8 @@ public sealed class ControllerService : IAsyncDisposable
         }
 
         public Guid Id { get; }
+
+        public long ResumeOffset { get; set; }
 
         public TaskCompletionSource<bool> Accepted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 

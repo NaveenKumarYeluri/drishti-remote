@@ -112,6 +112,8 @@ public sealed class ControlMessage
     public string? TransferId { get; set; }
     public string? FileName { get; set; }
     public long? FileSize { get; set; }
+    public string? ResumeKey { get; set; }
+    public long? ResumeOffset { get; set; }
 }
 
 public static class ControlMessageSerializer

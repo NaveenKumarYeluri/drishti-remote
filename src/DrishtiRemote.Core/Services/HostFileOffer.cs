@@ -8,12 +8,14 @@ public sealed class HostFileOffer
 {
     private readonly TaskCompletionSource<bool> _decision = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    internal HostFileOffer(Guid transferId, string fileName, long fileSize, DateTimeOffset expiresAtUtc)
+    internal HostFileOffer(Guid transferId, string fileName, long fileSize, DateTimeOffset expiresAtUtc, string? resumeKey = null, long resumeOffset = 0)
     {
         TransferId = transferId;
         FileName = fileName;
         FileSize = fileSize;
         ExpiresAtUtc = expiresAtUtc;
+        ResumeKey = resumeKey;
+        ResumeOffset = Math.Clamp(resumeOffset, 0, Math.Max(0, fileSize));
     }
 
     public Guid TransferId { get; }
@@ -21,6 +23,13 @@ public sealed class HostFileOffer
     public string FileName { get; }
 
     public long FileSize { get; }
+
+    /// <summary>Bytes already staged locally for this file; the sender resumes after this offset.</summary>
+    public long ResumeOffset { get; }
+
+    public bool IsResume => ResumeOffset > 0;
+
+    internal string? ResumeKey { get; }
 
     public DateTimeOffset ExpiresAtUtc { get; }
 

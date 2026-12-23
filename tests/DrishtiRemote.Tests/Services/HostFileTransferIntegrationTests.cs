@@ -388,6 +388,136 @@ public class HostFileTransferIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task DirectSession_CancelledHostSendPreservesControllerPartialAndResumes()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "drishti-host-file-test-" + Guid.NewGuid().ToString("N"));
+        var hostReceiveDir = Path.Combine(root, "host-received");
+        var controllerReceiveDir = Path.Combine(root, "controller-received");
+        var sourceDir = Path.Combine(root, "source");
+        Directory.CreateDirectory(sourceDir);
+        HostService? host = null;
+
+        try
+        {
+            var sourcePath = Path.Combine(sourceDir, "resume-host.bin");
+            var payload = new byte[200_000];
+            new Random(9753).NextBytes(payload);
+            await File.WriteAllBytesAsync(sourcePath, payload);
+
+            var resumeKey = await FileTransferRules.ComputeResumeKeyAsync(sourcePath);
+            const int prefixLength = 70_000;
+            var partialPath = FileTransferRules.GetPartialPath(controllerReceiveDir, resumeKey);
+            Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+            await File.WriteAllBytesAsync(partialPath, payload[..prefixLength]);
+
+            var port = TestPorts.GetFreeTcpPort();
+            host = await StartHostAsync(BaseOptions(port, hostReceiveDir));
+
+            var offers = new ConcurrentQueue<HostFileOffer>();
+            var controllerProgress = new ConcurrentQueue<FileTransferProgress>();
+            var completions = new ConcurrentQueue<FileTransferResult>();
+            await using var controller = new ControllerService();
+            controller.VideoFrameReceived += _ => { };
+            controller.HostFileOffered += offer =>
+            {
+                offers.Enqueue(offer);
+                offer.Accept();
+            };
+            controller.HostFileProgress += progress => controllerProgress.Enqueue(progress);
+            controller.HostFileCompleted += result => completions.Enqueue(result);
+
+            var connect = await controller.ConnectAsync(new ControllerConnectRequest
+            {
+                Mode = ConnectionMode.Direct,
+                Target = $"127.0.0.1:{port}",
+                Secret = host.CurrentCode,
+                AuthMode = ControlTypes.AuthCode,
+                ControllerName = "File Controller",
+                ReceivedFilesDirectory = controllerReceiveDir,
+            });
+            Assert.True(connect.Success, connect.ErrorMessage);
+            var sessionId = await WaitForSessionAsync(host);
+
+            using var cts = new CancellationTokenSource();
+            var firstProgress = new ConcurrentQueue<FileTransferProgress>();
+            var first = await host.SendFileAsync(
+                sessionId,
+                sourcePath,
+                new SyncProgress<FileTransferProgress>(p =>
+                {
+                    firstProgress.Enqueue(p);
+                    if (p.Resumed && p.BytesTransferred == prefixLength)
+                    {
+                        cts.Cancel();
+                    }
+                }),
+                cts.Token);
+
+            Assert.False(first.Success);
+            Assert.Contains("canceled", first.ErrorMessage ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(prefixLength, firstProgress.First().BytesTransferred);
+            Assert.True(firstProgress.First().Resumed);
+
+            await TestPorts.WaitUntilAsync(
+                () => completions.Any(c => !c.Success && (c.ErrorMessage ?? string.Empty).Contains("canceled", StringComparison.OrdinalIgnoreCase)),
+                5000,
+                "controller saw cancellation");
+            Assert.True(File.Exists(partialPath));
+            Assert.Equal(prefixLength, new FileInfo(partialPath).Length);
+            Assert.False(File.Exists(Path.Combine(controllerReceiveDir, "resume-host.bin")));
+
+            controllerProgress.Clear();
+            var secondProgress = new ConcurrentQueue<FileTransferProgress>();
+            var second = await host.SendFileAsync(
+                sessionId,
+                sourcePath,
+                new SyncProgress<FileTransferProgress>(secondProgress.Enqueue));
+
+            Assert.True(second.Success, second.ErrorMessage);
+            Assert.True(second.Resumed);
+            Assert.Equal("resume-host.bin", second.SavedFileName);
+            Assert.True(secondProgress.TryPeek(out var resumedStart));
+            Assert.Equal(prefixLength, resumedStart!.BytesTransferred);
+            Assert.True(resumedStart.Resumed);
+            Assert.Equal(payload.Length, secondProgress.Last().BytesTransferred);
+            Assert.Equal(100, secondProgress.Last().Percent);
+
+            var offerList = offers.ToArray();
+            Assert.Equal(2, offerList.Length);
+            Assert.True(offerList[0].IsResume);
+            Assert.Equal(prefixLength, offerList[0].ResumeOffset);
+            Assert.True(offerList[1].IsResume);
+            Assert.Equal(prefixLength, offerList[1].ResumeOffset);
+
+            var controllerProgressList = controllerProgress.ToArray();
+            Assert.NotEmpty(controllerProgressList);
+            Assert.Equal(prefixLength, controllerProgressList[0].BytesTransferred);
+            Assert.True(controllerProgressList[0].Resumed);
+            Assert.Equal(payload.Length, controllerProgressList[^1].BytesTransferred);
+
+            await TestPorts.WaitUntilAsync(
+                () => completions.Any(c => c.Success),
+                5000,
+                "controller saw completed resumed transfer");
+            var completion = completions.Last(c => c.Success);
+            Assert.True(completion.Resumed);
+            Assert.Equal("resume-host.bin", completion.SavedFileName);
+
+            Assert.Equal(payload, await File.ReadAllBytesAsync(Path.Combine(controllerReceiveDir, "resume-host.bin")));
+            Assert.False(File.Exists(partialPath));
+        }
+        finally
+        {
+            if (host is not null)
+            {
+                await host.DisposeAsync();
+            }
+
+            TryDelete(root);
+        }
+    }
+
     private static void TryDelete(string directory)
     {
         try

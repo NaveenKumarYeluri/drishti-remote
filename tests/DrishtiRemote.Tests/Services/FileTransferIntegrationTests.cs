@@ -164,7 +164,151 @@ public class FileTransferIntegrationTests
                 () => controls.Any(c => c.Type == ControlTypes.FileError && c.TransferId == oversizeId.ToString("D")),
                 what: "oversize file rejected");
 
+            var badKeyId = Guid.NewGuid();
+            Assert.True(await controller.SendControlAsync(new ControlMessage
+            {
+                Type = ControlTypes.FileStart,
+                TransferId = badKeyId.ToString("D"),
+                FileName = "badkey.bin",
+                FileSize = 3,
+                ResumeKey = "../not-a-hash",
+            }));
+            await TestPorts.WaitUntilAsync(
+                () => controls.Any(c => c.Type == ControlTypes.FileError && c.TransferId == badKeyId.ToString("D")),
+                what: "invalid resume key rejected");
+
             Assert.True(!Directory.Exists(receiveDir) || Directory.GetFiles(receiveDir).Length == 0);
+        }
+        finally
+        {
+            if (host is not null)
+            {
+                await host.DisposeAsync();
+            }
+
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task DirectSession_LegacyFileStartWithoutResumeKeyStillCompletes()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "drishti-file-test-" + Guid.NewGuid().ToString("N"));
+        var receiveDir = Path.Combine(root, "received");
+        HostService? host = null;
+
+        try
+        {
+            var port = TestPorts.GetFreeTcpPort();
+            host = await StartHostAsync(BaseOptions(port, receiveDir));
+            await using var controller = await ConnectAsync(host, port);
+
+            var controls = new ConcurrentQueue<ControlMessage>();
+            controller.ControlReceived += message => controls.Enqueue(message);
+            var transferId = Guid.NewGuid();
+            var idText = transferId.ToString("D");
+
+            Assert.True(await controller.SendControlAsync(new ControlMessage
+            {
+                Type = ControlTypes.FileStart,
+                TransferId = idText,
+                FileName = "legacy.txt",
+                FileSize = 0,
+            }));
+            await TestPorts.WaitUntilAsync(
+                () => controls.Any(c => c.Type == ControlTypes.FileAccept && c.TransferId == idText),
+                what: "legacy file accepted");
+            var accept = controls.First(c => c.Type == ControlTypes.FileAccept && c.TransferId == idText);
+            Assert.Equal(0, accept.ResumeOffset ?? 0);
+
+            Assert.True(await controller.SendControlAsync(new ControlMessage
+            {
+                Type = ControlTypes.FileComplete,
+                TransferId = idText,
+                FileSize = 0,
+            }));
+            await TestPorts.WaitUntilAsync(
+                () => controls.Any(c => c.Type == ControlTypes.FileDone && c.TransferId == idText),
+                what: "legacy file completed");
+
+            var savedPath = Path.Combine(receiveDir, "legacy.txt");
+            Assert.True(File.Exists(savedPath));
+            Assert.Equal(0, new FileInfo(savedPath).Length);
+        }
+        finally
+        {
+            if (host is not null)
+            {
+                await host.DisposeAsync();
+            }
+
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task DirectSession_CancelledResumedTransferPreservesPartialAndCompletesOnRetry()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "drishti-file-test-" + Guid.NewGuid().ToString("N"));
+        var receiveDir = Path.Combine(root, "received");
+        var sourceDir = Path.Combine(root, "source");
+        Directory.CreateDirectory(sourceDir);
+        HostService? host = null;
+
+        try
+        {
+            var sourcePath = Path.Combine(sourceDir, "resume.bin");
+            var payload = new byte[200_000];
+            new Random(2468).NextBytes(payload);
+            await File.WriteAllBytesAsync(sourcePath, payload);
+
+            var resumeKey = await FileTransferRules.ComputeResumeKeyAsync(sourcePath);
+            const int prefixLength = 70_000;
+            var partialPath = FileTransferRules.GetPartialPath(receiveDir, resumeKey);
+            Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+            await File.WriteAllBytesAsync(partialPath, payload[..prefixLength]);
+
+            var port = TestPorts.GetFreeTcpPort();
+            host = await StartHostAsync(BaseOptions(port, receiveDir));
+            await using var controller = await ConnectAsync(host, port);
+
+            using var cts = new CancellationTokenSource();
+            var firstProgress = new List<FileTransferProgress>();
+            var canceled = await controller.SendFileAsync(
+                sourcePath,
+                new SyncProgress<FileTransferProgress>(p =>
+                {
+                    firstProgress.Add(p);
+                    if (p.Resumed && p.BytesTransferred == prefixLength)
+                    {
+                        cts.Cancel();
+                    }
+                }),
+                cts.Token);
+
+            Assert.False(canceled.Success);
+            Assert.Contains("canceled", canceled.ErrorMessage ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(prefixLength, firstProgress[0].BytesTransferred);
+            Assert.True(firstProgress[0].Resumed);
+            Assert.True(File.Exists(partialPath));
+            Assert.Equal(prefixLength, new FileInfo(partialPath).Length);
+            Assert.False(File.Exists(Path.Combine(receiveDir, "resume.bin")));
+
+            var secondProgress = new List<FileTransferProgress>();
+            var resumed = await controller.SendFileAsync(
+                sourcePath,
+                new SyncProgress<FileTransferProgress>(secondProgress.Add));
+
+            Assert.True(resumed.Success, resumed.ErrorMessage);
+            Assert.True(resumed.Resumed);
+            Assert.Equal("resume.bin", resumed.SavedFileName);
+            Assert.Equal(prefixLength, secondProgress[0].BytesTransferred);
+            Assert.True(secondProgress[0].Resumed);
+            Assert.Equal(payload.Length, secondProgress[^1].BytesTransferred);
+            Assert.Equal(100, secondProgress[^1].Percent);
+
+            Assert.Equal(payload, await File.ReadAllBytesAsync(Path.Combine(receiveDir, "resume.bin")));
+            Assert.False(File.Exists(partialPath));
         }
         finally
         {

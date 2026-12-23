@@ -473,9 +473,10 @@ public sealed class HomeViewModel : ObservableObject
                 {
                     if (IsSendingFile)
                     {
+                        var verb = p.Resumed ? "Resuming" : "Sending";
                         Notice = localPaths.Count == 1
-                            ? $"Sending {p.FileName} to {targetName} · {p.Percent:0}%"
-                            : $"Sending {p.FileName} ({fileIndex + 1}/{localPaths.Count}) to {targetName} · {p.Percent:0}%";
+                            ? $"{verb} {p.FileName} to {targetName} · {p.Percent:0}%"
+                            : $"{verb} {p.FileName} ({fileIndex + 1}/{localPaths.Count}) to {targetName} · {p.Percent:0}%";
                     }
                 }));
 

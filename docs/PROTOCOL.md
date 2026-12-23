@@ -205,13 +205,13 @@ Controller → host:
 | `clipboard_set` | `text` | Set the host clipboard |
 | `ping` | `id` | Latency probe |
 | `disconnect` | — | End the session |
-| `file_start` | `transferId`, `fileName`, `fileSize` | Offer a file (max 2 GiB); host replies `file_accept` or `file_error` |
+| `file_start` | `transferId`, `fileName`, `fileSize`, `resumeKey?` | Offer a file (max 2 GiB); `resumeKey` is the file's SHA-256 hex hash so the host can resume a staged partial; host replies `file_accept` or `file_error` |
 | `file_complete` | `transferId`, `fileSize` | Finish after all chunks; host verifies size, then replies `file_done` or `file_error` |
-| `file_cancel` | `transferId` | Abort and delete the partial file on the host |
-| `host_file_accept` | `transferId`, `fileName` | Controller accepted the host's file offer and created its destination file |
+| `file_cancel` | `transferId` | Cancel the transfer; resumable staged partial is kept for a retry, legacy partials are deleted |
+| `host_file_accept` | `transferId`, `fileName`, `resumeOffset?` | Controller accepted the host's file offer and staged/created its destination file; `resumeOffset` tells the host where to resume |
 | `host_file_reject` | `transferId`, `message` | Controller declined the host's file offer |
 | `host_file_done` | `transferId`, `fileName`, `fileSize` | Host-sent file saved successfully on the controller |
-| `host_file_error` | `transferId`, `message` | Error receiving the host's file; partial file removed |
+| `host_file_error` | `transferId`, `message` | Error receiving the host's file; staged partial removed |
 
 Host → controller:
 
@@ -224,25 +224,25 @@ Host → controller:
 | `clipboard` | `text` | Clipboard contents |
 | `notice` | `message`, `level?` | Transient UI notice |
 | `error` | `code`, `message` | Fatal or recoverable error |
-| `file_accept` | `transferId`, `fileName` | Host created the destination file and is ready for chunks |
-| `file_done` | `transferId`, `fileName`, `fileSize` | File saved successfully on the host |
-| `file_error` | `transferId`, `message` | Offer/chunk/completion rejected; partial file removed |
-| `host_file_start` | `transferId`, `fileName`, `fileSize` | Offer a file from the host (max 2 GiB); controller replies `host_file_accept`, `host_file_reject`, or `host_file_error` |
+| `file_accept` | `transferId`, `fileName`, `resumeOffset?` | Host opened its destination/staged partial and is ready for chunks; `resumeOffset` is how many bytes are already staged |
+| `file_done` | `transferId`, `fileName`, `fileSize` | File saved successfully on the host under the final unique name |
+| `file_error` | `transferId`, `message` | Offer/chunk/completion rejected; staged partial removed |
+| `host_file_start` | `transferId`, `fileName`, `fileSize`, `resumeKey?` | Offer a file from the host (max 2 GiB); `resumeKey` is the file's SHA-256 hex hash for resuming; controller replies `host_file_accept`, `host_file_reject`, or `host_file_error` |
 | `host_file_complete` | `transferId`, `fileSize` | Finish after all chunks; controller verifies size, then replies `host_file_done` or `host_file_error` |
-| `host_file_cancel` | `transferId` | Abort and delete the partial file on the controller |
+| `host_file_cancel` | `transferId` | Cancel the transfer; resumable staged partial is kept for a retry, legacy partials are deleted |
 
 ### File transfer flow (controller → host)
 
-1. Controller sends `file_start` with a random transfer GUID, the base file name, and total size (≤ 2 GiB). Only one transfer per session is allowed; another offer while one is active gets `file_error`.
-2. Host sanitizes the name (strips directories, invalid characters, trailing dots/spaces, Windows reserved device names; truncates to 120 chars), creates a unique file in its receive folder (default `Downloads\DrishtiRemote`, suffixing ` (1)`, ` (2)`, … on collision), and replies `file_accept` with the final name.
-3. Controller streams packet-kind-4 chunks (64 KiB) sequentially, sending `file_complete` when the announced number of bytes has been sent. At least one progress update is delivered at completion.
-4. Host verifies the byte count, flushes/closes the file, and replies `file_done`. Any error replies `file_error` and deletes the partial file. Controller cancellation sends `file_cancel`; session termination also deletes any unfinished host-side file.
+1. Controller sends `file_start` with a random transfer GUID, the base file name, total size (≤ 2 GiB), and `resumeKey` (SHA-256 of the file contents). Only one transfer per session is allowed; another offer while one is active gets `file_error`.
+2. Host sanitizes the name (strips directories, invalid characters, trailing dots/spaces, Windows reserved device names; truncates to 120 chars). If `resumeKey` matches an existing staged partial under `<receive folder>\.drishti-partials\<hash>.part` with a valid length ≤ file size, it opens that partial and replies `file_accept` with `resumeOffset` = staged byte count; otherwise it starts a new staged partial at offset 0. The final collision-free file name in `Downloads\DrishtiRemote` is allocated when the transfer completes (unique suffixes like ` (1)`), and `file_done` reports it.
+3. Controller seeks to `resumeOffset` when > 0 and streams packet-kind-4 chunks (64 KiB) sequentially, sending `file_complete` when the announced number of bytes has been sent. Progress updates carry `Resumed` and start at the resume offset. At least one progress update is delivered at completion.
+4. Host verifies the byte count, flushes/closes the partial, and moves it to the unique final name, then replies `file_done`. Any protocol/write error replies `file_error` and deletes the staged partial. Controller cancellation sends `file_cancel`; a resumable staged partial is preserved (and deleted if empty) so sending the same file again resumes; session termination preserves the partial too. Legacy senders that omit `resumeKey` keep the old direct-to-final-file behavior and their partials are deleted on cancel/error/disconnect. Partial files older than 14 days are pruned. Final paths never escape the receive folder because filenames are sanitized and resume keys must be 64 hex characters.
 
 ### File transfer flow (host → controller)
 
-1. Host sends `host_file_start` with a random transfer GUID, the base file name, and total size (≤ 2 GiB). Only one host-initiated transfer per session is allowed. The controller sanitizes the name and raises `HostFileOffered`; the viewer shows a Receive/Decline prompt. If nobody responds within 60 seconds, the offer is declined.
-2. On accept, the controller creates a unique file in its receive folder (default `Downloads\DrishtiRemote`) and replies `host_file_accept` with the final name. On decline, timeout, or save failure it replies `host_file_reject` or `host_file_error`.
-3. The host streams packet-kind-4 chunks sequentially and sends `host_file_complete`. The controller verifies offset order and byte count, flushes/closes the file, replies `host_file_done`, and raises `HostFileCompleted` (progress is raised via `HostFileProgress`). Errors reply `host_file_error` and delete the partial file; host cancellation sends `host_file_cancel`; session teardown deletes any unfinished controller-side file.
+1. Host sends `host_file_start` with a random transfer GUID, the base file name, total size (≤ 2 GiB), and `resumeKey` (SHA-256 of the file contents). Only one host-initiated transfer per session is allowed. The controller sanitizes the name, checks for a valid staged partial, and raises `HostFileOffered` (including `ResumeOffset`) so the viewer shows a Receive/Decline prompt; if resuming, the banner notes the resume percentage. If nobody responds within 60 seconds, the offer is declined.
+2. On accept, the controller either opens the matching staged partial under `<receive folder>\.drishti-partials\<hash>.part` at its stored length or creates a new partial, and replies `host_file_accept` with its candidate name and `resumeOffset` = staged byte count. On decline, timeout, or save failure it replies `host_file_reject` or `host_file_error`.
+3. The host seeks to `resumeOffset` and streams packet-kind-4 chunks sequentially, sending `host_file_complete`. The controller verifies offset order and byte count, flushes/closes the partial, moves it to a unique final name in `Downloads\DrishtiRemote` (allocated at completion), replies `host_file_done` with that final name, and raises `HostFileCompleted` (including `Resumed`; progress is raised via `HostFileProgress` with `Resumed` at the start). Protocol/write errors reply `host_file_error` and delete the staged partial; host cancellation sends `host_file_cancel`, which preserves a non-empty resumable partial for the next attempt; session teardown preserves it too. Legacy senders without `resumeKey` use the old direct-to-final-file behavior and delete partials on cancel/error/disconnect. Staged partials older than 14 days are pruned.
 
 `session_info.displays[]` entries: `{ index, name, x, y, width, height, primary }`.
 

@@ -369,6 +369,33 @@ internal sealed class HostSessionRunner
             return FileTransferResult.Fail("The session is not connected.");
         }
 
+        string resumeKey;
+        try
+        {
+            resumeKey = await FileTransferRules.ComputeResumeKeyAsync(fileInfo.FullName, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return FileTransferResult.Fail("Transfer canceled.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            return FileTransferResult.Fail("Could not read the file.");
+        }
+
+        try
+        {
+            fileInfo.Refresh();
+            if (!fileInfo.Exists || fileInfo.Length != size)
+            {
+                return FileTransferResult.Fail("The file changed while starting the transfer.");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return FileTransferResult.Fail("Could not read the file.");
+        }
+
         if (!_outgoingFileGate.Wait(0))
         {
             return FileTransferResult.Fail("Another file transfer is already in progress.");
@@ -412,6 +439,7 @@ internal sealed class HostSessionRunner
                     TransferId = transferId.ToString("D"),
                     FileName = fileInfo.Name,
                     FileSize = size,
+                    ResumeKey = resumeKey,
                 }, cancellationToken).ConfigureAwait(false))
                 {
                     return cancellationToken.IsCancellationRequested
@@ -444,9 +472,30 @@ internal sealed class HostSessionRunner
                     }
                 }
 
-                progress?.Report(new FileTransferProgress(fileInfo.Name, 0, size));
+                var resumeOffset = pending.ResumeOffset;
+                if (resumeOffset < 0 || resumeOffset > size)
+                {
+                    await SendHostFileCancelBestEffortAsync(transferId).ConfigureAwait(false);
+                    return FileTransferResult.Fail("The remote PC sent an invalid resume position.");
+                }
+
+                if (resumeOffset > 0)
+                {
+                    try
+                    {
+                        stream.Seek(resumeOffset, SeekOrigin.Begin);
+                    }
+                    catch (Exception ex) when (ex is IOException or NotSupportedException or ArgumentException)
+                    {
+                        await SendHostFileCancelBestEffortAsync(transferId).ConfigureAwait(false);
+                        return FileTransferResult.Fail("Could not read the file.");
+                    }
+                }
+
+                var resumed = resumeOffset > 0;
+                progress?.Report(new FileTransferProgress(fileInfo.Name, resumeOffset, size) { Resumed = resumed });
                 var buffer = new byte[FileTransferRules.ChunkSize];
-                long offset = 0;
+                long offset = resumeOffset;
                 var lastReportMs = Environment.TickCount64;
 
                 while (offset < size)
@@ -508,7 +557,7 @@ internal sealed class HostSessionRunner
                     if (offset >= size || now - lastReportMs >= 100)
                     {
                         lastReportMs = now;
-                        progress?.Report(new FileTransferProgress(fileInfo.Name, offset, size));
+                        progress?.Report(new FileTransferProgress(fileInfo.Name, offset, size) { Resumed = resumed });
                     }
                 }
 
@@ -636,6 +685,7 @@ internal sealed class HostSessionRunner
         switch (message.Type)
         {
             case ControlTypes.HostFileAccept:
+                pending.ResumeOffset = Math.Max(0, message.ResumeOffset ?? 0);
                 pending.Accepted.TrySetResult(true);
                 break;
 
@@ -646,7 +696,7 @@ internal sealed class HostSessionRunner
                 break;
 
             case ControlTypes.HostFileDone:
-                pending.Finished.TrySetResult(FileTransferResult.Ok(message.FileName));
+                pending.Finished.TrySetResult(FileTransferResult.Ok(message.FileName, pending.ResumeOffset > 0));
                 break;
 
             case ControlTypes.HostFileError:
@@ -678,6 +728,8 @@ internal sealed class HostSessionRunner
         }
 
         public Guid Id { get; }
+
+        public long ResumeOffset { get; set; }
 
         public TaskCompletionSource<bool> Accepted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -1016,18 +1068,48 @@ internal sealed class HostSessionRunner
             return;
         }
 
+        string? resumeKey = null;
+        if (!string.IsNullOrEmpty(message.ResumeKey))
+        {
+            if (!FileTransferRules.TryValidateResumeKey(message.ResumeKey, out var normalizedKey))
+            {
+                await SendFileErrorAsync(transferId, "The resume key is not valid.", ct).ConfigureAwait(false);
+                return;
+            }
+
+            resumeKey = normalizedKey;
+        }
+
         IncomingFile incoming;
         try
         {
-            var (stream, savedName, path) = FileTransferRules.CreateUniqueReceiveFile(_receiveDirectory, safeName);
-            incoming = new IncomingFile
+            if (resumeKey is not null)
             {
-                Id = transferId,
-                FileName = savedName,
-                Path = path,
-                Size = size,
-                Stream = stream,
-            };
+                var (stream, offset) = FileTransferRules.OpenResumablePartial(_receiveDirectory, resumeKey, size);
+                incoming = new IncomingFile
+                {
+                    Id = transferId,
+                    FileName = safeName,
+                    ResumeKey = resumeKey,
+                    PartialPath = FileTransferRules.GetPartialPath(_receiveDirectory, resumeKey),
+                    Size = size,
+                    Stream = stream,
+                    Received = offset,
+                    WasResumed = offset > 0,
+                };
+            }
+            else
+            {
+                var (stream, savedName, path) = FileTransferRules.CreateUniqueReceiveFile(_receiveDirectory, safeName);
+                incoming = new IncomingFile
+                {
+                    Id = transferId,
+                    FileName = savedName,
+                    Path = path,
+                    Size = size,
+                    Stream = stream,
+                };
+            }
         }
         catch
         {
@@ -1041,6 +1123,7 @@ internal sealed class HostSessionRunner
             Type = ControlTypes.FileAccept,
             TransferId = transferId.ToString("D"),
             FileName = incoming.FileName,
+            ResumeOffset = incoming.Received,
         }, ct).ConfigureAwait(false);
     }
 
@@ -1088,10 +1171,20 @@ internal sealed class HostSessionRunner
             return;
         }
 
+        var finalName = incoming.FileName;
         try
         {
             await incoming.Stream.FlushAsync(ct).ConfigureAwait(false);
             await incoming.Stream.DisposeAsync().ConfigureAwait(false);
+            if (incoming.ResumeKey is not null)
+            {
+                var (savedName, _) = FileTransferRules.FinalizeResumablePartial(
+                    _receiveDirectory,
+                    incoming.ResumeKey,
+                    incoming.FileName);
+                finalName = savedName;
+            }
+
             incoming.MarkClosed();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
@@ -1105,7 +1198,7 @@ internal sealed class HostSessionRunner
         {
             Type = ControlTypes.FileDone,
             TransferId = transferId.ToString("D"),
-            FileName = incoming.FileName,
+            FileName = finalName,
             FileSize = incoming.Size,
         }, ct).ConfigureAwait(false);
     }
@@ -1115,7 +1208,7 @@ internal sealed class HostSessionRunner
         if (Guid.TryParse(message.TransferId, out var transferId) &&
             _incomingFiles.Remove(transferId, out var incoming))
         {
-            incoming.AbortAndDelete();
+            incoming.CancelAndPreserve();
         }
     }
 
@@ -1141,7 +1234,7 @@ internal sealed class HostSessionRunner
     {
         foreach (var incoming in _incomingFiles.Values)
         {
-            incoming.AbortAndDelete();
+            incoming.CancelAndPreserve();
         }
 
         _incomingFiles.Clear();
@@ -1153,10 +1246,13 @@ internal sealed class HostSessionRunner
 
         public required Guid Id { get; init; }
         public required string FileName { get; init; }
-        public required string Path { get; init; }
+        public string? Path { get; init; }
+        public string? ResumeKey { get; init; }
+        public string? PartialPath { get; init; }
         public required long Size { get; init; }
         public required FileStream Stream { get; init; }
         public long Received { get; set; }
+        public bool WasResumed { get; init; }
 
         public void MarkClosed() => _closed = true;
 
@@ -1178,11 +1274,49 @@ internal sealed class HostSessionRunner
                 // ignored
             }
 
+            DeleteFile(PartialPath);
+            DeleteFile(Path);
+        }
+
+        /// <summary>Keeps staged resumable partials for a later retry; deletes non-resumable or empty partials.</summary>
+        public void CancelAndPreserve()
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            _closed = true;
+
             try
             {
-                if (File.Exists(Path))
+                Stream.Dispose();
+            }
+            catch
+            {
+                // ignored
+            }
+
+            if (ResumeKey is not null)
+            {
+                if (Received <= 0)
                 {
-                    File.Delete(Path);
+                    DeleteFile(PartialPath);
+                }
+            }
+            else
+            {
+                DeleteFile(Path);
+            }
+        }
+
+        private static void DeleteFile(string? path)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                {
+                    File.Delete(path);
                 }
             }
             catch
