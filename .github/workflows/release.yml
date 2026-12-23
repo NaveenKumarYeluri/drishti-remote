@@ -54,6 +54,9 @@ jobs:
       - name: Publish app (self-contained)
         run: dotnet publish src/DrishtiRemote.App/DrishtiRemote.App.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=false -o publish/app
 
+      - name: Publish relay server beside app (framework-dependent)
+        run: dotnet publish src/DrishtiRemote.Server/DrishtiRemote.Server.csproj -c Release -r win-x64 --self-contained false -p:PublishReadyToRun=false -p:UseAppHost=false -o publish/app/relay
+
       - name: Zip app
         shell: pwsh
         run: |
