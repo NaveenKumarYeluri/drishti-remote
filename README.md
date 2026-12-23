@@ -25,6 +25,7 @@
 - **Modern viewer** — live stream presets (Balanced, High quality, Text & office, Low bandwidth), resolution/FPS/ping stats, clipboard text sync, remote notice toasts, connection-lost overlay, F11 fullscreen.
 - **File transfer (both directions)** — send files between controller and host over the encrypted session (2 GB limit, 64 KB chunks, progress shown in the viewer). The receiving PC saves files in `Downloads\DrishtiRemote` with a sanitized, collision-free name; partial files are deleted if the transfer is cancelled or the session ends. Files sent by the host prompt the viewer with Receive/Decline first; the host's This PC page adds a **Send file** button per active session. File transfer is disabled in view-only sessions.
 - **Desktop app** — dark/light/system Fluent theme, sidebar navigation (This PC, Connect, Sessions, Settings, About), saved recent devices, session history, Start with Windows option, privacy-safe rotating logs with export and open-folder actions in **Settings → Diagnostics & logs** (up to 5 files × 512 KB; never logs passwords, codes, clipboard text, or screen contents).
+- **In-app local relay** — in **Settings → Local relay server**, start, pause/resume, stop, or force-close a relay process on this PC. Starting listens on `0.0.0.0` using the port from your **Relay URL**; pausing refuses new host registrations and controller connection requests while existing sessions keep relaying. The controls are disabled unless the .NET 11 runtime (ASP.NET Core Runtime 11, x64) and the packaged `relay\DrishtiRemote.Server.dll` are present.
 - **Open source** — licensed under **AGPL-3.0-or-later**.
 
 ## How connections work
@@ -41,7 +42,7 @@ Both direct and relayed sessions run the exact same end-to-end handshake and enc
 
 Requirements: Windows 10 or 11 (x64).
 
-1. Download the latest `DrishtiRemote-win-x64.zip` from the [releases page](https://github.com/NaveenKumarYeluri/drishti-remote/releases) and extract it. The relay server binaries (`DrishtiRelay-win-x64.zip`, `DrishtiRelay-linux-x64.tar.gz`) are attached to the same release.
+1. Download the latest `DrishtiRemote-win-x64.zip` from the [releases page](https://github.com/NaveenKumarYeluri/drishti-remote/releases) and extract it. The app zip includes `relay\DrishtiRemote.Server.dll` for the in-app local relay controls, which need the .NET 11 runtime (**ASP.NET Core Runtime 11, x64**) installed. Standalone relay archives (`DrishtiRelay-win-x64.zip`, `DrishtiRelay-linux-x64.tar.gz`) are attached to the same release.
 2. Run `DrishtiRemote.exe` on both PCs.
 3. **On the PC you want to control (host):** open Drishti Remote and look at **This PC**. Share the 9-digit **Device ID** and the current **Security code**. Turn on the relay (or use direct/LAN) as appropriate.
 4. **On the PC you are connecting from:** open **Connect**, choose **Internet · Device ID** (or **Local network · Direct**), enter the target and the one-time code, optionally turn on **View only** to watch without controlling, and select **Connect**.
@@ -63,6 +64,8 @@ docker compose up -d --build
 The server listens on `http://0.0.0.0:47800`. Point the app's **Relay URL** setting at `ws://127.0.0.1:47800` for local testing.
 
 **Production:** put the server behind a TLS reverse proxy (Caddy, Nginx, etc.) and use a `wss://` relay URL. See [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) for Docker, binary, Caddy, and firewall details.
+
+**Start/stop from the Windows app:** open **Settings → Local relay server**. **Start** launches the bundled relay on the port from **Relay URL** (`ws://` only, root path) with an authenticated loopback control endpoint; **Pause/Resume** refuses or re-accepts new registrations and connect requests while existing sessions continue; **Stop** shuts down gracefully; **Close** ends the process immediately. If the .NET 11 runtime or relay files are missing, the controls are disabled and explain what to install.
 
 **Run locally on Windows without Docker (one command):**
 
@@ -93,10 +96,11 @@ Endpoints:
 - `GET /` — landing page (with brand mark)
 - `GET /favicon.svg` — vector brand icon
 - `GET /favicon.ico` — multi-size Windows icon
-- `GET /healthz` — health and online counts
+- `GET /healthz` — health, paused flag, and online counts
 - `GET /api/info` — server/protocol info
 - `WS /ws/host` — persistent host registration and session frames
 - `WS /ws/control` — controller connect requests and session frames
+- `POST /internal/control` — loopback-only pause/resume/shutdown, mapped only when `DRISHTI_CONTROL_TOKEN` is set by the app-local launcher
 
 ## Build from source
 

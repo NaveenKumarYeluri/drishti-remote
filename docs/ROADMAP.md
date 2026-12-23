@@ -18,6 +18,7 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 - ASP.NET Core minimal API with `/ws/host`, `/ws/control`, `/healthz`, `/api/info`, landing page.
 - Host registration by 9-digit ID, controller connect pairing, text and binary forwarding keyed by session GUID.
 - Authorization: rejects relay attempts from unpaired sockets; size and rate limits.
+- Pause mode (`relay_paused`) and loopback-only token-authenticated lifecycle control endpoint (`/internal/control`), used by the Windows app's local relay controls.
 - Docker, docker-compose, and Caddy example.
 
 ### LAN and Windows platform
@@ -40,15 +41,15 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 - This PC: formatted device ID, rotating security code, copy/rotate, relay/direct/LAN chips, accept toggle, unattended status, active sessions (view-only sessions are labeled and hide Send file) with per-session Send file (multi-select queued sequentially, progress/completion notice), nearby LAN devices.
 - Connect: relay vs direct, code vs password, View only toggle, validation, saved devices, Enter to connect.
 - Sessions: history with direction, mode, auth, outcome, duration.
-- Settings: names, regenerate device ID, hosting toggles, relay URL + port validation, stream default sliders, theme, Start with Windows, unattended password set/remove, Diagnostics & logs card (log folder, Export logs via save picker, Open logs folder).
+- Settings: names, regenerate device ID, hosting toggles, relay URL + port validation, Local relay server card (Start / Pause-Resume / Stop / Close / Refresh with runtime/package/URL gates and status/details), stream default sliders, theme, Start with Windows, unattended password set/remove, Diagnostics & logs card (log folder, Export logs via save picker, Open logs folder).
 - Consent dialog with 60-second countdown and Deny default; view-only requests are labeled in the title, subtitle, and explanation; incoming requests restore/foreground the main window and flash its taskbar button.
 - Viewer window: background JPEG decode with frame coalescing, live stats chip with connection quality (Excellent/Good/Fair/Poor from round-trip ping) that copies a plain-text session diagnostics report (also available from the ended/lost overlay), presets, display selection, clipboard sync, text/keyboard/mouse input, fullscreen, disconnect and ended overlays, Send file (multi-select or drag-and-drop, queued sequentially) with progress/completion toast and cancel, host file offer prompt with Receive/Decline and progress/completion toast, and Windows capture exclusion so the viewer does not appear in local captures. In view-only sessions the viewer shows a VIEW ONLY badge and suppresses input, clipboard sync, file offers, and Send file while keeping stream controls, fullscreen, and Disconnect.
 - About page with license and repository link.
 
 ### Tests and tooling
-- xUnit coverage (`net11.0-windows`, references App): SRP, OTP, SecureChannel, codecs, file transfer rules/chunks, TCP transport, handshake (including view-only negotiation), relay server, relay client, LAN discovery, endpoint parsing, settings, app `VirtualKeys` mapping, app view models (`SettingsViewModel`, `ConnectViewModel`, `SessionsViewModel`), command state, connection quality/diagnostics formatting, rotating log writer (sanitization, rotation, unwritable directory, report/export, `AppLog` lifecycle) and Settings log status, view-only handshake/connect/active-session UI tests, and host/controller integration (including controller→host and host→controller file send/decline/cancel/busy/invalid offers and view-only host/controller enforcement with a legacy-host fallback) with fake platform services.
+- xUnit coverage (`net11.0-windows`, references App): SRP, OTP, SecureChannel, codecs, file transfer rules/chunks, TCP transport, handshake (including view-only negotiation), relay server (including pause mode and control-endpoint auth), relay client, LAN discovery, endpoint parsing, settings, app `VirtualKeys` mapping, app view models (`SettingsViewModel`, `ConnectViewModel`, `SessionsViewModel`, `LocalRelayViewModel`), local relay runtime probing/server locating/service lifecycle (including a real child relay process start/pause/resume/stop/close), command state, connection quality/diagnostics formatting, rotating log writer (sanitization, rotation, unwritable directory, report/export, `AppLog` lifecycle) and Settings log status, view-only handshake/connect/active-session UI tests, and host/controller integration (including controller→host and host→controller file send/decline/cancel/busy/invalid offers and view-only host/controller enforcement with a legacy-host fallback) with fake platform services.
 - Resource-capped `scripts/build.ps1`.
-- GitHub Actions CI (Windows build + tests, server Docker image + health smoke test) and release workflow (app zip, server win/linux archives, GitHub release).
+- GitHub Actions CI (Windows build + tests, server Docker image + health smoke test) and release workflow (app zip with framework-dependent `relay\` server, server win/linux archives, GitHub release).
 
 ## Next (post-preview priorities)
 

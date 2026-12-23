@@ -30,6 +30,15 @@ powershell -ExecutionPolicy Bypass -File scripts/relay.ps1 -Stop
 - Android phone on the same Wi-Fi: set its **Relay URL** to `ws://<this-PC-IP>:47800`, allow inbound TCP `47800` in Windows Firewall, and connect with the PC's 9-digit device ID.
 - Minimal runtime: if you only run already-built server/app DLLs without the SDK, install **ASP.NET Core Runtime 11 (x64)**. It includes the .NET runtime used by the desktop app and ASP.NET Core used by the relay. The .NET 11 SDK already contains both.
 
+## In-app local relay controls (Windows app)
+
+The Windows app can manage a local relay process from **Settings → Local relay server** without Docker or a separate terminal. The controls require the .NET 11 runtime (**ASP.NET Core Runtime 11, x64**) to be installed and the packaged `relay\DrishtiRemote.Server.dll` (included in the Windows app release zip; development builds find `src/DrishtiRemote.Server/bin/<Debug|Release>/net11.0/`). When either is missing the buttons are disabled and the card explains what is needed.
+
+- **Start** launches the server with the detected `dotnet` host on `0.0.0.0` and the port from **Relay URL** (for example `ws://127.0.0.1:47800`), using a random per-launch token for the loopback control endpoint. Only plain `ws://` root URLs on a valid port can be started locally; use a TLS reverse proxy for `wss://` in production.
+- **Pause / Resume** refuses new host registrations (`register_failed` with `relay_paused`) and controller connect requests (`connect_failed` with `relay_paused`), while existing paired sessions keep relaying.
+- **Stop** asks the server to shut down gracefully over the authenticated loopback endpoint. **Close** kills the relay process immediately and disconnects active sessions.
+- The relay process is also stopped when the app exits. Its stdout/stderr is captured for failure details and lifecycle actions are written to the app log (no tokens or session content).
+
 ## Option A: Docker Compose (recommended)
 
 From the repository root:
@@ -73,6 +82,7 @@ Configuration:
 
 - `DRISHTI_URLS` (or ASP.NET Core `urls`) controls the listen address. Default: `http://0.0.0.0:47800`.
 - `ASPNETCORE_URLS` is also honored by the runtime.
+- `DRISHTI_CONTROL_TOKEN` enables the loopback-only `POST /internal/control` lifecycle endpoint (`pause`, `resume`, `shutdown`) authenticated by the `X-Drishti-Control-Token` header. Leave it unset for normal standalone/Docker deployments.
 - The app's Relay URL is separate: set it in Drishti Remote → Settings → Relay URL.
 
 Example systemd unit (`/etc/systemd/system/drishti-relay.service`):
@@ -147,10 +157,11 @@ Set the app's Relay URL to `wss://relay.example.com`.
 | `GET /` | Static landing page with brand mark |
 | `GET /favicon.svg` | Vector brand icon |
 | `GET /favicon.ico` | Multi-size ICO brand icon |
-| `GET /healthz` | JSON status with online host and active session counts |
+| `GET /healthz` | JSON status with paused flag, online hosts, and active session counts |
 | `GET /api/info` | Server name, version, protocol version, counts |
 | `WS /ws/host` | Host registration and session frames |
 | `WS /ws/control` | Controller connect requests and session frames |
+| `POST /internal/control` | Loopback-only pause/resume/shutdown when `DRISHTI_CONTROL_TOKEN` is set (used by the app-local launcher) |
 
 ## Scaling and limits
 
@@ -168,6 +179,7 @@ For large deployments, run multiple relay instances behind a load balancer with 
 - **App shows "Relay error"** — confirm `curl /healthz` works on the server, the URL uses `ws://` or `wss://`, and no proxy strips the `Upgrade` header.
 - **"That device ID is already online"** — the host is registered twice (two app instances or a stale connection). Stop the duplicate or generate a new device ID in Settings.
 - **`connect_failed: offline`** — the host is not connected to the same relay or its relay URL differs.
+- **`relay_paused`** — the relay is paused (likely via **Settings → Local relay server**); choose **Resume** or wait for the host to unpause it.
 - **`host_busy`** — the host already has 8 sessions.
 - **`rate_limited`** — too many connect attempts in a minute; wait and retry.
 - **TLS issues** — browsers/apps reject self-signed certificates. Use a trusted certificate or a private CA installed on both machines.
