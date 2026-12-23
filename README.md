@@ -44,63 +44,120 @@ Requirements: Windows 10 or 11 (x64).
 
 1. Download the latest `DrishtiRemote-win-x64.zip` from the [releases page](https://github.com/NaveenKumarYeluri/drishti-remote/releases) and extract it. The app zip includes `relay\DrishtiRemote.Server.dll` for the in-app local relay controls, which need the .NET 11 runtime (**ASP.NET Core Runtime 11, x64**) installed. Standalone relay archives (`DrishtiRelay-win-x64.zip`, `DrishtiRelay-linux-x64.tar.gz`) are attached to the same release.
 2. Run `DrishtiRemote.exe` on both PCs.
-3. **On the PC you want to control (host):** open Drishti Remote and look at **This PC**. Share the 9-digit **Device ID** and the current **Security code**. Turn on the relay (or use direct/LAN) as appropriate.
+3. **On the PC you want to control (host):** open Drishti Remote and look at **This PC**. Share the 9-digit **Device ID** and the current **Security code**. Use **Settings → Local relay server** to start a relay on this PC (see the beginner guide below), or use direct/LAN as appropriate.
 4. **On the PC you are connecting from:** open **Connect**, choose **Internet · Device ID** (or **Local network · Direct**), enter the target and the one-time code, optionally turn on **View only** to watch without controlling, and select **Connect**.
 5. **On the host:** review the connection request showing the controller's name, authentication type, connection route, and whether it is view only, then select **Allow** (or **Deny**). Nothing is shared until you allow it.
 6. The viewer window opens. Use the toolbar to change stream quality, switch monitors, toggle fullscreen, or disconnect.
 
 To allow connections without anyone at the host, enable **Unattended access** in **Settings** and set a password of at least 8 characters. Controllers then choose **Unattended password** instead of **One-time code**.
 
-## Relay server
+## Relay server: beginner's step-by-step
 
-The relay server is self-hosted. No hosted service is bundled.
+The relay server lets another device connect to your 9-digit Device ID from a different network. It is self-hosted — there is no Drishti hosted service. The Windows app runs from `DrishtiRemote-win-x64.zip` without installing .NET, but the **Local relay server** buttons inside the app need the **.NET 11 runtime with ASP.NET Core 11** installed on the host PC.
 
-**Docker (recommended):**
+### Step 1: Check whether the required .NET runtime is installed
+
+On the PC you want to control (the host), open Drishti Remote and go to **Settings → Local relay server**:
+
+| What the card shows | What it means | What to do |
+|---|---|---|
+| `Runtime ready: .NET 11.x + ASP.NET Core 11.x` and **Start** is available | The required .NET 11 runtime is installed | Use **Option A** below |
+| `Runtime missing: install the .NET 11 runtime...` and **Start** is greyed out | .NET is not installed, or only an older version (for example .NET 8, 9, or 10) is installed | Use **Option B** below |
+| `The relay server files ... were not found` | The app zip is missing the `relay` folder (for example an older preview zip) | Re-extract the full app zip, or use the standalone relay in **B1**, then click **Refresh** |
+| A message about the **Relay URL** | The local relay needs a plain `ws://` URL with no path | Set **Relay URL** to `ws://127.0.0.1:47800` and click **Save settings** |
+
+### Option A — The .NET 11 runtime is installed (use the in-app relay)
+
+1. On the host PC, open **Settings** in Drishti Remote.
+2. Confirm **Register on the relay server** is turned on and **Relay URL** is `ws://127.0.0.1:47800`. If you change either value, click **Save settings**.
+3. In the **Local relay server** card, confirm it says **Runtime ready**, then click **Start**.
+4. Wait for the chip to read **Running** and the text "The local relay is running on port 47800 and accepting connections."
+5. If Windows Defender Firewall asks, allow Drishti Remote on **Private networks** so a phone or another PC on your Wi-Fi can reach TCP port `47800`.
+6. Optional check: open `http://127.0.0.1:47800/healthz` in a browser on the host PC. You should see `"status":"ok"` and `"paused":false`.
+7. On **This PC** in Drishti Remote, confirm **Accept connections** is on, and note the 9-digit **Device ID** and the current **Security code**.
+8. On the Android phone (or another controller on the same Wi-Fi):
+   - In its relay/server address settings, set the relay URL to `ws://<this-PC-IP>:47800`. Use the host PC's Wi-Fi/LAN IP address shown on **This PC → Your direct addresses** (for example `ws://192.168.1.50:47800`). Do not use `127.0.0.1` on the phone — that points to the phone itself.
+   - Enter the host PC's 9-digit Device ID and the one-time Security code, then connect.
+9. On the host PC, select **Allow** in the connection request dialog.
+10. When you finish, click **Stop** in **Settings → Local relay server**. Closing Drishti Remote also stops the in-app relay.
+    - **Pause** stops new devices from connecting while an existing remote session keeps working; click **Resume** to accept new connections again.
+    - **Close** force-stops the relay and disconnects active sessions immediately.
+    - If you installed the runtime while the app was already open, just click **Refresh** in the Local relay server card.
+
+### Option B — .NET 11 is not installed
+
+The Drishti Remote app still works without .NET because the release app zip is self-contained. Only the in-app **Start** button stays disabled. Pick one of these:
+
+#### B1. Use the standalone relay (simplest; no .NET installation needed)
+
+1. On the [releases page](https://github.com/NaveenKumarYeluri/drishti-remote/releases), download `DrishtiRelay-win-x64.zip` from the same release as the app.
+2. Extract it to a folder, for example `C:\DrishtiRelay`.
+3. Double-click `DrishtiRemote.Server.exe`. A console window opens; keep it open while you use the relay.
+4. If Windows Defender Firewall asks, allow it on **Private networks** (inbound TCP `47800`).
+5. Check `http://127.0.0.1:47800/healthz` in a browser on the host PC. `"status":"ok"` means the relay is ready.
+6. In Drishti Remote on the host PC, open **Settings** and confirm **Register on the relay server** is on with **Relay URL** set to `ws://127.0.0.1:47800` (click **Save settings** if you changed anything).
+7. Continue from **Option A step 7**: keep **Accept connections** on, share the Device ID and Security code, and point the phone or other controller at `ws://<this-PC-IP>:47800`.
+8. To stop the relay, close the console window or press `Ctrl+C` there. Active relayed sessions disconnect.
+
+#### B2. Install ASP.NET Core Runtime 11 (x64) to enable the in-app buttons
+
+1. Open the [.NET 11 download page](https://dotnet.microsoft.com/download/dotnet/11.0).
+2. Under **ASP.NET Core Runtime 11**, download and run the **Windows x64** installer. You do not need the SDK or any optional Visual Studio components.
+3. When the installer finishes, return to Drishti Remote **Settings → Local relay server** and click **Refresh**. The card should change to **Runtime ready** and enable **Start**.
+4. Follow **Option A**.
+   - Installing the runtime may require administrator permission. If you cannot install software on this PC, use **B1** or **B3** instead.
+
+#### B3. Use Docker (no .NET installation needed; Docker Desktop required)
+
+If Docker Desktop is already installed, open a terminal in the repository folder and run:
 
 ```bash
 docker compose up -d --build
 ```
 
-The server listens on `http://0.0.0.0:47800`. Point the app's **Relay URL** setting at `ws://127.0.0.1:47800` for local testing.
+The relay listens on `0.0.0.0:47800`; stop it with `docker compose down`. See [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) for firewall, TLS, and other deployment details.
 
-**Production:** put the server behind a TLS reverse proxy (Caddy, Nginx, etc.) and use a `wss://` relay URL. See [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) for Docker, binary, Caddy, and firewall details.
+### Relay troubleshooting for beginners
 
-**Start/stop from the Windows app:** open **Settings → Local relay server**. **Start** launches the bundled relay on the port from **Relay URL** (`ws://` only, root path) with an authenticated loopback control endpoint; **Pause/Resume** refuses or re-accepts new registrations and connect requests while existing sessions continue; **Stop** shuts down gracefully; **Close** ends the process immediately. If the .NET 11 runtime or relay files are missing, the controls are disabled and explain what to install.
+| Problem | What to do |
+|---|---|
+| **Start** is greyed out and the card says the runtime is missing | Install **ASP.NET Core Runtime 11 (x64)** (B2) and click **Refresh**, or use the standalone relay (B1) or Docker (B3). Older .NET versions alone are not enough. |
+| The card says the relay server files were not found | Re-extract the complete `DrishtiRemote-win-x64.zip`; keep the `relay` folder with `relay\DrishtiRemote.Server.dll` next to `DrishtiRemote.exe`, then click **Refresh**. If your app zip is an older release, use B1 or the standalone relay. |
+| "Port 47800 is already in use" | Another relay is already running (in-app, standalone console, Docker, or `scripts/relay.ps1`). Stop the other one, or change **Relay URL** to another port such as `ws://127.0.0.1:49000` on **all** devices, click **Save settings**, then click **Start**. |
+| "The relay server is paused" / `connect_failed: relay_paused` | Click **Resume** in **Settings → Local relay server** (or restart the standalone relay). |
+| Phone cannot connect, but `http://127.0.0.1:47800/healthz` works on the PC | Make sure the phone is on the same Wi-Fi, uses the PC's LAN IP (`ws://<this-PC-IP>:47800`, not `127.0.0.1`), and Windows Firewall allows inbound TCP `47800` on Private networks. Also check the Device ID belongs to the host PC. |
+| Connection stops when the PC sleeps | Keep the host PC awake and Drishti Remote (plus the relay) running during the remote session. |
 
-**Run locally on Windows without Docker (one command):**
+### Other relay options (developers and advanced users)
 
-```powershell
-# Foreground (Ctrl+C to stop); builds the server first if it is missing
-powershell -ExecutionPolicy Bypass -File scripts/relay.ps1
+- **In-app relay details:** Start launches the server on `0.0.0.0` using the port from **Relay URL** with a random per-launch loopback control token; only plain `ws://` root URLs are accepted. For `wss://`/domain access, put a TLS reverse proxy in front of the relay as described in [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md).
+- **Script helper (repository checkout + .NET 11 SDK; not for release-zip users):**
 
-# Or run it in the background and check/stop it when needed
-powershell -ExecutionPolicy Bypass -File scripts/relay.ps1 -Background
-powershell -ExecutionPolicy Bypass -File scripts/relay.ps1 -Status
-powershell -ExecutionPolicy Bypass -File scripts/relay.ps1 -Stop
-```
+  ```powershell
+  # Foreground; Ctrl+C stops it. Builds the server first if needed.
+  powershell -ExecutionPolicy Bypass -File scripts/relay.ps1
 
-The script listens on `0.0.0.0:47800` and prints the relay URLs. Add `-Build` to force a rebuild, or `-Port 49000` to use another port. Logs go to `%LOCALAPPDATA%\DrishtiRemote\relay.log` / `relay.err.log`.
+  # Or background mode: start, check, stop
+  powershell -ExecutionPolicy Bypass -File scripts/relay.ps1 -Background
+  powershell -ExecutionPolicy Bypass -File scripts/relay.ps1 -Status
+  powershell -ExecutionPolicy Bypass -File scripts/relay.ps1 -Stop
+  ```
 
-- Windows app: the default **Relay URL** is already `ws://127.0.0.1:47800`; enable the relay in **Settings**.
-- Android phone on the same Wi-Fi: set its relay URL to `ws://<this-PC-IP>:47800` (for example `ws://10.171.247.202:47800`) and allow inbound TCP `47800` in Windows Firewall.
-- Minimal .NET install to run already-built binaries (no SDK): **ASP.NET Core Runtime 11 (x64)** — it includes both the .NET runtime needed by the desktop app and ASP.NET Core needed by the relay server. The .NET 11 SDK includes these runtimes too.
+  The script listens on `0.0.0.0:47800` and prints the relay URLs. Add `-Build` to force a rebuild, or `-Port 49000` to use another port. Logs go to `%LOCALAPPDATA%\DrishtiRemote\relay.log` / `relay.err.log`.
+- **Run directly with the .NET SDK:**
 
-You can also run it directly with the SDK:
-
-```powershell
-& "$env:USERPROFILE\.dotnet\dotnet.exe" run --project src/DrishtiRemote.Server -c Debug --no-build
-```
-
-Endpoints:
-
-- `GET /` — landing page (with brand mark)
-- `GET /favicon.svg` — vector brand icon
-- `GET /favicon.ico` — multi-size Windows icon
-- `GET /healthz` — health, paused flag, and online counts
-- `GET /api/info` — server/protocol info
-- `WS /ws/host` — persistent host registration and session frames
-- `WS /ws/control` — controller connect requests and session frames
-- `POST /internal/control` — loopback-only pause/resume/shutdown, mapped only when `DRISHTI_CONTROL_TOKEN` is set by the app-local launcher
+  ```powershell
+  & "$env:USERPROFILE\.dotnet\dotnet.exe" run --project src/DrishtiRemote.Server -c Debug --no-build
+  ```
+- **Endpoints:**
+  - `GET /` — landing page (with brand mark)
+  - `GET /favicon.svg` — vector brand icon
+  - `GET /favicon.ico` — multi-size Windows icon
+  - `GET /healthz` — health, paused flag, and online counts
+  - `GET /api/info` — server/protocol info
+  - `WS /ws/host` — persistent host registration and session frames
+  - `WS /ws/control` — controller connect requests and session frames
+  - `POST /internal/control` — loopback-only pause/resume/shutdown, mapped only when `DRISHTI_CONTROL_TOKEN` is set by the app-local launcher
 
 ## Build from source
 

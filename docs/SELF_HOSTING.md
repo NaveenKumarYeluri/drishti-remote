@@ -10,6 +10,12 @@ Drishti Remote works without a server on a LAN (direct TCP + discovery). For con
 
 Resource target: ~30–80 MB RAM idle for the relay process. There is no database.
 
+## Quick decision guide (for beginners)
+
+- **The in-app relay buttons** in Drishti Remote **Settings → Local relay server** need **ASP.NET Core Runtime 11 (x64)** installed on the host PC (the .NET 11 SDK also includes it), plus the app's packaged `relay\DrishtiRemote.Server.dll`. When the card says **Runtime ready**, follow the README beginner steps (Option A): click **Start**, then **Pause/Resume**, **Stop**, or **Close** as needed.
+- **If .NET is not installed (or only an older .NET 8/9/10 is installed):** the app still runs (it is self-contained), but **Start** stays greyed out. Either run the self-contained `DrishtiRelay-win-x64.zip` (`DrishtiRemote.Server.exe`, no installation needed — README Option B1), use Docker (Option A below), or install ASP.NET Core Runtime 11 (x64) and click **Refresh** in the card (README Option B2).
+- Full novice walkthrough, Android/phone steps, and troubleshooting: see the **Relay server: beginner's step-by-step** section in the [README](../README.md#relay-server-beginners-step-by-step).
+
 ## Windows local quick start (no Docker)
 
 From the repository root in PowerShell:
