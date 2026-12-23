@@ -171,7 +171,7 @@ public class ClipboardSyncIntegrationTests
             Assert.NotNull(syncedPaths);
             Assert.Equal(2, syncedPaths!.Count);
             Assert.All(syncedPaths, p => Assert.StartsWith(Path.GetFullPath(controllerReceiveDir), Path.GetFullPath(p), StringComparison.OrdinalIgnoreCase));
-            var savedByName = syncedPaths.ToDictionary(Path.GetFileName, p => File.ReadAllBytes(p), StringComparer.OrdinalIgnoreCase);
+            var savedByName = syncedPaths.ToDictionary(p => Path.GetFileName(p) ?? string.Empty, p => File.ReadAllBytes(p), StringComparer.OrdinalIgnoreCase);
             Assert.Equal(alphaBytes, savedByName["alpha.txt"]);
             Assert.Equal(betaBytes, savedByName["beta.bin"]);
             Assert.Empty(offers);
@@ -204,7 +204,7 @@ public class ClipboardSyncIntegrationTests
                 what: "controller copied files applied on host clipboard");
             var hostPaths = clipboard.Files;
             Assert.All(hostPaths, p => Assert.StartsWith(expectedHostRoot, Path.GetFullPath(p), StringComparison.OrdinalIgnoreCase));
-            var hostByName = hostPaths.ToDictionary(Path.GetFileName, p => File.ReadAllBytes(p), StringComparer.OrdinalIgnoreCase);
+            var hostByName = hostPaths.ToDictionary(p => Path.GetFileName(p) ?? string.Empty, p => File.ReadAllBytes(p), StringComparer.OrdinalIgnoreCase);
             Assert.Equal(gammaBytes, hostByName["gamma.txt"]);
             Assert.Equal(deltaBytes, hostByName["delta.bin"]);
             Assert.Null(clipboard.ImagePng);
