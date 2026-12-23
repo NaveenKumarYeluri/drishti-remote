@@ -98,6 +98,45 @@
         </StackPanel>
       </Border>
 
+      <!-- Local relay server -->
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <StackPanel Spacing="2">
+            <TextBlock Text="Local relay server" Classes="h2" />
+            <TextBlock Text="Start and manage a Drishti relay on this PC. It listens on 0.0.0.0 using the port from your Relay URL, so other devices on your network can reach it. These controls require the .NET 11 runtime (ASP.NET Core Runtime 11)." Classes="caption" TextWrapping="Wrap" />
+          </StackPanel>
+
+          <Border Classes="subtle">
+            <StackPanel Spacing="8">
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                <Border Classes="chip" Classes.online="{Binding LocalRelay.IsChipOnline}" Classes.warn="{Binding LocalRelay.IsChipWarn}" Classes.error="{Binding LocalRelay.IsChipError}" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding LocalRelay.StateText}" />
+                </Border>
+                <TextBlock Grid.Column="1" Text="{Binding LocalRelay.RuntimeText}" Classes="caption" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <Button Grid.Column="2" Classes="ghost" Content="Refresh" Command="{Binding LocalRelay.RefreshCommand}"
+                        ToolTip.Tip="Check again for the .NET runtime, relay server files, and Relay URL" />
+              </Grid>
+              <TextBlock Text="{Binding LocalRelay.DetailText}" Classes="caption" TextWrapping="Wrap" IsVisible="{Binding LocalRelay.HasDetail}" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="errorBox" IsVisible="{Binding LocalRelay.HasProblem}">
+            <TextBlock Text="{Binding LocalRelay.ProblemText}" />
+          </Border>
+
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Classes="primary" Content="Start" Command="{Binding LocalRelay.StartCommand}"
+                    ToolTip.Tip="Start the local relay server on the port from your Relay URL" />
+            <Button Classes="secondary" Content="{Binding LocalRelay.PauseButtonText}" Command="{Binding LocalRelay.PauseCommand}"
+                    ToolTip.Tip="Pause refuses new registrations and connection requests while existing sessions keep running; Resume accepts them again" />
+            <Button Classes="secondary" Content="Stop" Command="{Binding LocalRelay.StopCommand}"
+                    ToolTip.Tip="Gracefully stop the local relay server" />
+            <Button Classes="dangerOutline" Content="Close" Command="{Binding LocalRelay.CloseCommand}"
+                    ToolTip.Tip="Immediately close the relay process and disconnect active sessions" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
       <!-- Stream defaults -->
       <Border Classes="card">
         <StackPanel Spacing="14">

@@ -38,11 +38,15 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _isLogStatusSuccess;
     private bool _isLogStatusError;
 
-    public SettingsViewModel(Func<AppSettings> getSettings, Func<Task> applyAsync, Action saveOnly)
+    public LocalRelayViewModel LocalRelay { get; }
+
+    public SettingsViewModel(Func<AppSettings> getSettings, Func<Task> applyAsync, Action saveOnly, ILocalRelayService? relayService = null)
     {
         _getSettings = getSettings;
         _applyAsync = applyAsync;
         _saveOnly = saveOnly;
+
+        LocalRelay = new LocalRelayViewModel(relayService ?? UnavailableLocalRelayService.Instance);
 
         SaveCommand = new AsyncRelayCommand(
             SaveAsync,
@@ -327,7 +331,10 @@ public sealed class SettingsViewModel : ObservableObject
         StartWithWindows = s.StartWithWindows;
         _appliedStartWithWindows = s.StartWithWindows;
         UnattendedEnabled = s.UnattendedEnabled && s.GetUnattendedVerifier() is not null;
+        LocalRelay.Refresh();
     }
+
+    public void Dispose() => LocalRelay.Dispose();
 
     private async Task SaveAsync()
     {

@@ -17,6 +17,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private readonly SettingsStore _store;
     private readonly AppSettings _settings;
     private readonly HostService _host;
+    private readonly LocalRelayService _localRelay;
     private readonly string _version;
 
     private HostOptions? _activeHostOptions;
@@ -59,7 +60,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             setAllowIncoming: SetAllowIncoming);
 
         Sessions = new SessionsViewModel(ClearHistory);
-        Settings = new SettingsViewModel(() => _settings, ApplySettingsAsync, SaveSettingsQuietly);
+        _localRelay = new LocalRelayService(() => _settings.RelayUrl);
+        Settings = new SettingsViewModel(() => _settings, ApplySettingsAsync, SaveSettingsQuietly, _localRelay);
         About = new AboutViewModel(version);
 
         _currentPage = Home;
@@ -215,6 +217,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         _host.StateChanged -= OnHostStateChanged;
         _host.ConsentRequested -= OnHostConsentRequested;
         _host.HistoryRecorded -= OnHostHistoryRecorded;
+        Settings.Dispose();
+        _localRelay.Dispose();
         try
         {
             _host.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(4));
