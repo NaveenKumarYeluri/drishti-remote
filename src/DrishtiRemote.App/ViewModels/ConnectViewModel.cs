@@ -6,19 +6,145 @@ using DrishtiRemote.Core.Storage;
 
 namespace DrishtiRemote.App.ViewModels;
 
-public sealed class SavedDeviceRow
+public sealed class SavedDeviceRow : ObservableObject
 {
+    private bool _isEditing;
+    private string _editName = string.Empty;
+    private string _editGroup = string.Empty;
+    private string _editRelayUrl = string.Empty;
+    private bool _editIsFavorite;
+    private string _editError = string.Empty;
+
     public required string Name { get; init; }
     public required string Target { get; init; }
     public required string Mode { get; init; }
     public required string ModeLabel { get; init; }
     public required string LastUsedText { get; init; }
+    public DateTime LastConnectedUtc { get; init; }
+    public string Group { get; init; } = string.Empty;
+    public string RelayUrl { get; init; } = string.Empty;
+    public bool IsFavorite { get; init; }
+
     public string Glyph => Mode == "direct" ? "\uE7F4" : "\uE774";
     public string Subtitle => $"{Target} · {ModeLabel} · Last used {LastUsedText}";
+    public bool HasGroup => !string.IsNullOrWhiteSpace(Group);
+    public string GroupLabel => HasGroup ? Group : "Ungrouped";
+    public bool HasRelayOverride => Mode == "relay" && !string.IsNullOrWhiteSpace(RelayUrl);
+    public string RelayOverrideLabel => HasRelayOverride ? $"Relay: {RelayUrl}" : string.Empty;
+    public string FavoriteGlyph => IsFavorite ? "\uE735" : "\uE734";
+    public string FavoriteTooltip => IsFavorite ? "Remove from favorites" : "Add to favorites";
+    public bool CanEditRelayUrl => Mode == "relay";
+
+    public bool IsEditing
+    {
+        get => _isEditing;
+        private set
+        {
+            if (SetProperty(ref _isEditing, value))
+            {
+                OnPropertyChanged(nameof(IsNotEditing));
+            }
+        }
+    }
+
+    public bool IsNotEditing => !IsEditing;
+
+    public string EditName
+    {
+        get => _editName;
+        set
+        {
+            if (SetProperty(ref _editName, value))
+            {
+                EditError = string.Empty;
+            }
+        }
+    }
+
+    public string EditGroup
+    {
+        get => _editGroup;
+        set
+        {
+            if (SetProperty(ref _editGroup, value))
+            {
+                EditError = string.Empty;
+            }
+        }
+    }
+
+    public string EditRelayUrl
+    {
+        get => _editRelayUrl;
+        set
+        {
+            if (SetProperty(ref _editRelayUrl, value))
+            {
+                EditError = string.Empty;
+            }
+        }
+    }
+
+    public bool EditIsFavorite
+    {
+        get => _editIsFavorite;
+        set => SetProperty(ref _editIsFavorite, value);
+    }
+
+    public string EditError
+    {
+        get => _editError;
+        private set
+        {
+            if (SetProperty(ref _editError, value))
+            {
+                OnPropertyChanged(nameof(HasEditError));
+            }
+        }
+    }
+
+    public bool HasEditError => !string.IsNullOrWhiteSpace(EditError);
+
+    public void BeginEdit()
+    {
+        EditName = Name;
+        EditGroup = Group;
+        EditRelayUrl = RelayUrl;
+        EditIsFavorite = IsFavorite;
+        EditError = string.Empty;
+        IsEditing = true;
+    }
+
+    public void CancelEdit()
+    {
+        EditError = string.Empty;
+        IsEditing = false;
+    }
+
+    public void ShowEditError(string message) => EditError = message;
+}
+
+/// <summary>Group filter pill shown above the address book.</summary>
+public sealed class SavedDeviceFilter : ObservableObject
+{
+    private bool _isSelected;
+
+    public required string Value { get; init; }
+    public required string Label { get; init; }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => SetProperty(ref _isSelected, value);
+    }
 }
 
 public sealed class ConnectViewModel : ObservableObject
 {
+    public const string AllGroupFilter = "All";
+    public const string FavoritesGroupFilter = "Favorites";
+    public const string UngroupedGroupFilter = "Ungrouped";
+
     private readonly Func<AppSettings> _getSettings;
     private readonly Action _saveSettings;
     private readonly Action<ControllerService, ControllerSessionInfo, ControllerConnectRequest> _onConnected;
@@ -32,6 +158,9 @@ public sealed class ConnectViewModel : ObservableObject
     private bool _isBusy;
     private string _error = string.Empty;
     private string _statusText = string.Empty;
+    private string _savedDeviceSearch = string.Empty;
+    private string _groupFilter = AllGroupFilter;
+    private int _savedDeviceTotal;
 
     public ConnectViewModel(
         Func<AppSettings> getSettings,
@@ -65,6 +194,42 @@ public sealed class ConnectViewModel : ObservableObject
                 RemoveSavedDevice(row);
             }
         });
+        ToggleFavoriteSavedDeviceCommand = new RelayCommand(p =>
+        {
+            if (p is SavedDeviceRow row)
+            {
+                ToggleFavoriteSavedDevice(row);
+            }
+        });
+        EditSavedDeviceCommand = new RelayCommand(p =>
+        {
+            if (p is SavedDeviceRow row)
+            {
+                BeginEditSavedDevice(row);
+            }
+        });
+        SaveSavedDeviceCommand = new RelayCommand(p =>
+        {
+            if (p is SavedDeviceRow row)
+            {
+                SaveSavedDeviceEdit(row);
+            }
+        });
+        CancelSavedDeviceCommand = new RelayCommand(p =>
+        {
+            if (p is SavedDeviceRow row)
+            {
+                row.CancelEdit();
+            }
+        });
+        SetGroupFilterCommand = new RelayCommand(p =>
+        {
+            var value = p as string ?? (p as SavedDeviceFilter)?.Value;
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                SetSavedDeviceGroupFilter(value);
+            }
+        });
 
         _controllerName = getSettings().EffectiveControllerName;
         RefreshSavedDevices();
@@ -77,6 +242,11 @@ public sealed class ConnectViewModel : ObservableObject
     public AsyncRelayCommand ConnectCommand { get; }
     public RelayCommand UseSavedDeviceCommand { get; }
     public RelayCommand RemoveSavedDeviceCommand { get; }
+    public RelayCommand ToggleFavoriteSavedDeviceCommand { get; }
+    public RelayCommand EditSavedDeviceCommand { get; }
+    public RelayCommand SaveSavedDeviceCommand { get; }
+    public RelayCommand CancelSavedDeviceCommand { get; }
+    public RelayCommand SetGroupFilterCommand { get; }
 
     public bool IsRelayMode
     {
@@ -88,6 +258,8 @@ public sealed class ConnectViewModel : ObservableObject
                 OnPropertyChanged(nameof(IsDirectMode));
                 OnPropertyChanged(nameof(TargetLabel));
                 OnPropertyChanged(nameof(TargetWatermark));
+                OnPropertyChanged(nameof(RelayRouteHint));
+                OnPropertyChanged(nameof(HasRelayRouteHint));
                 Error = string.Empty;
             }
         }
@@ -111,9 +283,34 @@ public sealed class ConnectViewModel : ObservableObject
             if (SetProperty(ref _target, value))
             {
                 Error = string.Empty;
+                OnPropertyChanged(nameof(RelayRouteHint));
+                OnPropertyChanged(nameof(HasRelayRouteHint));
             }
         }
     }
+
+    /// <summary>Shown when a relay device ID has a saved per-device relay server URL override.</summary>
+    public string RelayRouteHint
+    {
+        get
+        {
+            if (!IsRelayMode)
+            {
+                return string.Empty;
+            }
+
+            var target = (_target ?? string.Empty).Trim();
+            if (target.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            var saved = FindRelayOverride(_getSettings(), target);
+            return saved is null ? string.Empty : $"Uses this device's saved relay: {saved}";
+        }
+    }
+
+    public bool HasRelayRouteHint => RelayRouteHint.Length > 0;
 
     public bool UsePassword
     {
@@ -213,32 +410,167 @@ public sealed class ConnectViewModel : ObservableObject
 
     public ObservableCollection<SavedDeviceRow> SavedDevices { get; } = [];
 
-    public bool HasSavedDevices => SavedDevices.Count > 0;
+    public ObservableCollection<SavedDeviceFilter> GroupFilters { get; } = [];
+
+    public string SavedDeviceSearch
+    {
+        get => _savedDeviceSearch;
+        set
+        {
+            if (SetProperty(ref _savedDeviceSearch, value ?? string.Empty))
+            {
+                RefreshSavedDevices();
+            }
+        }
+    }
+
+    public string SelectedGroupFilter => _groupFilter;
+
+    public bool HasActiveSavedDeviceFilter =>
+        !string.IsNullOrWhiteSpace(_savedDeviceSearch) ||
+        !string.Equals(_groupFilter, AllGroupFilter, StringComparison.OrdinalIgnoreCase);
+
+    public bool HasSavedDevices => _savedDeviceTotal > 0;
+
+    public bool HasVisibleSavedDevices => SavedDevices.Count > 0;
+
+    public bool ShowSavedDevicesEmpty => HasSavedDevices && !HasVisibleSavedDevices;
+
+    public string SavedDevicesEmptyText => HasActiveSavedDeviceFilter
+        ? "No saved devices match your search or filter."
+        : "No saved devices yet. Connect to a computer once and it appears here.";
 
     public void RefreshSavedDevices()
     {
         SavedDevices.Clear();
         var settings = _getSettings();
-        foreach (var device in settings.SavedDevices.OrderByDescending(d => d.LastConnectedUtc))
+        var entries = new List<SavedDeviceEntry>();
+        foreach (var device in settings.SavedDevices)
         {
-            var isDirect = string.Equals(device.Mode, "direct", StringComparison.OrdinalIgnoreCase);
-            var target = isDirect ? device.DirectAddress ?? string.Empty : device.DeviceId;
-            if (string.IsNullOrWhiteSpace(target))
+            if (device is null)
             {
                 continue;
             }
 
-            SavedDevices.Add(new SavedDeviceRow
+            var isDirect = string.Equals(device.Mode, "direct", StringComparison.OrdinalIgnoreCase);
+            var target = (isDirect ? device.DirectAddress : device.DeviceId)?.Trim() ?? string.Empty;
+            if (target.Length == 0)
             {
-                Name = string.IsNullOrWhiteSpace(device.Name) ? target : device.Name,
-                Target = target,
-                Mode = isDirect ? "direct" : "relay",
-                ModeLabel = isDirect ? "Direct" : "Relay",
-                LastUsedText = device.LastConnectedUtc.ToLocalTime().ToString("MMM d, HH:mm"),
+                continue;
+            }
+
+            var name = string.IsNullOrWhiteSpace(device.Name) ? target : device.Name.Trim();
+            entries.Add(new SavedDeviceEntry(device, isDirect ? "direct" : "relay", target, name));
+        }
+
+        _savedDeviceTotal = entries.Count;
+
+        var groupNames = entries
+            .Select(e => (e.Device.Group ?? string.Empty).Trim())
+            .Where(g => g.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(g => g, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var hasUngrouped = entries.Any(e => string.IsNullOrWhiteSpace(e.Device.Group));
+        if (!string.Equals(_groupFilter, AllGroupFilter, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(_groupFilter, FavoritesGroupFilter, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(_groupFilter, UngroupedGroupFilter, StringComparison.OrdinalIgnoreCase) &&
+            !groupNames.Any(g => string.Equals(g, _groupFilter, StringComparison.OrdinalIgnoreCase)))
+        {
+            _groupFilter = AllGroupFilter;
+        }
+
+        GroupFilters.Clear();
+        GroupFilters.Add(new SavedDeviceFilter
+        {
+            Value = AllGroupFilter,
+            Label = "All",
+            IsSelected = string.Equals(_groupFilter, AllGroupFilter, StringComparison.OrdinalIgnoreCase),
+        });
+        GroupFilters.Add(new SavedDeviceFilter
+        {
+            Value = FavoritesGroupFilter,
+            Label = "Favorites",
+            IsSelected = string.Equals(_groupFilter, FavoritesGroupFilter, StringComparison.OrdinalIgnoreCase),
+        });
+        foreach (var group in groupNames)
+        {
+            GroupFilters.Add(new SavedDeviceFilter
+            {
+                Value = group,
+                Label = group,
+                IsSelected = string.Equals(group, _groupFilter, StringComparison.OrdinalIgnoreCase),
             });
         }
 
+        if (hasUngrouped)
+        {
+            GroupFilters.Add(new SavedDeviceFilter
+            {
+                Value = UngroupedGroupFilter,
+                Label = "Ungrouped",
+                IsSelected = string.Equals(_groupFilter, UngroupedGroupFilter, StringComparison.OrdinalIgnoreCase),
+            });
+        }
+
+        IEnumerable<SavedDeviceEntry> filtered = entries;
+        var search = (_savedDeviceSearch ?? string.Empty).Trim();
+        if (search.Length > 0)
+        {
+            filtered = filtered.Where(e =>
+                ContainsIgnoreCase(e.DisplayName, search) ||
+                ContainsIgnoreCase(e.Target, search) ||
+                ContainsIgnoreCase((e.Device.Group ?? string.Empty).Trim(), search) ||
+                ContainsIgnoreCase((e.Device.RelayUrl ?? string.Empty).Trim(), search));
+        }
+
+        if (string.Equals(_groupFilter, FavoritesGroupFilter, StringComparison.OrdinalIgnoreCase))
+        {
+            filtered = filtered.Where(e => e.Device.IsFavorite);
+        }
+        else if (string.Equals(_groupFilter, UngroupedGroupFilter, StringComparison.OrdinalIgnoreCase))
+        {
+            filtered = filtered.Where(e => string.IsNullOrWhiteSpace(e.Device.Group));
+        }
+        else if (!string.Equals(_groupFilter, AllGroupFilter, StringComparison.OrdinalIgnoreCase))
+        {
+            filtered = filtered.Where(e =>
+                string.Equals((e.Device.Group ?? string.Empty).Trim(), _groupFilter, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var rows = filtered
+            .OrderByDescending(e => e.Device.IsFavorite)
+            .ThenBy(e => string.IsNullOrWhiteSpace(e.Device.Group) ? 1 : 0)
+            .ThenBy(e => (e.Device.Group ?? string.Empty).Trim(), StringComparer.OrdinalIgnoreCase)
+            .ThenByDescending(e => e.Device.LastConnectedUtc)
+            .ThenBy(e => e.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .Select(e => new SavedDeviceRow
+            {
+                Name = e.DisplayName,
+                Target = e.Target,
+                Mode = e.Mode,
+                ModeLabel = e.Mode == "direct" ? "Direct" : "Relay",
+                LastUsedText = e.Device.LastConnectedUtc.ToLocalTime().ToString("MMM d, HH:mm"),
+                LastConnectedUtc = e.Device.LastConnectedUtc,
+                Group = (e.Device.Group ?? string.Empty).Trim(),
+                RelayUrl = (e.Device.RelayUrl ?? string.Empty).Trim(),
+                IsFavorite = e.Device.IsFavorite,
+            })
+            .ToList();
+
+        foreach (var row in rows)
+        {
+            SavedDevices.Add(row);
+        }
+
+        OnPropertyChanged(nameof(SelectedGroupFilter));
+        OnPropertyChanged(nameof(HasActiveSavedDeviceFilter));
         OnPropertyChanged(nameof(HasSavedDevices));
+        OnPropertyChanged(nameof(HasVisibleSavedDevices));
+        OnPropertyChanged(nameof(ShowSavedDevicesEmpty));
+        OnPropertyChanged(nameof(SavedDevicesEmptyText));
+        OnPropertyChanged(nameof(RelayRouteHint));
+        OnPropertyChanged(nameof(HasRelayRouteHint));
     }
 
     /// <summary>Called when hosting settings are applied so the controller name reflects any changes.</summary>
@@ -271,13 +603,121 @@ public sealed class ConnectViewModel : ObservableObject
     private void RemoveSavedDevice(SavedDeviceRow row)
     {
         var settings = _getSettings();
-        settings.SavedDevices.RemoveAll(d =>
-            (row.Mode == "direct"
-                ? string.Equals(d.Mode, "direct", StringComparison.OrdinalIgnoreCase) && d.DirectAddress == row.Target
-                : !string.Equals(d.Mode, "direct", StringComparison.OrdinalIgnoreCase) && d.DeviceId == row.Target));
+        settings.SavedDevices.RemoveAll(d => MatchesSavedDevice(d, row.Mode, row.Target));
         _saveSettings();
         RefreshSavedDevices();
     }
+
+    private void ToggleFavoriteSavedDevice(SavedDeviceRow row)
+    {
+        var device = FindSavedDevice(_getSettings(), row);
+        if (device is null)
+        {
+            RefreshSavedDevices();
+            return;
+        }
+
+        device.IsFavorite = !device.IsFavorite;
+        _saveSettings();
+        RefreshSavedDevices();
+    }
+
+    private void BeginEditSavedDevice(SavedDeviceRow row)
+    {
+        foreach (var existing in SavedDevices)
+        {
+            if (!ReferenceEquals(existing, row))
+            {
+                existing.CancelEdit();
+            }
+        }
+
+        row.BeginEdit();
+    }
+
+    private void SaveSavedDeviceEdit(SavedDeviceRow row)
+    {
+        var device = FindSavedDevice(_getSettings(), row);
+        if (device is null)
+        {
+            RefreshSavedDevices();
+            return;
+        }
+
+        var name = (row.EditName ?? string.Empty).Trim();
+        if (name.Length > AppSettings.MaxSavedDeviceNameLength)
+        {
+            row.ShowEditError($"Name must be {AppSettings.MaxSavedDeviceNameLength} characters or fewer.");
+            return;
+        }
+
+        var group = (row.EditGroup ?? string.Empty).Trim();
+        if (group.Length > AppSettings.MaxSavedDeviceGroupLength)
+        {
+            row.ShowEditError($"Group must be {AppSettings.MaxSavedDeviceGroupLength} characters or fewer.");
+            return;
+        }
+
+        string? relayUrl = null;
+        if (row.Mode == "relay")
+        {
+            var input = (row.EditRelayUrl ?? string.Empty).Trim();
+            if (input.Length > 0)
+            {
+                if (!EndpointParser.TryNormalizeRelayUrl(input, out var parsed) || parsed is null)
+                {
+                    row.ShowEditError("Relay URL is not valid. Use a ws:// or wss:// address, for example ws://relay.example.com.");
+                    return;
+                }
+
+                relayUrl = parsed.ToString().TrimEnd('/');
+            }
+        }
+
+        device.Name = name;
+        device.Group = group;
+        device.IsFavorite = row.EditIsFavorite;
+        if (row.Mode == "relay")
+        {
+            device.RelayUrl = relayUrl;
+        }
+
+        _saveSettings();
+        RefreshSavedDevices();
+    }
+
+    private void SetSavedDeviceGroupFilter(string value)
+    {
+        _groupFilter = value;
+        RefreshSavedDevices();
+    }
+
+    private static SavedDevice? FindSavedDevice(AppSettings settings, SavedDeviceRow row) =>
+        settings.SavedDevices.FirstOrDefault(d => MatchesSavedDevice(d, row.Mode, row.Target));
+
+    private static bool MatchesSavedDevice(SavedDevice device, string mode, string target)
+    {
+        var isDirect = string.Equals(device.Mode, "direct", StringComparison.OrdinalIgnoreCase);
+        var deviceMode = isDirect ? "direct" : "relay";
+        var deviceTarget = (isDirect ? device.DirectAddress : device.DeviceId)?.Trim() ?? string.Empty;
+        return string.Equals(deviceMode, mode, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(deviceTarget, target, StringComparison.Ordinal);
+    }
+
+    private static bool ContainsIgnoreCase(string? source, string term) =>
+        !string.IsNullOrEmpty(source) && source.Contains(term, StringComparison.OrdinalIgnoreCase);
+
+    private static string? FindRelayOverride(AppSettings settings, string target)
+    {
+        var saved = settings.SavedDevices.FirstOrDefault(d =>
+            !string.Equals(d.Mode, "direct", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals((d.DeviceId ?? string.Empty).Trim(), target, StringComparison.Ordinal) &&
+            !string.IsNullOrWhiteSpace(d.RelayUrl));
+        return saved?.RelayUrl?.Trim();
+    }
+
+    private static string ResolveRelayUrl(AppSettings settings, string target) =>
+        FindRelayOverride(settings, target) ?? settings.RelayUrl;
 
     private async Task ConnectAsync()
     {
@@ -331,7 +771,7 @@ public sealed class ConnectViewModel : ObservableObject
             AuthMode = UsePassword ? ControlTypes.AuthPassword : ControlTypes.AuthCode,
             ControllerName = controllerName,
             ViewOnly = IsViewOnly,
-            RelayUrl = settings.RelayUrl,
+            RelayUrl = IsRelayMode ? ResolveRelayUrl(settings, target) : settings.RelayUrl,
             DirectPort = settings.DirectPort,
         };
 
@@ -374,26 +814,52 @@ public sealed class ConnectViewModel : ObservableObject
         var settings = _getSettings();
         var mode = request.Mode == ConnectionMode.Direct ? "direct" : "relay";
         var target = request.Target;
+        var existing = settings.SavedDevices.FirstOrDefault(d => MatchesSavedDevice(d, mode, target));
+        settings.SavedDevices.RemoveAll(d => MatchesSavedDevice(d, mode, target));
 
-        settings.SavedDevices.RemoveAll(d =>
-            string.Equals(d.Mode, mode, StringComparison.OrdinalIgnoreCase) &&
-            (mode == "direct" ? d.DirectAddress == target : d.DeviceId == target));
+        var hostName = (info.HostName ?? string.Empty).Trim();
+        if (hostName.Length > AppSettings.MaxSavedDeviceNameLength)
+        {
+            hostName = hostName[..AppSettings.MaxSavedDeviceNameLength];
+        }
+
+        var name = existing is not null && !string.IsNullOrWhiteSpace(existing.Name)
+            ? existing.Name.Trim()
+            : hostName;
+
+        string? relayUrl = null;
+        if (mode == "relay")
+        {
+            if (!string.IsNullOrWhiteSpace(existing?.RelayUrl))
+            {
+                relayUrl = existing!.RelayUrl!.Trim();
+            }
+            else if (!string.Equals(request.RelayUrl, settings.RelayUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                relayUrl = request.RelayUrl?.Trim();
+            }
+        }
 
         settings.SavedDevices.Insert(0, new SavedDevice
         {
             DeviceId = mode == "relay" ? target : string.Empty,
             DirectAddress = mode == "direct" ? target : null,
-            Name = info.HostName,
+            Name = name,
             Mode = mode,
+            RelayUrl = relayUrl,
+            Group = existing?.Group?.Trim() ?? string.Empty,
+            IsFavorite = existing?.IsFavorite ?? false,
             LastConnectedUtc = DateTime.UtcNow,
         });
 
-        if (settings.SavedDevices.Count > 12)
+        if (settings.SavedDevices.Count > AppSettings.MaxSavedDevices)
         {
-            settings.SavedDevices.RemoveRange(12, settings.SavedDevices.Count - 12);
+            settings.SavedDevices.RemoveRange(AppSettings.MaxSavedDevices, settings.SavedDevices.Count - AppSettings.MaxSavedDevices);
         }
 
         _saveSettings();
         RefreshSavedDevices();
     }
+
+    private sealed record SavedDeviceEntry(SavedDevice Device, string Mode, string Target, string DisplayName);
 }

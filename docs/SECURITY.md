@@ -69,6 +69,7 @@ The handshake is identical for direct and relayed sessions. Pre-handshake text f
 - Enable unattended access only on machines you physically control, with a long unique password, disk encryption, and automatic lock.
 - Restrict who can reach the relay port (firewall, VPN, or TLS reverse proxy).
 - Review **Sessions** history for unexpected incoming connections.
+- The address book is local-only data in `%APPDATA%\DrishtiRemote\settings.json`: saved device names, groups, favorites, targets, and optional per-device relay URLs are stored in plaintext (no codes or passwords are saved). They reveal which computers you connect to, so protect your Windows account and disk; a per-device relay URL only changes where the controller connects and is validated as a `ws://`/`wss://` (or `http://`/`https://`, normalized) URL.
 - Rotate the device ID (Settings → Generate new ID) if it has been shared too widely.
 - Do not run the app as administrator unless required; input injection runs at the integrity level of the process, so elevated apps may ignore remote input.
 

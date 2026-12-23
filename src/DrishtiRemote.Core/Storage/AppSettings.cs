@@ -22,6 +22,11 @@ public sealed class SavedDevice
     public string Name { get; set; } = string.Empty;
     public string Mode { get; set; } = "relay";
     public string? DirectAddress { get; set; }
+    /// <summary>Optional per-device relay server override; null/empty means use the app's default relay URL.</summary>
+    public string? RelayUrl { get; set; }
+    /// <summary>Optional address-book group name; empty means ungrouped.</summary>
+    public string Group { get; set; } = string.Empty;
+    public bool IsFavorite { get; set; }
     public DateTime LastConnectedUtc { get; set; } = DateTime.UtcNow;
 }
 
@@ -30,6 +35,9 @@ public sealed class AppSettings
 {
     public const string DefaultRelayUrl = "ws://127.0.0.1:47800";
     public const int DefaultDirectPort = 47821;
+    public const int MaxSavedDevices = 50;
+    public const int MaxSavedDeviceNameLength = 64;
+    public const int MaxSavedDeviceGroupLength = 32;
 
     public int SchemaVersion { get; set; } = 1;
     public string DeviceId { get; set; } = string.Empty;
@@ -161,6 +169,7 @@ public sealed class AppSettings
         Theme = Theme is "Dark" or "Light" or "System" ? Theme : "Dark";
         History ??= [];
         SavedDevices ??= [];
+        NormalizeSavedDevices(SavedDevices);
 
         if (History.Count > 100)
         {
@@ -170,6 +179,71 @@ public sealed class AppSettings
         if (UnattendedEnabled && GetUnattendedVerifier() is null)
         {
             ClearUnattendedPassword();
+        }
+    }
+
+    /// <summary>
+    /// Sanitizes saved devices (trims fields, enforces lengths, drops entries without a usable target or with
+    /// duplicate mode+target pairs, and caps the list at <see cref="MaxSavedDevices"/>).
+    /// </summary>
+    public static void NormalizeSavedDevices(List<SavedDevice> devices)
+    {
+        ArgumentNullException.ThrowIfNull(devices);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var normalized = new List<SavedDevice>(Math.Min(devices.Count, MaxSavedDevices));
+        foreach (var device in devices)
+        {
+            if (device is null || normalized.Count >= MaxSavedDevices)
+            {
+                continue;
+            }
+
+            var isDirect = string.Equals(device.Mode, "direct", StringComparison.OrdinalIgnoreCase);
+            var target = (isDirect ? device.DirectAddress : device.DeviceId)?.Trim() ?? string.Empty;
+            if (target.Length == 0 || (!isDirect && !IsValidDeviceId(target)))
+            {
+                continue;
+            }
+
+            var key = (isDirect ? "direct" : "relay") + "\n" + target;
+            if (!seen.Add(key))
+            {
+                continue;
+            }
+
+            device.Mode = isDirect ? "direct" : "relay";
+            if (isDirect)
+            {
+                device.DirectAddress = target;
+                device.RelayUrl = null;
+            }
+            else
+            {
+                device.DeviceId = target;
+            }
+
+            device.Name = Truncate((device.Name ?? string.Empty).Trim(), MaxSavedDeviceNameLength);
+            device.Group = Truncate((device.Group ?? string.Empty).Trim(), MaxSavedDeviceGroupLength);
+            var relayUrl = (device.RelayUrl ?? string.Empty).Trim();
+            device.RelayUrl = relayUrl.Length == 0 || relayUrl.Length > 512 ? null : relayUrl;
+            normalized.Add(device);
+        }
+
+        if (normalized.Count != devices.Count)
+        {
+            devices.Clear();
+            devices.AddRange(normalized);
+            return;
+        }
+
+        for (var i = 0; i < devices.Count; i++)
+        {
+            if (!ReferenceEquals(devices[i], normalized[i]))
+            {
+                devices.Clear();
+                devices.AddRange(normalized);
+                return;
+            }
         }
     }
 

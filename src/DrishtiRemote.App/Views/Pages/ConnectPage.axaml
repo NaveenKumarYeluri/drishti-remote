@@ -44,6 +44,8 @@
             <TextBlock Text="{Binding TargetLabel}" Classes="label" />
             <TextBox x:Name="TargetBox" Text="{Binding Target, Mode=TwoWay}" PlaceholderText="{Binding TargetWatermark}"
                      KeyDown="OnFieldKeyDown" />
+            <TextBlock Text="{Binding RelayRouteHint}" Classes="caption" TextWrapping="Wrap"
+                       IsVisible="{Binding HasRelayRouteHint}" />
           </StackPanel>
 
           <StackPanel Spacing="8">
@@ -94,33 +96,111 @@
         </StackPanel>
       </Border>
 
-      <!-- Saved devices -->
+      <!-- Address book -->
       <Border Classes="card" IsVisible="{Binding HasSavedDevices}">
         <StackPanel Spacing="12">
           <StackPanel Spacing="2">
-            <TextBlock Text="Saved devices" Classes="h2" />
-            <TextBlock Text="Recent computers you connected to. Use fills in the address; you still need a fresh code each time." Classes="caption" />
+            <TextBlock Text="Address book" Classes="h2" />
+            <TextBlock Text="Saved computers for quick reconnect. Star favorites, group devices, or give a device its own relay server." Classes="caption" TextWrapping="Wrap" />
           </StackPanel>
+
+          <TextBox Text="{Binding SavedDeviceSearch, Mode=TwoWay}" PlaceholderText="Search saved devices by name, address, group, or relay" />
+
+          <ItemsControl ItemsSource="{Binding GroupFilters}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <WrapPanel Orientation="Horizontal" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Button Classes="pill" Classes.active="{Binding IsSelected}" Margin="0,0,8,8"
+                        Command="{Binding $parent[ItemsControl].DataContext.SetGroupFilterCommand}"
+                        CommandParameter="{Binding}"
+                        Content="{Binding Label}" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <TextBlock Text="{Binding SavedDevicesEmptyText}" Classes="caption" IsVisible="{Binding ShowSavedDevicesEmpty}" />
+
           <ItemsControl ItemsSource="{Binding SavedDevices}">
             <ItemsControl.ItemTemplate>
               <DataTemplate>
                 <Border Classes="subtle" Margin="0,0,0,8">
-                  <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
-                    <Border Width="38" Height="38" CornerRadius="10" Background="{DynamicResource AccentSoftBrush}">
-                      <TextBlock Text="{Binding Glyph}" Classes="glyph" FontSize="16" Foreground="{DynamicResource AccentTextBrush}"
-                                 HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <StackPanel Spacing="10">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
+                      <Border Width="38" Height="38" CornerRadius="10" Background="{DynamicResource AccentSoftBrush}">
+                        <TextBlock Text="{Binding Glyph}" Classes="glyph" FontSize="16" Foreground="{DynamicResource AccentTextBrush}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      </Border>
+                      <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                          <TextBlock Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                          <Border Classes="chip accent" IsVisible="{Binding HasGroup}" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding GroupLabel}" />
+                          </Border>
+                        </StackPanel>
+                        <TextBlock Text="{Binding Subtitle}" Classes="caption" />
+                        <Border Classes="chip" IsVisible="{Binding HasRelayOverride}" HorizontalAlignment="Left">
+                          <TextBlock Text="{Binding RelayOverrideLabel}" />
+                        </Border>
+                      </StackPanel>
+                      <Button Grid.Column="2" Classes="ghost" Padding="8,6"
+                              Command="{Binding $parent[ItemsControl].DataContext.ToggleFavoriteSavedDeviceCommand}"
+                              CommandParameter="{Binding}"
+                              ToolTip.Tip="{Binding FavoriteTooltip}">
+                        <TextBlock Text="{Binding FavoriteGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="14" />
+                      </Button>
+                      <Button Grid.Column="3" Classes="secondary" Content="Use"
+                              Command="{Binding $parent[ItemsControl].DataContext.UseSavedDeviceCommand}"
+                              CommandParameter="{Binding}" />
+                      <Button Grid.Column="4" Classes="ghost" Content="Edit"
+                              Command="{Binding $parent[ItemsControl].DataContext.EditSavedDeviceCommand}"
+                              CommandParameter="{Binding}" />
+                      <Button Grid.Column="5" Classes="ghost" Content="Remove"
+                              Command="{Binding $parent[ItemsControl].DataContext.RemoveSavedDeviceCommand}"
+                              CommandParameter="{Binding}" />
+                    </Grid>
+
+                    <!-- Inline editor -->
+                    <Border IsVisible="{Binding IsEditing}" Background="{DynamicResource SurfaceBrush}" CornerRadius="8" Padding="12">
+                      <StackPanel Spacing="10">
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                          <StackPanel Spacing="4">
+                            <TextBlock Text="Display name" Classes="label" />
+                            <TextBox Text="{Binding EditName, Mode=TwoWay}" PlaceholderText="Name for this computer" MaxLength="64" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock Text="Group" Classes="label" />
+                            <TextBox Text="{Binding EditGroup, Mode=TwoWay}" PlaceholderText="e.g. Office, Family" MaxLength="32" />
+                          </StackPanel>
+                        </Grid>
+                        <StackPanel Spacing="4" IsVisible="{Binding CanEditRelayUrl}">
+                          <TextBlock Text="Relay server for this device (optional)" Classes="label" />
+                          <TextBox Text="{Binding EditRelayUrl, Mode=TwoWay}" PlaceholderText="Leave blank to use your default relay URL" />
+                          <TextBlock Text="Set this when the device is registered on a different relay server than your default relay URL." Classes="caption" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                          <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <ToggleSwitch IsChecked="{Binding EditIsFavorite, Mode=TwoWay}" VerticalAlignment="Center" />
+                            <TextBlock Text="Favorite" VerticalAlignment="Center" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                            <Button Classes="secondary" Content="Cancel"
+                                    Command="{Binding $parent[ItemsControl].DataContext.CancelSavedDeviceCommand}"
+                                    CommandParameter="{Binding}" />
+                            <Button Classes="primary" Content="Save"
+                                    Command="{Binding $parent[ItemsControl].DataContext.SaveSavedDeviceCommand}"
+                                    CommandParameter="{Binding}" />
+                          </StackPanel>
+                        </Grid>
+                        <Border Classes="errorBox" Padding="10,8" IsVisible="{Binding HasEditError}">
+                          <TextBlock Text="{Binding EditError}" TextWrapping="Wrap" />
+                        </Border>
+                      </StackPanel>
                     </Border>
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-                      <TextBlock Text="{Binding Subtitle}" Classes="caption" />
-                    </StackPanel>
-                    <Button Grid.Column="2" Classes="secondary" Content="Use"
-                            Command="{Binding $parent[ItemsControl].DataContext.UseSavedDeviceCommand}"
-                            CommandParameter="{Binding}" />
-                    <Button Grid.Column="3" Classes="ghost" Content="Remove"
-                            Command="{Binding $parent[ItemsControl].DataContext.RemoveSavedDeviceCommand}"
-                            CommandParameter="{Binding}" />
-                  </Grid>
+                  </StackPanel>
                 </Border>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
