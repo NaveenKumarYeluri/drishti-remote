@@ -51,8 +51,16 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
+      - name: Resolve app version
+        shell: pwsh
+        run: |
+          $ref = "${{ github.ref_name }}"
+          $version = if ($ref -like 'v*') { $ref.Substring(1) } else { '0.1.0-dev' }
+          "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "App version: $version"
+
       - name: Publish app (self-contained)
-        run: dotnet publish src/DrishtiRemote.App/DrishtiRemote.App.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=false -o publish/app
+        run: dotnet publish src/DrishtiRemote.App/DrishtiRemote.App.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=false -p:Version=${{ env.APP_VERSION }} -o publish/app
 
       - name: Publish relay server beside app (framework-dependent)
         run: dotnet publish src/DrishtiRemote.Server/DrishtiRemote.Server.csproj -c Release -r win-x64 --self-contained false -p:PublishReadyToRun=false -p:UseAppHost=false -o publish/app/relay
@@ -63,11 +71,20 @@ jobs:
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
           Compress-Archive -Path publish/app/* -DestinationPath artifacts/DrishtiRemote-win-x64.zip
 
+      - name: Write app checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Algorithm SHA256 artifacts/DrishtiRemote-win-x64.zip).Hash.ToLowerInvariant()
+          "$hash  DrishtiRemote-win-x64.zip" | Set-Content -Path artifacts/DrishtiRemote-win-x64.zip.sha256 -Encoding ascii
+          Get-Content artifacts/DrishtiRemote-win-x64.zip.sha256
+
       - name: Upload app artifact
         uses: actions/upload-artifact@v7
         with:
           name: DrishtiRemote-win-x64
-          path: artifacts/DrishtiRemote-win-x64.zip
+          path: |
+            artifacts/DrishtiRemote-win-x64.zip
+            artifacts/DrishtiRemote-win-x64.zip.sha256
           if-no-files-found: error
 
   server:
