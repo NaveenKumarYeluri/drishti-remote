@@ -30,6 +30,7 @@
 - **Desktop app** — dark/light/system Fluent theme, sidebar navigation (This PC, Connect, Sessions, Settings, About), address book with custom names/groups/favorites/per-device relay URLs, session history, Start with Windows option, privacy-safe rotating logs with export and open-folder actions in **Settings → Diagnostics & logs** (up to 5 files × 512 KB; never logs passwords, codes, clipboard content, chat messages, or screen contents).
 - **In-app local relay** — in **Settings → Local relay server**, start, pause/resume, stop, or force-close a relay process on this PC. Starting listens on `0.0.0.0` using the port from your **Relay URL**; pausing refuses new host registrations and controller connection requests while existing sessions keep relaying. The controls are disabled unless the .NET 11 runtime (ASP.NET Core Runtime 11, x64) and the packaged `relay\DrishtiRemote.Server.dll` are present.
 - **In-app updates** — **Settings → Updates** checks GitHub Releases for a newer Windows version. Automatic checks are opt-in (off by default) with daily, weekly, monthly, or custom every-N-days frequency, and **Check now** always works. Downloads are verified against the release SHA-256 checksum and staged before **Restart and install** replaces the app; settings, saved devices, and history are kept. Optional beta channel (pre-releases) and optional automatic download (still asks before restarting); skip a version until a newer one appears.
+- **Session recording** — record incoming viewer video locally from the viewer toolbar to a `.drishtirec` file, with a `REC` indicator visible in fullscreen too. Recording stays on the controller PC (no host notification or protocol change), works in view-only sessions, and saves automatically when you stop, disconnect, or close the viewer. **Settings → Recordings** lists recent recordings and opens them in a built-in player with play/pause and a seek slider.
 - **Open source** — licensed under **AGPL-3.0-or-later**.
 
 ## How connections work
@@ -65,6 +66,14 @@ Open **Settings → Updates** to see the installed version and the last check ti
 - **Restart and install** launches a hidden helper that waits for Drishti Remote to exit, copies the staged files over the app folder with `robocopy`, and starts `DrishtiRemote.exe` again. Settings, saved devices, and history live under `%APPDATA%` and are kept.
 - Keep the app in a folder your Windows user can write to; if the folder is read-only (for example Program Files without elevation), the app reports it and you can re-extract the release zip manually. Builds run from source, or folders without `DrishtiRemote.exe`, cannot self-update.
 - Older releases that predate the `.sha256` asset are not offered automatically; update those manually from the releases page.
+
+### Session recording
+
+While connected to a remote PC, select **Record** in the viewer toolbar. A red `REC 00:12` indicator appears over the video (and remains visible in fullscreen). Select **Stop recording** to finish the file; if you disconnect, the remote session ends, or you close the viewer while recording, the recording is finalized automatically.
+
+- Recordings capture the incoming remote **video frames only** (no audio, chat, clipboard, or file transfers). Recording is local to the controller PC, is not announced to the host, and works in view-only sessions too. The file stores remote screen contents unencrypted on your PC; make sure you have consent to record and protect the recordings folder.
+- Files are written as `session-YYYYMMDD-HHMMSS.drishtirec` in `%USERPROFILE%\Videos\DrishtiRemote\Recordings` (the folder is created on first use). Recordings are written to a `.part` file and renamed when finalized. A recording auto-stops at 500,000 frames or roughly 4 GiB and saves what was captured.
+- Open **Settings → Recordings** to see recent recordings (newest first), open the recordings folder, or select **Play** to open the built-in player (play/pause, seek slider, current frame size and time). Recordings are `.drishtirec` files and play in the app; other video players cannot open them.
 
 ## Relay server: beginner's step-by-step
 
@@ -208,6 +217,7 @@ GitHub Actions is the authoritative full build. Releases are produced by `.githu
   - Includes the 9-digit device ID, display/controller names, relay URL, hosting toggles, direct port, stream defaults, theme, address book (saved devices with custom names, groups, favorites, and optional per-device relay URLs), session history, and the salted SRP verifier for unattended access. Plaintext unattended passwords are never written to disk.
 - **Received files:** `%USERPROFILE%\Downloads\DrishtiRemote` by default for both host and controller (sanitized file names, automatic `(1)` suffixes on collisions; clipboard copied-file batches are limited to 8 files, 16 MB each and 32 MB total). Interrupted resumable transfers keep a staged partial in `.drishti-partials` inside that folder and resume when the same file is sent again; staged partials older than 14 days are removed automatically.
 - **In-app update staging:** `%LOCALAPPDATA%\DrishtiRemote\updates\<version>\` holds the downloaded zip, verified extracted payload, `apply-update.ps1` helper, and `apply-update.log`; older staged versions are cleaned up on startup.
+- **Session recordings:** `%USERPROFILE%\Videos\DrishtiRemote\Recordings\session-YYYYMMDD-HHMMSS.drishtirec` (video-only local recordings, unencrypted; written as `.part` until finalized).
 - **Relay server:** stateless; no database or persistent storage.
 
 ## Repository layout
@@ -244,7 +254,7 @@ Docker files: `Dockerfile`, `docker-compose.yml`, and `deploy/Caddyfile.example`
 
 ## Roadmap highlights
 
-Implemented: SRP-6a + AES-256-GCM end-to-end sessions, rotating OTP with host approval, unattended verifier, direct TCP, LAN discovery, self-hosted relay, multi-monitor, adaptive JPEG streaming, clipboard sync (text, images, copied files), resumable file transfer in both directions, encrypted in-session chat, fullscreen, history, settings, theme, Windows capture/input, opt-in in-app updates with verified downloads.
+Implemented: SRP-6a + AES-256-GCM end-to-end sessions, rotating OTP with host approval, unattended verifier, direct TCP, LAN discovery, self-hosted relay, multi-monitor, adaptive JPEG streaming, clipboard sync (text, images, copied files), resumable file transfer in both directions, encrypted in-session chat, fullscreen, history, settings, theme, Windows capture/input, opt-in in-app updates with verified downloads, local session recording with in-app playback.
 
 Planned: UDP hole punching for server-less P2P, Windows service mode and UAC support, audio, session recording, Android/Linux hosts, hardware video encoding, code signing, SPAKE2/Noise and an external security audit. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
