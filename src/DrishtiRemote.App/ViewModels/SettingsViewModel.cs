@@ -40,13 +40,26 @@ public sealed class SettingsViewModel : ObservableObject
 
     public LocalRelayViewModel LocalRelay { get; }
 
-    public SettingsViewModel(Func<AppSettings> getSettings, Func<Task> applyAsync, Action saveOnly, ILocalRelayService? relayService = null)
+    public UpdateViewModel Update { get; }
+
+    public SettingsViewModel(
+        Func<AppSettings> getSettings,
+        Func<Task> applyAsync,
+        Action saveOnly,
+        ILocalRelayService? relayService = null,
+        IUpdateService? updateService = null,
+        Action? requestAppExit = null)
     {
         _getSettings = getSettings;
         _applyAsync = applyAsync;
         _saveOnly = saveOnly;
 
         LocalRelay = new LocalRelayViewModel(relayService ?? UnavailableLocalRelayService.Instance);
+        Update = new UpdateViewModel(
+            getSettings,
+            saveOnly,
+            updateService ?? new UnavailableUpdateService(AppInfo.Version),
+            requestAppExit);
 
         SaveCommand = new AsyncRelayCommand(
             SaveAsync,
@@ -332,9 +345,14 @@ public sealed class SettingsViewModel : ObservableObject
         _appliedStartWithWindows = s.StartWithWindows;
         UnattendedEnabled = s.UnattendedEnabled && s.GetUnattendedVerifier() is not null;
         LocalRelay.Refresh();
+        Update.ReloadFromSettings();
     }
 
-    public void Dispose() => LocalRelay.Dispose();
+    public void Dispose()
+    {
+        LocalRelay.Dispose();
+        Update.Dispose();
+    }
 
     private async Task SaveAsync()
     {

@@ -30,7 +30,14 @@ public partial class App : Application
                 WindowsPlatform.CreateInputSink(),
                 WindowsPlatform.CreateClipboard());
 
-            _viewModel = new MainWindowViewModel(store, settings, host, AppInfo.Version);
+            var updateService = new GitHubUpdateService(AppInfo.Version);
+            _viewModel = new MainWindowViewModel(
+                store,
+                settings,
+                host,
+                AppInfo.Version,
+                updateService,
+                () => desktop.Shutdown());
             var window = new MainWindow(_viewModel);
             desktop.MainWindow = window;
 

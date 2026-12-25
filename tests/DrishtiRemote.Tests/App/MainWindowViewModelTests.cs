@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using DrishtiRemote.App.Services;
 using DrishtiRemote.App.ViewModels;
 using DrishtiRemote.Core.Protocol;
 using DrishtiRemote.Core.Services;
@@ -19,7 +20,7 @@ public class MainWindowViewModelTests
 
     private sealed class MainWindowTestEnvironment : IDisposable
     {
-        public MainWindowTestEnvironment()
+        public MainWindowTestEnvironment(IUpdateService? updateService = null, Action? requestAppExit = null)
         {
             Directory = ViewModelTestHarness.NewTempDir("mvm");
             Store = new SettingsStore(Directory);
@@ -39,7 +40,7 @@ public class MainWindowViewModelTests
             Input = new FakeInputSink();
             Clipboard = new FakeClipboard();
             Host = new HostService(Capture, Input, Clipboard);
-            Window = new MainWindowViewModel(Store, Settings, Host, "1.0.0-test");
+            Window = new MainWindowViewModel(Store, Settings, Host, "1.0.0-test", updateService, requestAppExit);
         }
 
         public string Directory { get; }
@@ -736,6 +737,84 @@ public class MainWindowViewModelTests
         Assert.Equal(string.Empty, mvm.UnreadChatText);
         Assert.False(mvm.EndSessionsCommand.CanExecute(null));
         Assert.Equal("0 remote sessions active", mvm.Home.ActiveSessionsSummary);
+    }
+
+    private sealed class FakeUpdateService : IUpdateService
+    {
+        public string CurrentVersion => "1.0.0-test";
+        public string UpdatesDirectory => "C:\\fake-updates";
+        public int CheckCalls { get; private set; }
+        public int CleanupCalls { get; private set; }
+
+        public Task<UpdateCheckResult> CheckForUpdatesAsync(bool includePrereleases, CancellationToken cancellationToken = default)
+        {
+            CheckCalls++;
+            var release = new UpdateRelease
+            {
+                Version = "1.1.0",
+                TagName = "v1.1.0",
+                Notes = "New release",
+                SizeBytes = 2048,
+                DownloadUrl = $"https://github.com/NaveenKumarYeluri/drishti-remote/releases/download/v1.1.0/{UpdateConstants.WindowsAssetName}",
+                ChecksumUrl = $"https://github.com/NaveenKumarYeluri/drishti-remote/releases/download/v1.1.0/{UpdateConstants.ChecksumAssetName}",
+            };
+            return Task.FromResult(UpdateCheckResult.UpdateAvailable(release, "Version 1.1.0 is available."));
+        }
+
+        public Task<UpdateStageResult> DownloadAndStageAsync(
+            UpdateRelease release,
+            IProgress<UpdateDownloadProgress>? progress,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(UpdateStageResult.Ok(release.Version, "zip", "payload", new string('a', 64)));
+
+        public UpdateInstallResult LaunchInstaller(UpdateRelease release, UpdateStageResult staged) => UpdateInstallResult.Ok();
+
+        public void CleanupOldUpdates() => CleanupCalls++;
+    }
+
+    [Fact]
+    public async Task StartAsync_RunsOptInUpdateCheckAndRestartInstallerRequestsExit()
+    {
+        TestUiDispatcher.WaitReady();
+        var service = new FakeUpdateService();
+        var exits = 0;
+        using var env = new MainWindowTestEnvironment(service, () => exits++);
+        env.Settings.AutoCheckUpdates = true;
+
+        await env.Window.StartAsync();
+
+        await ViewModelTestHarness.WaitUntilAsync(
+            () => service.CheckCalls == 1 &&
+                  env.Window.Settings.Update.HasAvailableUpdate &&
+                  env.Store.Load().LastUpdateCheckUtc is not null,
+            what: "startup update check ran and was persisted");
+        Assert.Equal(1, service.CleanupCalls);
+        Assert.Equal("1.0.0-test", env.Window.Settings.Update.CurrentVersion);
+        Assert.Equal("1.1.0", env.Window.Settings.Update.AvailableVersion);
+        Assert.True(env.Store.Load().AutoCheckUpdates);
+
+        await env.Window.Settings.Update.DownloadUpdateAsync();
+        Assert.True(env.Window.Settings.Update.HasStagedUpdate);
+        env.Window.Settings.Update.RestartAndInstallCommand.Execute(null);
+        Assert.Equal(1, exits);
+        Assert.Equal("Restarting to install version 1.1.0\u2026", env.Window.Settings.Update.StatusText);
+    }
+
+    [Fact]
+    public async Task StartAsync_DoesNotRunUpdateChecksByDefault()
+    {
+        TestUiDispatcher.WaitReady();
+        var service = new FakeUpdateService();
+        using var env = new MainWindowTestEnvironment(service, () => { });
+        Assert.False(env.Settings.AutoCheckUpdates);
+
+        await env.Window.StartAsync();
+        await Task.Delay(150);
+
+        Assert.Equal(0, service.CheckCalls);
+        Assert.Equal(1, service.CleanupCalls);
+        Assert.False(env.Window.Settings.Update.HasAvailableUpdate);
+        Assert.Equal("Never checked", env.Window.Settings.Update.LastCheckedText);
     }
 
     [Fact]

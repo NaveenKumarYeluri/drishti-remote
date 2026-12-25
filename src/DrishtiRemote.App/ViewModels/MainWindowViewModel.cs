@@ -29,12 +29,19 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private string _unreadChatText = string.Empty;
     private bool _disposed;
 
-    public MainWindowViewModel(SettingsStore store, AppSettings settings, HostService host, string version)
+    public MainWindowViewModel(
+        SettingsStore store,
+        AppSettings settings,
+        HostService host,
+        string version,
+        IUpdateService? updateService = null,
+        Action? requestAppExit = null)
     {
         _store = store;
         _settings = settings;
         _host = host;
         _version = version;
+        var updates = updateService ?? new UnavailableUpdateService(version);
 
         NavigateCommand = new RelayCommand(p =>
         {
@@ -65,7 +72,13 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
         Sessions = new SessionsViewModel(ClearHistory);
         _localRelay = new LocalRelayService(() => _settings.RelayUrl);
-        Settings = new SettingsViewModel(() => _settings, ApplySettingsAsync, SaveSettingsQuietly, _localRelay);
+        Settings = new SettingsViewModel(
+            () => _settings,
+            ApplySettingsAsync,
+            SaveSettingsQuietly,
+            _localRelay,
+            updates,
+            requestAppExit);
         About = new AboutViewModel(version);
 
         _currentPage = Home;
@@ -212,6 +225,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             AppLog.Error("Host", "Host start failed", ex);
             System.Diagnostics.Debug.WriteLine($"Host start failed: {ex}");
         }
+
+        // Automatic update checks are opt-in; when enabled, catch up on startup if due.
+        Settings.Update.StartAutomaticChecks();
     }
 
     /// <summary>Saves the current settings, applies the theme, and restarts hosting only if hosting options changed.</summary>

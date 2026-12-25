@@ -218,6 +218,95 @@
         </StackPanel>
       </Border>
 
+      <!-- Updates -->
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <StackPanel Spacing="2">
+            <TextBlock Text="Updates" Classes="h2" />
+            <TextBlock Text="Check GitHub Releases for a newer Windows version. Updates install over the current version and keep your settings, saved devices, and history. Automatic checks are off until you turn them on; Check now always works." Classes="caption" TextWrapping="Wrap" />
+          </StackPanel>
+
+          <Border Classes="subtle">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+              <Border Classes="chip" VerticalAlignment="Center">
+                <TextBlock Text="{Binding Update.CurrentVersionText}" />
+              </Border>
+              <TextBlock Grid.Column="1" Text="{Binding Update.LastCheckedText}" Classes="caption" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <StackPanel Spacing="2">
+              <TextBlock Text="Check for updates automatically" FontWeight="SemiBold" />
+              <TextBlock Text="When enabled, Drishti Remote checks GitHub Releases periodically and shows any new version here. You always choose when to download and restart." Classes="caption" TextWrapping="Wrap" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="1" IsChecked="{Binding Update.AutoCheckUpdates, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
+          </Grid>
+
+          <Grid ColumnDefinitions="170,*" ColumnSpacing="16" IsEnabled="{Binding Update.AutoCheckUpdates}">
+            <TextBlock Text="Check frequency" Classes="muted" VerticalAlignment="Center" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
+              <ComboBox ItemsSource="{Binding Update.Frequencies}" SelectedItem="{Binding Update.SelectedFrequency, Mode=TwoWay}" Width="170" />
+              <NumericUpDown Value="{Binding Update.CustomDays, Mode=TwoWay}" Minimum="1" Maximum="365" Increment="1" FormatString="0" Width="120"
+                             IsVisible="{Binding Update.IsCustomFrequency}" />
+              <TextBlock Text="days between checks" Classes="caption" VerticalAlignment="Center" IsVisible="{Binding Update.IsCustomFrequency}" />
+            </StackPanel>
+          </Grid>
+
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <StackPanel Spacing="2">
+              <TextBlock Text="Beta channel (pre-releases)" FontWeight="SemiBold" />
+              <TextBlock Text="Offer preview and release-candidate builds in addition to stable versions." Classes="caption" TextWrapping="Wrap" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="1" IsChecked="{Binding Update.IncludePrereleaseUpdates, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
+          </Grid>
+
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <StackPanel Spacing="2">
+              <TextBlock Text="Download updates automatically" FontWeight="SemiBold" />
+              <TextBlock Text="After a check finds an update, download and verify it in the background. You still choose when to restart and install." Classes="caption" TextWrapping="Wrap" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="1" IsChecked="{Binding Update.AutoDownloadUpdates, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
+          </Grid>
+
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Classes="primary" Content="Check now" Command="{Binding Update.CheckNowCommand}"
+                    ToolTip.Tip="Check GitHub Releases for a newer version" />
+          </StackPanel>
+
+          <TextBlock Text="{Binding Update.StatusText}" Classes="statusText"
+                     Classes.success="{Binding Update.IsStatusSuccess}" Classes.error="{Binding Update.IsStatusError}"
+                     IsVisible="{Binding Update.HasStatus}" TextWrapping="Wrap" />
+
+          <Border Classes="subtle" IsVisible="{Binding Update.HasAvailableUpdate}">
+            <StackPanel Spacing="10">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Text="{Binding Update.AvailableTitle}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding Update.AvailableSizeText}" Classes="caption" VerticalAlignment="Center" />
+              </Grid>
+              <TextBlock Text="{Binding Update.AvailablePublishedText}" Classes="caption" IsVisible="{Binding Update.HasAvailablePublishedText}" />
+              <ScrollViewer MaxHeight="160" IsVisible="{Binding Update.HasAvailableNotes}" VerticalScrollBarVisibility="Auto">
+                <TextBlock Text="{Binding Update.AvailableNotes}" Classes="caption" TextWrapping="Wrap" />
+              </ScrollViewer>
+              <ProgressBar Minimum="0" Maximum="100" Value="{Binding Update.DownloadProgressPercent}" Height="6" IsVisible="{Binding Update.IsDownloading}" />
+              <TextBlock Text="{Binding Update.DownloadProgressText}" Classes="caption mono" IsVisible="{Binding Update.IsDownloading}" />
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <Button Classes="primary" Content="Download" Command="{Binding Update.DownloadUpdateCommand}"
+                        IsVisible="{Binding Update.CanDownloadUpdate}"
+                        ToolTip.Tip="Download the update, verify its SHA-256 checksum, and prepare it for installation" />
+                <Button Classes="secondary" Content="Cancel download" Command="{Binding Update.CancelDownloadCommand}"
+                        IsVisible="{Binding Update.IsDownloading}" />
+                <Button Classes="primary" Content="Restart and install" Command="{Binding Update.RestartAndInstallCommand}"
+                        IsVisible="{Binding Update.HasStagedUpdate}"
+                        ToolTip.Tip="Restart Drishti Remote to apply the downloaded update" />
+                <Button Classes="ghost" Content="Skip this version" Command="{Binding Update.SkipVersionCommand}"
+                        IsVisible="{Binding Update.CanSkipVersion}" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Border>
+
       <!-- Diagnostics & logs -->
       <Border Classes="card">
         <StackPanel Spacing="14">
