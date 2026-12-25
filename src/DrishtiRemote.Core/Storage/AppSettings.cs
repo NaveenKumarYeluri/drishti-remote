@@ -38,6 +38,14 @@ public sealed class AppSettings
     public const int MaxSavedDevices = 50;
     public const int MaxSavedDeviceNameLength = 64;
     public const int MaxSavedDeviceGroupLength = 32;
+    public const string UpdateFrequencyDaily = "Daily";
+    public const string UpdateFrequencyWeekly = "Weekly";
+    public const string UpdateFrequencyMonthly = "Monthly";
+    public const string UpdateFrequencyCustomDays = "Custom days";
+    public const int MinUpdateCustomDays = 1;
+    public const int MaxUpdateCustomDays = 365;
+    public const int DefaultUpdateCustomDays = 14;
+    public const int MaxSkippedUpdateVersionLength = 64;
 
     public int SchemaVersion { get; set; } = 1;
     public string DeviceId { get; set; } = string.Empty;
@@ -58,6 +66,14 @@ public sealed class AppSettings
     public int DefaultMaxFps { get; set; } = 18;
     public double DefaultScale { get; set; } = 1.0;
     public bool StartWithWindows { get; set; }
+    /// <summary>Off by default: the user opts in to automatic update checks from Settings.</summary>
+    public bool AutoCheckUpdates { get; set; }
+    public string UpdateFrequency { get; set; } = UpdateFrequencyWeekly;
+    public int UpdateCustomDays { get; set; } = DefaultUpdateCustomDays;
+    public bool UpdateIncludePrereleases { get; set; }
+    public bool AutoDownloadUpdates { get; set; }
+    public DateTimeOffset? LastUpdateCheckUtc { get; set; }
+    public string? SkippedUpdateVersion { get; set; }
     public List<SessionHistoryEntry> History { get; set; } = [];
     public List<SavedDevice> SavedDevices { get; set; } = [];
 
@@ -167,6 +183,17 @@ public sealed class AppSettings
         DefaultMaxFps = Math.Clamp(DefaultMaxFps, 5, 30);
         DefaultScale = double.IsFinite(DefaultScale) ? Math.Clamp(DefaultScale, 0.25, 1.0) : 1.0;
         Theme = Theme is "Dark" or "Light" or "System" ? Theme : "Dark";
+        UpdateFrequency = UpdateFrequency is UpdateFrequencyDaily or UpdateFrequencyWeekly or UpdateFrequencyMonthly or UpdateFrequencyCustomDays
+            ? UpdateFrequency
+            : UpdateFrequencyWeekly;
+        UpdateCustomDays = UpdateCustomDays is >= MinUpdateCustomDays and <= MaxUpdateCustomDays
+            ? UpdateCustomDays
+            : DefaultUpdateCustomDays;
+        LastUpdateCheckUtc = LastUpdateCheckUtc?.ToUniversalTime();
+        var skippedUpdateVersion = (SkippedUpdateVersion ?? string.Empty).Trim();
+        SkippedUpdateVersion = skippedUpdateVersion.Length == 0 || skippedUpdateVersion.Length > MaxSkippedUpdateVersionLength
+            ? null
+            : skippedUpdateVersion;
         History ??= [];
         SavedDevices ??= [];
         NormalizeSavedDevices(SavedDevices);
