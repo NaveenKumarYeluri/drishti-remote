@@ -33,6 +33,7 @@ Only the latest release and `main` are supported with security fixes during the 
 - **Casual screen capture of an active viewer by another local process.** The viewer window requests Windows display-affinity `WDA_EXCLUDEFROMCAPTURE`, so supported screen-capture tools (including a Drishti host on the same PC) omit it. This is best-effort and not a defense against a compromised endpoint or kernel-level capture.
 - **Accidental or unwanted control in a view-only session.** When the controller requests `viewOnly`, the host carries the flag through the SRP handshake and `accepted`/`session_info` messages, and the host session ignores mouse/keyboard/text controls, clipboard controls and text/image/copied-file packets, and file-transfer requests even if a modified controller sends them. The controller independently disables input, clipboard sync (including images and copied files), incoming host-file offers/batches, and file sending locally, so an older host that ignores the request still cannot receive input from the viewer. The consent dialog marks view-only requests and the viewer shows a `VIEW ONLY` badge.
 - **Wrong-host / man-in-the-middle during the handshake.** SRP mutual proofs (M1/M2) authenticate both sides; the controller verifies the host's M2 before trusting the session.
+- **Tampered or truncated in-app update downloads.** The updater only talks HTTPS to `api.github.com`/`github.com`/GitHub content hosts, requires the release to include `DrishtiRemote-win-x64.zip` and `DrishtiRemote-win-x64.zip.sha256`, verifies the downloaded zip against that SHA-256 before extracting, rejects path traversal/oversized zip entries and payloads without `DrishtiRemote.exe`, and installs only after the user chooses **Restart and install**. Automatic checks are opt-in and send no credentials or device identifiers (the GitHub API rate limit applies per IP). The checksum sidecar and binaries are not yet code-signed, so trust in the release still rests on HTTPS and the GitHub repository account; code signing is on the roadmap.
 
 ### Not protected against
 
@@ -60,7 +61,7 @@ The handshake is identical for direct and relayed sessions. Pre-handshake text f
 
 ## Operational recommendations
 
-- Keep Windows and Drishti Remote updated.
+- Keep Windows and Drishti Remote updated. Automatic update checks are off by default; enable **Settings → Updates → Check for updates automatically** or use **Check now** when you want to check. Updates are verified against the release SHA-256 before installation, but the app and checksums are not code-signed yet.
 - Use the relay only over `wss://` outside your LAN.
 - Require approval for attended sessions and review the controller name, route, and view-only label before allowing.
 - Clipboard sync transfers plain text, PNG images (≤ 12 MiB), and copied file lists (≤ 8 files, 16 MiB each, 32 MiB total) in both directions when not view-only. Avoid copying sensitive clipboard content while a session is active if you do not want it shared; use view-only when you do not want any clipboard sync.

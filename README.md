@@ -29,6 +29,7 @@
 - **Address book** — saved computers keep a custom display name, favorites, groups, and an optional per-device relay server URL. Search and filter saved devices by group/favorites, edit them inline, and reconnect with one click (the Connect page shows which saved relay server a device will use). Saved devices are stored locally in `settings.json`; the one-time code or unattended password is never saved.
 - **Desktop app** — dark/light/system Fluent theme, sidebar navigation (This PC, Connect, Sessions, Settings, About), address book with custom names/groups/favorites/per-device relay URLs, session history, Start with Windows option, privacy-safe rotating logs with export and open-folder actions in **Settings → Diagnostics & logs** (up to 5 files × 512 KB; never logs passwords, codes, clipboard content, chat messages, or screen contents).
 - **In-app local relay** — in **Settings → Local relay server**, start, pause/resume, stop, or force-close a relay process on this PC. Starting listens on `0.0.0.0` using the port from your **Relay URL**; pausing refuses new host registrations and controller connection requests while existing sessions keep relaying. The controls are disabled unless the .NET 11 runtime (ASP.NET Core Runtime 11, x64) and the packaged `relay\DrishtiRemote.Server.dll` are present.
+- **In-app updates** — **Settings → Updates** checks GitHub Releases for a newer Windows version. Automatic checks are opt-in (off by default) with daily, weekly, monthly, or custom every-N-days frequency, and **Check now** always works. Downloads are verified against the release SHA-256 checksum and staged before **Restart and install** replaces the app; settings, saved devices, and history are kept. Optional beta channel (pre-releases) and optional automatic download (still asks before restarting); skip a version until a newer one appears.
 - **Open source** — licensed under **AGPL-3.0-or-later**.
 
 ## How connections work
@@ -53,6 +54,17 @@ Requirements: Windows 10 or 11 (x64).
 6. The viewer window opens. Use the toolbar to change stream quality, switch monitors, toggle fullscreen, or disconnect.
 
 To allow connections without anyone at the host, enable **Unattended access** in **Settings** and set a password of at least 8 characters. Controllers then choose **Unattended password** instead of **One-time code**.
+
+### In-app updates (Windows)
+
+Open **Settings → Updates** to see the installed version and the last check time.
+
+- **Check now** always works, even with automatic checks off. Drishti Remote queries the public GitHub Releases list for `NaveenKumarYeluri/drishti-remote` with no credentials or device identifiers; it offers a release only when it is newer, matches the selected channel, and includes both `DrishtiRemote-win-x64.zip` and `DrishtiRemote-win-x64.zip.sha256`.
+- **Check for updates automatically** is off by default. Turn the toggle on to check on startup, hourly while running when due, and on the chosen **Daily / Weekly / Monthly / Custom days (1–365)** interval. **Beta channel (pre-releases)** is off by default, so only stable releases are offered.
+- **Download** streams the zip, verifies its SHA-256, and extracts it to `%LOCALAPPDATA%\DrishtiRemote\updates\<version>\payload`. **Download updates automatically** (off by default) does this right after a check finds an update. Either way, you still choose when to install.
+- **Restart and install** launches a hidden helper that waits for Drishti Remote to exit, copies the staged files over the app folder with `robocopy`, and starts `DrishtiRemote.exe` again. Settings, saved devices, and history live under `%APPDATA%` and are kept.
+- Keep the app in a folder your Windows user can write to; if the folder is read-only (for example Program Files without elevation), the app reports it and you can re-extract the release zip manually. Builds run from source, or folders without `DrishtiRemote.exe`, cannot self-update.
+- Older releases that predate the `.sha256` asset are not offered automatically; update those manually from the releases page.
 
 ## Relay server: beginner's step-by-step
 
@@ -188,13 +200,14 @@ powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Target test -Project
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Target build -Project src/DrishtiRemote.App
 ```
 
-GitHub Actions is the authoritative full build. Releases are produced by `.github/workflows/release.yml`.
+GitHub Actions is the authoritative full build. Releases are produced by `.github/workflows/release.yml`: the tag version (for example `v0.2.0` or `v0.2.0-preview.1`) is stamped into the Windows app build, and each release includes `DrishtiRemote-win-x64.zip.sha256` beside the app zip for in-app update verification.
 
 ## Where data is stored
 
 - **Windows app settings and history:** `%APPDATA%\DrishtiRemote\settings.json`
   - Includes the 9-digit device ID, display/controller names, relay URL, hosting toggles, direct port, stream defaults, theme, address book (saved devices with custom names, groups, favorites, and optional per-device relay URLs), session history, and the salted SRP verifier for unattended access. Plaintext unattended passwords are never written to disk.
 - **Received files:** `%USERPROFILE%\Downloads\DrishtiRemote` by default for both host and controller (sanitized file names, automatic `(1)` suffixes on collisions; clipboard copied-file batches are limited to 8 files, 16 MB each and 32 MB total). Interrupted resumable transfers keep a staged partial in `.drishti-partials` inside that folder and resume when the same file is sent again; staged partials older than 14 days are removed automatically.
+- **In-app update staging:** `%LOCALAPPDATA%\DrishtiRemote\updates\<version>\` holds the downloaded zip, verified extracted payload, `apply-update.ps1` helper, and `apply-update.log`; older staged versions are cleaned up on startup.
 - **Relay server:** stateless; no database or persistent storage.
 
 ## Repository layout
@@ -231,7 +244,7 @@ Docker files: `Dockerfile`, `docker-compose.yml`, and `deploy/Caddyfile.example`
 
 ## Roadmap highlights
 
-Implemented: SRP-6a + AES-256-GCM end-to-end sessions, rotating OTP with host approval, unattended verifier, direct TCP, LAN discovery, self-hosted relay, multi-monitor, adaptive JPEG streaming, clipboard sync (text, images, copied files), resumable file transfer in both directions, encrypted in-session chat, fullscreen, history, settings, theme, Windows capture/input.
+Implemented: SRP-6a + AES-256-GCM end-to-end sessions, rotating OTP with host approval, unattended verifier, direct TCP, LAN discovery, self-hosted relay, multi-monitor, adaptive JPEG streaming, clipboard sync (text, images, copied files), resumable file transfer in both directions, encrypted in-session chat, fullscreen, history, settings, theme, Windows capture/input, opt-in in-app updates with verified downloads.
 
 Planned: UDP hole punching for server-less P2P, Windows service mode and UAC support, audio, session recording, Android/Linux hosts, hardware video encoding, code signing, SPAKE2/Noise and an external security audit. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
