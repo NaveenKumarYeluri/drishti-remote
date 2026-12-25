@@ -307,6 +307,45 @@
         </StackPanel>
       </Border>
 
+      <!-- Recordings -->
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <StackPanel Spacing="2">
+            <TextBlock Text="Recordings" Classes="h2" />
+            <TextBlock Text="Session recordings are saved locally as .drishtirec files. They capture the remote video stream only (not chat, clipboard, or files) and stay on this PC." Classes="caption" TextWrapping="Wrap" />
+          </StackPanel>
+          <Border Classes="subtle">
+            <StackPanel Spacing="4">
+              <TextBlock Text="RECORDINGS FOLDER" Classes="label" />
+              <TextBlock Text="{Binding Recordings.DirectoryPath}" Classes="caption mono" TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Classes="ghost" Content="Refresh" Command="{Binding Recordings.RefreshCommand}" />
+            <Button Classes="secondary" Content="Open recordings folder" Click="OnOpenRecordingsFolderClick" />
+          </StackPanel>
+          <TextBlock Text="No recordings yet. Start a recording from the viewer toolbar while connected to a remote PC." Classes="caption" IsVisible="{Binding Recordings.IsEmpty}" TextWrapping="Wrap" />
+          <ItemsControl ItemsSource="{Binding Recordings.Items}" IsVisible="{Binding Recordings.HasItems}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Classes="subtle" Margin="0,0,0,8">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding DetailText}" Classes="caption" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Classes="primary" Content="Play" Click="OnPlayRecordingClick" Tag="{Binding FilePath}" VerticalAlignment="Center" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Text="{Binding Recordings.StatusMessage}" Classes="statusText"
+                     Classes.error="{Binding Recordings.IsStatusError}"
+                     IsVisible="{Binding Recordings.HasStatus}" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+
       <!-- Diagnostics & logs -->
       <Border Classes="card">
         <StackPanel Spacing="14">

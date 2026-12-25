@@ -42,13 +42,16 @@ public sealed class SettingsViewModel : ObservableObject
 
     public UpdateViewModel Update { get; }
 
+    public RecordingsViewModel Recordings { get; }
+
     public SettingsViewModel(
         Func<AppSettings> getSettings,
         Func<Task> applyAsync,
         Action saveOnly,
         ILocalRelayService? relayService = null,
         IUpdateService? updateService = null,
-        Action? requestAppExit = null)
+        Action? requestAppExit = null,
+        string? recordingsDirectory = null)
     {
         _getSettings = getSettings;
         _applyAsync = applyAsync;
@@ -60,6 +63,7 @@ public sealed class SettingsViewModel : ObservableObject
             saveOnly,
             updateService ?? new UnavailableUpdateService(AppInfo.Version),
             requestAppExit);
+        Recordings = new RecordingsViewModel(recordingsDirectory);
 
         SaveCommand = new AsyncRelayCommand(
             SaveAsync,
@@ -346,6 +350,7 @@ public sealed class SettingsViewModel : ObservableObject
         UnattendedEnabled = s.UnattendedEnabled && s.GetUnattendedVerifier() is not null;
         LocalRelay.Refresh();
         Update.ReloadFromSettings();
+        Recordings.Refresh();
     }
 
     public void Dispose()

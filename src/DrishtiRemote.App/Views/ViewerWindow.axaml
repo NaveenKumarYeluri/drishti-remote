@@ -47,6 +47,13 @@
         </StackPanel>
 
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button Classes="secondary" Command="{Binding ToggleRecordingCommand}"
+                  ToolTip.Tip="Record the remote screen locally to a .drishtirec file (saved in Videos\DrishtiRemote\Recordings)">
+            <StackPanel Orientation="Horizontal" Spacing="7">
+              <TextBlock Text="&#xE7C8;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding RecordingButtonText}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
           <Button Classes="secondary" Click="OnCancelFileSendClick"
                   IsVisible="{Binding IsSendingFile}"
                   ToolTip.Tip="Cancel the current file send">
@@ -102,12 +109,17 @@
       <Grid>
         <Image Source="{Binding VideoSource}" Stretch="Uniform" IsVisible="{Binding IsVideoVisible}" />
 
-        <!-- View-only indicator stays visible in fullscreen -->
-        <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14"
-                Classes="chip warn" IsVisible="{Binding IsViewOnly}" IsHitTestVisible="False"
-                ToolTip.Tip="Mouse, keyboard, clipboard, and file transfer are disabled in this session">
-          <TextBlock Text="VIEW ONLY" />
-        </Border>
+        <!-- Session indicators stay visible in fullscreen -->
+        <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14" Orientation="Horizontal" Spacing="8" IsHitTestVisible="False">
+          <Border Classes="chip warn" IsVisible="{Binding IsViewOnly}"
+                  ToolTip.Tip="Mouse, keyboard, clipboard, and file transfer are disabled in this session">
+            <TextBlock Text="VIEW ONLY" />
+          </Border>
+          <Border Classes="chip error" IsVisible="{Binding IsRecording}"
+                  ToolTip.Tip="Recording the remote screen locally to a .drishtirec file">
+            <TextBlock Text="{Binding RecordingIndicatorText}" />
+          </Border>
+        </StackPanel>
 
         <!-- Ended / lost overlay -->
         <Border Background="{DynamicResource OverlayBrush}" IsVisible="{Binding ShowOverlay}">

@@ -41,6 +41,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private readonly AppSettings _settings;
     private readonly Action<SessionHistoryEntry> _recordHistory;
     private readonly IClipboardAccess _clipboard;
+    private readonly string _recordingsDirectory;
     private readonly DateTimeOffset _startedAt = DateTimeOffset.UtcNow;
 
     private readonly DispatcherTimer _statsTimer;
@@ -49,6 +50,14 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private readonly DispatcherTimer _noticeTimer;
     private readonly object _frameLock = new();
     private readonly object _noticeGate = new();
+    private readonly object _recordingLock = new();
+
+    private volatile SessionRecorder? _recorder;
+    private volatile bool _isRecording;
+    private int _recordingBusy;
+    private Task? _recordingStopTask;
+    private string _recordingPath = string.Empty;
+    private volatile bool _recordingLimitReached;
 
     private VideoFramePacket? _pendingFrame;
     private bool _decodeRunning;
@@ -103,13 +112,17 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         ControllerSessionInfo info,
         AppSettings settings,
         Action<SessionHistoryEntry> recordHistory,
-        IClipboardAccess clipboard)
+        IClipboardAccess clipboard,
+        string? recordingsDirectory = null)
     {
         _controller = controller;
         _info = info;
         _settings = settings;
         _recordHistory = recordHistory;
         _clipboard = clipboard;
+        _recordingsDirectory = string.IsNullOrWhiteSpace(recordingsDirectory)
+            ? SessionRecordingConstants.DefaultRecordingsDirectory
+            : recordingsDirectory.Trim();
 
         HostName = info.HostName;
         TransportLabel = info.Mode == ConnectionMode.Direct ? "Direct connection" : "Relay connection";
@@ -146,6 +159,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         controller.Closed += OnClosed;
 
         SendChatCommand = new AsyncRelayCommand(SendChatAsync, () => CanSendChat);
+        ToggleRecordingCommand = new AsyncRelayCommand(ToggleRecordingAsync, () => CanRecord);
 
         _statsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _statsTimer.Tick += (_, _) => OnStatsTick();
@@ -231,7 +245,9 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             {
                 OnPropertyChanged(nameof(CanSendFile));
                 OnPropertyChanged(nameof(CanSendChat));
+                OnPropertyChanged(nameof(CanRecord));
                 SendChatCommand?.RaiseCanExecuteChanged();
+                ToggleRecordingCommand?.RaiseCanExecuteChanged();
             }
         }
     }
@@ -243,6 +259,26 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     public bool CanSendFile => IsConnected && SupportsFileTransfer && !IsViewOnly && !_isSendingFile;
 
     public bool CanCancelFileSend => _isSendingFile;
+
+    public AsyncRelayCommand ToggleRecordingCommand { get; }
+
+    public bool IsRecording => _isRecording;
+
+    public bool CanRecord => IsConnected && Volatile.Read(ref _recordingBusy) == 0;
+
+    public string RecordingButtonText => _isRecording ? "Stop recording" : "Record";
+
+    public string RecordingIndicatorText => _isRecording
+        ? $"REC {FormatRecordingTime(_recorder?.Elapsed ?? TimeSpan.Zero)}"
+        : string.Empty;
+
+    /// <summary>Path of the active recording, or the most recent one after stopping.</summary>
+    public string RecordingPath => _recordingPath;
+
+    /// <summary>Path of the most recently saved recording.</summary>
+    public string LastRecordingPath { get; private set; } = string.Empty;
+
+    internal int RecordedFrameCount => _recorder?.FrameCount ?? 0;
 
     public bool ShowOverlay
     {
@@ -816,6 +852,179 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Starts recording incoming video frames to a .drishtirec file. Recording is local-only
+    /// (no host notification or protocol change) and works in view-only sessions too.
+    /// </summary>
+    public bool StartRecording(string? filePath = null)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || !IsConnected)
+        {
+            return false;
+        }
+
+        SessionRecorder recorder;
+        lock (_recordingLock)
+        {
+            if (_recorder is not null || Volatile.Read(ref _recordingBusy) != 0)
+            {
+                return false;
+            }
+
+            try
+            {
+                var explicitPath = string.IsNullOrWhiteSpace(filePath)
+                    ? null
+                    : SessionRecorder.EnsureExtension(Path.GetFullPath(filePath.Trim()));
+                recorder = SessionRecorder.Start(
+                    HostName,
+                    destinationDirectory: _recordingsDirectory,
+                    appVersion: AppInfo.Version,
+                    filePath: explicitPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidOperationException)
+            {
+                _recordingPath = string.Empty;
+                _recordingLimitReached = false;
+                AppLog.Warn("Recording", "Could not start recording.");
+                ShowTransientNotice("Could not start recording. Check the recordings folder and try again.");
+                return false;
+            }
+
+            _recorder = recorder;
+            _isRecording = true;
+            _recordingPath = recorder.FilePath;
+            _recordingLimitReached = false;
+        }
+
+        AppLog.Info("Recording", "Recording started.");
+        RaiseRecordingState();
+        ShowTransientNotice($"Recording started: {_recordingPath}");
+        return true;
+    }
+
+    /// <summary>Stops the active recording and waits until the file is finalized.</summary>
+    public Task StopRecordingAsync()
+    {
+        Task stopTask;
+        lock (_recordingLock)
+        {
+            if (_recorder is null)
+            {
+                return _recordingStopTask ?? Task.CompletedTask;
+            }
+
+            var recorder = _recorder;
+            _recorder = null;
+            _isRecording = false;
+            Volatile.Write(ref _recordingBusy, 1);
+            _recordingStopTask = StopRecordingCoreAsync(recorder, _recordingLimitReached);
+            stopTask = _recordingStopTask;
+        }
+
+        RaiseRecordingState();
+        return stopTask;
+    }
+
+    private async Task StopRecordingCoreAsync(SessionRecorder recorder, bool limitReached)
+    {
+        SessionRecordingStopResult result;
+        try
+        {
+            result = await Task.Run(recorder.Stop);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            result = new SessionRecordingStopResult { ErrorMessage = "The recording could not be saved." };
+        }
+
+        if (result.Saved)
+        {
+            LastRecordingPath = result.FilePath;
+            _recordingPath = result.FilePath;
+            AppLog.Info("Recording", $"Recording saved ({result.FrameCount} frames).");
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                ShowTransientNotice(limitReached
+                    ? $"Recording stopped at the maximum length: {result.FilePath}"
+                    : $"Recording saved: {result.FilePath}");
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(result.ErrorMessage))
+        {
+            AppLog.Warn("Recording", "Recording failed: " + result.ErrorMessage);
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                ShowTransientNotice($"Recording failed: {result.ErrorMessage}");
+            }
+        }
+        else
+        {
+            AppLog.Info("Recording", "Recording stopped with no frames.");
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                ShowTransientNotice("Recording stopped \u2014 no video frames were captured.");
+            }
+        }
+
+        Volatile.Write(ref _recordingBusy, 0);
+        RaiseRecordingState();
+    }
+
+    private async Task ToggleRecordingAsync()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        if (IsRecording)
+        {
+            await StopRecordingAsync();
+        }
+        else
+        {
+            StartRecording();
+        }
+    }
+
+    private void RecordFrame(VideoFramePacket frame)
+    {
+        var recorder = _recorder;
+        if (recorder is null)
+        {
+            return;
+        }
+
+        var result = recorder.WriteFrame(frame);
+        if (result.Status == SessionRecordingWriteStatus.LimitReached)
+        {
+            _recordingLimitReached = true;
+            Dispatcher.UIThread.Post(() => _ = StopRecordingAsync());
+        }
+        else if (result.Status == SessionRecordingWriteStatus.Failed)
+        {
+            Dispatcher.UIThread.Post(() => _ = StopRecordingAsync());
+        }
+    }
+
+    private void RaiseRecordingState()
+    {
+        OnPropertyChanged(nameof(IsRecording));
+        OnPropertyChanged(nameof(CanRecord));
+        OnPropertyChanged(nameof(RecordingButtonText));
+        OnPropertyChanged(nameof(RecordingIndicatorText));
+        OnPropertyChanged(nameof(RecordingPath));
+        OnPropertyChanged(nameof(LastRecordingPath));
+        ToggleRecordingCommand?.RaiseCanExecuteChanged();
+    }
+
+    private static string FormatRecordingTime(TimeSpan elapsed)
+    {
+        var totalSeconds = (int)Math.Max(0, elapsed.TotalSeconds);
+        return $"{totalSeconds / 60:00}:{totalSeconds % 60:00}";
+    }
+
     private void ShowTransientNotice(string text)
     {
         NoticeText = text;
@@ -838,6 +1047,11 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
     private void OnStatsTick()
     {
+        if (_isRecording)
+        {
+            OnPropertyChanged(nameof(RecordingIndicatorText));
+        }
+
         if (!IsConnected)
         {
             return;
@@ -957,6 +1171,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
+        RecordFrame(frame);
         Interlocked.Increment(ref _framesReceived);
         Interlocked.Add(ref _bytesReceived, frame.Data.Length);
 
@@ -1263,6 +1478,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             }
 
             IsConnected = false;
+            _ = StopRecordingAsync();
             StopTimers();
             ClearIncomingFileOffer();
             (OverlayTitle, OverlayMessage) = reason switch
@@ -1345,6 +1561,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         pendingOffer?.Decline();
 
         _fileSendCts?.Cancel();
+        await StopRecordingAsync();
         StopTimers();
         RecordHistory("disposed");
 

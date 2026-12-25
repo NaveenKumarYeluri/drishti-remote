@@ -48,7 +48,8 @@ public class ViewerViewModelTests
         ControllerService controller,
         Action<SessionHistoryEntry>? recordHistory = null,
         FakeClipboard? clipboard = null,
-        AppSettings? settings = null)
+        AppSettings? settings = null,
+        string? recordingsDirectory = null)
     {
         Assert.NotNull(controller.Info);
         return new ViewerViewModel(
@@ -56,7 +57,8 @@ public class ViewerViewModelTests
             controller.Info!,
             settings ?? NewSettings(),
             recordHistory ?? (_ => { }),
-            clipboard ?? new FakeClipboard());
+            clipboard ?? new FakeClipboard(),
+            recordingsDirectory);
     }
 
     [Fact]
@@ -1380,6 +1382,259 @@ public class ViewerViewModelTests
         Assert.Equal("Session ended", viewer.OverlayTitle);
         Assert.Equal("The viewer was closed.", viewer.OverlayMessage);
         Assert.Equal("completed", Assert.Single(history).Outcome);
+    }
+
+    [Fact]
+    public async Task Recording_CapturesFramesSavesAndUpdatesUiState()
+    {
+        TestUiDispatcher.WaitReady();
+        var root = NewTempDir("viewer-recording");
+        var recordings = Path.Combine(root, "recordings");
+        try
+        {
+            var port = TestPorts.GetFreeTcpPort();
+            var capture = new FakeScreenCapture { Jpeg = [0xFF, 0xD8, 0x01, 0x02, 0xFF, 0xD9], FrameHash = 1 };
+            await using var host = await StartHostAsync(port, capture: capture, clipboard: new FakeClipboard());
+            await using var controller = await ConnectDirectAsync(host, port, "Recording Viewer");
+            await using var viewer = CreateAttached(controller, clipboard: new FakeClipboard(), recordingsDirectory: recordings);
+
+            Assert.False(viewer.IsRecording);
+            Assert.True(viewer.CanRecord);
+            Assert.Equal("Record", viewer.RecordingButtonText);
+            Assert.Equal(string.Empty, viewer.RecordingIndicatorText);
+            Assert.Equal(string.Empty, viewer.LastRecordingPath);
+            Assert.True(viewer.ToggleRecordingCommand.CanExecute(null));
+
+            capture.Jpeg = [0xFF, 0xD8, 0x03, 0x04, 0xFF, 0xD9];
+            capture.FrameHash = 2;
+            Assert.True(viewer.StartRecording());
+
+            Assert.True(viewer.IsRecording);
+            Assert.True(viewer.CanRecord);
+            Assert.Equal("Stop recording", viewer.RecordingButtonText);
+            Assert.StartsWith("REC ", viewer.RecordingIndicatorText);
+            Assert.StartsWith(recordings, viewer.RecordingPath, StringComparison.OrdinalIgnoreCase);
+            Assert.EndsWith(SessionRecordingConstants.FileExtension, viewer.RecordingPath);
+            Assert.Equal($"Recording started: {viewer.RecordingPath}", viewer.NoticeText);
+            Assert.False(viewer.StartRecording()); // already recording
+            var path = viewer.RecordingPath;
+
+            var baseline = viewer.RecordedFrameCount;
+            var frame1 = new byte[] { 0xFF, 0xD8, 0xAA, 0xBB, 0xCC, 0xFF, 0xD9 };
+            capture.Jpeg = frame1;
+            capture.FrameHash = 3;
+            await WaitUntilAsync(() => viewer.RecordedFrameCount > baseline, what: "first recorded frame");
+
+            var afterFirst = viewer.RecordedFrameCount;
+            var frame2 = new byte[] { 0xFF, 0xD8, 0x11, 0x22, 0x33, 0x44, 0xFF, 0xD9 };
+            capture.Jpeg = frame2;
+            capture.FrameHash = 4;
+            await WaitUntilAsync(() => viewer.RecordedFrameCount > afterFirst, what: "second recorded frame");
+
+            await viewer.StopRecordingAsync();
+
+            Assert.False(viewer.IsRecording);
+            Assert.True(viewer.CanRecord);
+            Assert.Equal("Record", viewer.RecordingButtonText);
+            Assert.Equal(string.Empty, viewer.RecordingIndicatorText);
+            Assert.Equal(path, viewer.RecordingPath);
+            Assert.Equal(path, viewer.LastRecordingPath);
+            Assert.Equal($"Recording saved: {path}", viewer.NoticeText);
+            Assert.True(File.Exists(path));
+            Assert.False(File.Exists(path + ".part"));
+
+            var recording = SessionRecordingFile.Open(path);
+            Assert.Equal("Test Host", recording.Metadata.HostName);
+            Assert.True(recording.Frames.Count >= 2);
+            Assert.All(recording.Frames, f =>
+            {
+                Assert.Equal(320, f.Width);
+                Assert.Equal(180, f.Height);
+            });
+            var payloads = Enumerable.Range(0, recording.Frames.Count).Select(recording.ReadFrameData).ToList();
+            Assert.Contains(payloads, p => p.SequenceEqual(frame1));
+            Assert.Contains(payloads, p => p.SequenceEqual(frame2));
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task Recording_ToggleCommandUsesInjectedDefaultFolder()
+    {
+        TestUiDispatcher.WaitReady();
+        var root = NewTempDir("viewer-recording-toggle");
+        var recordings = Path.Combine(root, "recordings");
+        try
+        {
+            var port = TestPorts.GetFreeTcpPort();
+            var capture = new FakeScreenCapture { FrameHash = 1 };
+            await using var host = await StartHostAsync(port, capture: capture, clipboard: new FakeClipboard());
+            await using var controller = await ConnectDirectAsync(host, port, "Toggle Viewer");
+            await using var viewer = CreateAttached(controller, clipboard: new FakeClipboard(), recordingsDirectory: recordings);
+
+            await ViewModelTestHarness.RunAsync(viewer.ToggleRecordingCommand);
+            Assert.True(viewer.IsRecording);
+            Assert.StartsWith(recordings, viewer.RecordingPath, StringComparison.OrdinalIgnoreCase);
+            Assert.StartsWith("session-", Path.GetFileName(viewer.RecordingPath));
+            Assert.EndsWith(SessionRecordingConstants.FileExtension, viewer.RecordingPath);
+            var path = viewer.RecordingPath;
+
+            var baseline = viewer.RecordedFrameCount;
+            capture.Jpeg = [0xFF, 0xD8, 0x55, 0x66, 0xFF, 0xD9];
+            capture.FrameHash = 5;
+            await WaitUntilAsync(() => viewer.RecordedFrameCount > baseline, what: "frame recorded via toggle");
+
+            await ViewModelTestHarness.RunAsync(viewer.ToggleRecordingCommand);
+            Assert.False(viewer.IsRecording);
+            Assert.Equal(path, viewer.LastRecordingPath);
+            Assert.True(File.Exists(path));
+            Assert.True(SessionRecordingFile.Open(path).Frames.Count >= 1);
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task Recording_StopsAndSavesWhenSessionEnds()
+    {
+        TestUiDispatcher.WaitReady();
+        var root = NewTempDir("viewer-recording-ended");
+        var recordings = Path.Combine(root, "recordings");
+        try
+        {
+            var port = TestPorts.GetFreeTcpPort();
+            var capture = new FakeScreenCapture { FrameHash = 1 };
+            await using var host = await StartHostAsync(port, capture: capture, clipboard: new FakeClipboard());
+            await using var controller = await ConnectDirectAsync(host, port, "Ended Viewer");
+            await using var viewer = CreateAttached(controller, clipboard: new FakeClipboard(), recordingsDirectory: recordings);
+
+            Assert.True(viewer.StartRecording());
+            var path = viewer.RecordingPath;
+            var baseline = viewer.RecordedFrameCount;
+            capture.Jpeg = [0xFF, 0xD8, 0x77, 0x88, 0xFF, 0xD9];
+            capture.FrameHash = 6;
+            await WaitUntilAsync(() => viewer.RecordedFrameCount > baseline, what: "frame recorded before disconnect");
+
+            await controller.DisconnectAsync();
+            await WaitUntilAsync(() => viewer.ShowOverlay, what: "viewer overlay after disconnect");
+            await WaitUntilAsync(
+                () => !viewer.IsRecording &&
+                      viewer.LastRecordingPath == path &&
+                      File.Exists(path) &&
+                      viewer.NoticeText == $"Recording saved: {path}",
+                what: "recording finalized when session ended");
+            Assert.Equal($"Recording saved: {path}", viewer.NoticeText);
+            Assert.False(viewer.CanRecord);
+            Assert.True(SessionRecordingFile.Open(path).Frames.Count >= 1);
+            Assert.False(File.Exists(path + ".part"));
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task Recording_DisposeFinalizesActiveRecording()
+    {
+        TestUiDispatcher.WaitReady();
+        var root = NewTempDir("viewer-recording-dispose");
+        var recordings = Path.Combine(root, "recordings");
+        try
+        {
+            var port = TestPorts.GetFreeTcpPort();
+            var capture = new FakeScreenCapture { FrameHash = 1 };
+            await using var host = await StartHostAsync(port, capture: capture, clipboard: new FakeClipboard());
+            await using var controller = await ConnectDirectAsync(host, port, "Dispose Viewer");
+            var viewer = CreateAttached(controller, clipboard: new FakeClipboard(), recordingsDirectory: recordings);
+
+            Assert.True(viewer.StartRecording());
+            var path = viewer.RecordingPath;
+            var baseline = viewer.RecordedFrameCount;
+            capture.Jpeg = [0xFF, 0xD8, 0x99, 0xAA, 0xFF, 0xD9];
+            capture.FrameHash = 7;
+            await WaitUntilAsync(() => viewer.RecordedFrameCount > baseline, what: "frame recorded before dispose");
+
+            await viewer.DisposeAsync();
+
+            Assert.False(viewer.IsRecording);
+            Assert.Equal(path, viewer.LastRecordingPath);
+            Assert.True(File.Exists(path));
+            Assert.True(SessionRecordingFile.Open(path).Frames.Count >= 1);
+            Assert.False(File.Exists(path + ".part"));
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task Recording_AllowedInViewOnlySessions()
+    {
+        TestUiDispatcher.WaitReady();
+        var root = NewTempDir("viewer-recording-viewonly");
+        try
+        {
+            var port = TestPorts.GetFreeTcpPort();
+            var capture = new FakeScreenCapture { FrameHash = 1 };
+            await using var host = await StartHostAsync(port, capture: capture, clipboard: new FakeClipboard());
+            await using var controller = await ConnectDirectAsync(host, port, "ViewOnly Recording", viewOnly: true);
+            await using var viewer = CreateAttached(controller, clipboard: new FakeClipboard(), recordingsDirectory: root);
+
+            Assert.True(viewer.IsViewOnly);
+            Assert.True(viewer.CanRecord);
+            Assert.True(viewer.StartRecording());
+            var path = viewer.RecordingPath;
+            var baseline = viewer.RecordedFrameCount;
+            capture.Jpeg = [0xFF, 0xD8, 0xBB, 0xCC, 0xFF, 0xD9];
+            capture.FrameHash = 8;
+            await WaitUntilAsync(() => viewer.RecordedFrameCount > baseline, what: "view-only frame recorded");
+
+            await viewer.StopRecordingAsync();
+            Assert.False(viewer.IsRecording);
+            Assert.True(File.Exists(path));
+            Assert.True(SessionRecordingFile.Open(path).Frames.Count >= 1);
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task Recording_FailureToStartShowsFriendlyNotice()
+    {
+        TestUiDispatcher.WaitReady();
+        var root = NewTempDir("viewer-recording-error");
+        var blocked = Path.Combine(root, "not-a-folder");
+        try
+        {
+            await File.WriteAllTextAsync(blocked, "file blocks directory creation");
+            var port = TestPorts.GetFreeTcpPort();
+            await using var host = await StartHostAsync(port, capture: new FakeScreenCapture(), clipboard: new FakeClipboard());
+            await using var controller = await ConnectDirectAsync(host, port, "Error Viewer");
+            await using var viewer = CreateAttached(controller, clipboard: new FakeClipboard(), recordingsDirectory: blocked);
+
+            Assert.False(viewer.IsRecording);
+            Assert.False(viewer.StartRecording());
+
+            Assert.False(viewer.IsRecording);
+            Assert.Equal("Could not start recording. Check the recordings folder and try again.", viewer.NoticeText);
+            Assert.Equal(string.Empty, viewer.RecordingPath);
+            Assert.True(viewer.CanRecord);
+            await viewer.StopRecordingAsync();
+            Assert.False(viewer.IsRecording);
+        }
+        finally
+        {
+            TryDelete(root);
+        }
     }
 
     private static void InvokeFinish(ControllerService controller, string reason)
