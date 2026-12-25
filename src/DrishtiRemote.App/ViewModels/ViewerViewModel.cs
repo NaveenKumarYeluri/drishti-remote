@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using DrishtiRemote.App.Services;
+using DrishtiRemote.Core.Platform;
 using DrishtiRemote.Core.Protocol;
 using DrishtiRemote.Core.Services;
 using DrishtiRemote.Core.Storage;
@@ -25,7 +26,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 {
     private const int MaxClipboardCharsToSend = 512 * 1024;
 
-    private static readonly WindowsClipboard Clipboard = new();
+    private static readonly WindowsClipboard SystemClipboard = new();
 
     private static readonly StreamPreset[] StreamPresets =
     [
@@ -39,6 +40,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private readonly ControllerSessionInfo _info;
     private readonly AppSettings _settings;
     private readonly Action<SessionHistoryEntry> _recordHistory;
+    private readonly IClipboardAccess _clipboard;
     private readonly DateTimeOffset _startedAt = DateTimeOffset.UtcNow;
 
     private readonly DispatcherTimer _statsTimer;
@@ -46,6 +48,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private readonly DispatcherTimer _clipboardTimer;
     private readonly DispatcherTimer _noticeTimer;
     private readonly object _frameLock = new();
+    private readonly object _noticeGate = new();
 
     private VideoFramePacket? _pendingFrame;
     private bool _decodeRunning;
@@ -76,9 +79,9 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private DisplayChoice? _selectedDisplay;
     private double _lastMoveNx = double.NaN;
     private double _lastMoveNy = double.NaN;
-    private bool _isSendingFile;
+    private volatile bool _isSendingFile;
     private CancellationTokenSource? _fileSendCts;
-    private int _currentFileSendIndex = -1;
+    private volatile int _currentFileSendIndex = -1;
     private HostFileOffer? _incomingFileOffer;
     private string _incomingFileOfferText = string.Empty;
     private bool _isChatOpen;
@@ -91,11 +94,22 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         ControllerSessionInfo info,
         AppSettings settings,
         Action<SessionHistoryEntry> recordHistory)
+        : this(controller, info, settings, recordHistory, SystemClipboard)
+    {
+    }
+
+    internal ViewerViewModel(
+        ControllerService controller,
+        ControllerSessionInfo info,
+        AppSettings settings,
+        Action<SessionHistoryEntry> recordHistory,
+        IClipboardAccess clipboard)
     {
         _controller = controller;
         _info = info;
         _settings = settings;
         _recordHistory = recordHistory;
+        _clipboard = clipboard;
 
         HostName = info.HostName;
         TransportLabel = info.Mode == ConnectionMode.Direct ? "Direct connection" : "Relay connection";
@@ -378,7 +392,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         if (!IsViewOnly)
         {
             // Snapshot the local clipboard so connecting does not immediately overwrite the host's clipboard.
-            _lastClipboardSignature = ClipboardRules.Read(Clipboard)?.Signature;
+            _lastClipboardSignature = ClipboardRules.Read(_clipboard)?.Signature;
         }
 
         _statsTimer.Start();
@@ -395,6 +409,9 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             _ = _controller.RequestClipboardAsync();
         }
     }
+
+    /// <summary>Runs one clipboard poll synchronously (used by tests; the timer calls this from the UI loop).</summary>
+    internal void PollClipboardNow() => PollLocalClipboard();
 
     public void SendMouseMove(double nx, double ny)
     {
@@ -589,6 +606,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
         var sent = new List<string>();
         var failures = new List<string>();
+        string? finalNotice = null;
         try
         {
             for (var i = 0; i < localPaths.Count; i++)
@@ -609,12 +627,15 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
                 var fileIndex = i;
                 var progress = new Progress<FileTransferProgress>(p => Dispatcher.UIThread.Post(() =>
                 {
-                    if (IsConnected && IsSendingFile && _currentFileSendIndex == fileIndex)
+                    lock (_noticeGate)
                     {
-                        var verb = p.Resumed ? "Resuming" : "Sending";
-                        NoticeText = localPaths.Count == 1
-                            ? $"{verb} {p.FileName} · {p.Percent:0}%"
-                            : $"{verb} {p.FileName} ({ordinal}/{localPaths.Count}) · {p.Percent:0}%";
+                        if (IsConnected && IsSendingFile && _currentFileSendIndex == fileIndex)
+                        {
+                            var verb = p.Resumed ? "Resuming" : "Sending";
+                            NoticeText = localPaths.Count == 1
+                                ? $"{verb} {p.FileName} · {p.Percent:0}%"
+                                : $"{verb} {p.FileName} ({ordinal}/{localPaths.Count}) · {p.Percent:0}%";
+                        }
                     }
                 }));
 
@@ -645,36 +666,36 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
             if (cts.IsCancellationRequested)
             {
-                ShowTransientNotice(sent.Count > 0
+                finalNotice = sent.Count > 0
                     ? $"File send canceled after {sent.Count} of {localPaths.Count} files."
-                    : "File send canceled.");
+                    : "File send canceled.";
             }
             else if (failures.Count == 0 && sent.Count == localPaths.Count)
             {
-                ShowTransientNotice(sent.Count == 1
+                finalNotice = sent.Count == 1
                     ? $"File sent: {sent[0]}"
-                    : $"Sent {sent.Count} files.");
+                    : $"Sent {sent.Count} files.";
             }
             else if (sent.Count == 0)
             {
-                ShowTransientNotice(failures.Count > 0
+                finalNotice = failures.Count > 0
                     ? $"File not sent: {failures[0]}"
-                    : "File not sent: the connection was lost.");
+                    : "File not sent: the connection was lost.";
             }
             else if (!IsConnected)
             {
-                ShowTransientNotice($"Sent {sent.Count} of {localPaths.Count} files before the connection was lost.");
+                finalNotice = $"Sent {sent.Count} of {localPaths.Count} files before the connection was lost.";
             }
             else
             {
-                ShowTransientNotice($"Sent {sent.Count} of {localPaths.Count} files; {failures.Count} failed.");
+                finalNotice = $"Sent {sent.Count} of {localPaths.Count} files; {failures.Count} failed.";
             }
         }
         catch (Exception ex)
         {
             if (Volatile.Read(ref _disposed) == 0)
             {
-                ShowTransientNotice($"File not sent: {ex.Message}");
+                finalNotice = $"File not sent: {ex.Message}";
             }
         }
         finally
@@ -689,6 +710,16 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             OnPropertyChanged(nameof(IsSendingFile));
             OnPropertyChanged(nameof(CanSendFile));
             OnPropertyChanged(nameof(CanCancelFileSend));
+        }
+
+        // Apply the final notice after clearing the sending state so any queued progress
+        // callbacks posted to the UI loop cannot overwrite it.
+        if (finalNotice is not null && Volatile.Read(ref _disposed) == 0)
+        {
+            lock (_noticeGate)
+            {
+                ShowTransientNotice(finalNotice);
+            }
         }
     }
 
@@ -767,7 +798,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         try
         {
             var text = BuildDiagnostics().ToText();
-            Clipboard.SetText(text);
+            _clipboard.SetText(text);
             // Treat our own copy as already seen so the clipboard poller does not send it to the host.
             _lastClipboardSignature = ClipboardRules.TextSignature(text);
             _clipboardAppliedTick = Environment.TickCount64;
@@ -840,7 +871,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
-        var content = ClipboardRules.Read(Clipboard);
+        var content = ClipboardRules.Read(_clipboard);
         if (content is null)
         {
             return;
@@ -1061,7 +1092,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             _lastClipboardSignature = signature;
             try
             {
-                Clipboard.SetText(text);
+                _clipboard.SetText(text);
             }
             catch
             {
@@ -1090,7 +1121,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             _lastClipboardSignature = signature;
             try
             {
-                Clipboard.SetImagePng(png);
+                _clipboard.SetImagePng(png);
             }
             catch
             {
@@ -1120,7 +1151,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             _lastClipboardSignature = signature;
             try
             {
-                Clipboard.SetFiles(files);
+                _clipboard.SetFiles(files);
             }
             catch
             {
@@ -1301,6 +1332,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         _controller.VideoFrameReceived -= OnFrame;
         _controller.ControlReceived -= OnControl;
         _controller.ClipboardReceived -= OnClipboard;
+        _controller.ClipboardImageReceived -= OnClipboardImage;
+        _controller.ClipboardFilesReceived -= OnClipboardFiles;
         _controller.HostFileOffered -= OnHostFileOffered;
         _controller.HostFileProgress -= OnHostFileProgress;
         _controller.HostFileCompleted -= OnHostFileCompleted;

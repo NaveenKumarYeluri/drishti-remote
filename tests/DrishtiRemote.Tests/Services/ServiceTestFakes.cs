@@ -125,10 +125,21 @@ public sealed class FakeClipboard : IClipboardAccess
         }
     }
 
+    private int _setTextCalls;
+    private int _setImageCalls;
+    private int _setFilesCalls;
+
+    public int SetTextCalls => Volatile.Read(ref _setTextCalls);
+
+    public int SetImageCalls => Volatile.Read(ref _setImageCalls);
+
+    public int SetFilesCalls => Volatile.Read(ref _setFilesCalls);
+
     public string? GetText() => Text;
 
     public bool SetText(string value)
     {
+        Interlocked.Increment(ref _setTextCalls);
         Volatile.Write(ref _text, value);
         Volatile.Write(ref _imagePng, null);
         Volatile.Write(ref _files, []);
@@ -139,6 +150,7 @@ public sealed class FakeClipboard : IClipboardAccess
 
     public bool SetImagePng(byte[] png)
     {
+        Interlocked.Increment(ref _setImageCalls);
         Volatile.Write(ref _imagePng, png);
         Volatile.Write(ref _text, null);
         Volatile.Write(ref _files, []);
@@ -149,6 +161,7 @@ public sealed class FakeClipboard : IClipboardAccess
 
     public bool SetFiles(IReadOnlyList<string> paths)
     {
+        Interlocked.Increment(ref _setFilesCalls);
         Volatile.Write(ref _files, paths.ToArray());
         Volatile.Write(ref _text, null);
         Volatile.Write(ref _imagePng, null);

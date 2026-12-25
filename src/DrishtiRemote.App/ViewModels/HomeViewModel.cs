@@ -18,6 +18,7 @@ public sealed class HomeViewModel : ObservableObject
     private readonly Action<bool> _setAllowIncoming;
     private readonly Action<ActiveHostSession> _openChat;
     private readonly DispatcherTimer _timer;
+    private readonly object _noticeGate = new();
 
     private bool _syncing;
     private bool _allowIncoming = true;
@@ -273,13 +274,17 @@ public sealed class HomeViewModel : ObservableObject
 
     public bool IsSendingFile
     {
-        get => _isSendingFile;
+        get => Volatile.Read(ref _isSendingFile);
         private set
         {
-            if (SetProperty(ref _isSendingFile, value))
+            if (Volatile.Read(ref _isSendingFile) == value)
             {
-                OnPropertyChanged(nameof(CanSendFiles));
+                return;
             }
+
+            Volatile.Write(ref _isSendingFile, value);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(CanSendFiles));
         }
     }
 
@@ -493,12 +498,15 @@ public sealed class HomeViewModel : ObservableObject
                 var fileIndex = i;
                 var progress = new Progress<FileTransferProgress>(p => Dispatcher.UIThread.Post(() =>
                 {
-                    if (IsSendingFile)
+                    lock (_noticeGate)
                     {
-                        var verb = p.Resumed ? "Resuming" : "Sending";
-                        Notice = localPaths.Count == 1
-                            ? $"{verb} {p.FileName} to {targetName} · {p.Percent:0}%"
-                            : $"{verb} {p.FileName} ({fileIndex + 1}/{localPaths.Count}) to {targetName} · {p.Percent:0}%";
+                        if (IsSendingFile)
+                        {
+                            var verb = p.Resumed ? "Resuming" : "Sending";
+                            Notice = localPaths.Count == 1
+                                ? $"{verb} {p.FileName} to {targetName} · {p.Percent:0}%"
+                                : $"{verb} {p.FileName} ({fileIndex + 1}/{localPaths.Count}) to {targetName} · {p.Percent:0}%";
+                        }
                     }
                 }));
 
@@ -523,19 +531,22 @@ public sealed class HomeViewModel : ObservableObject
             IsSendingFile = false;
         }
 
-        if (failures == 0 && sent == localPaths.Count)
+        lock (_noticeGate)
         {
-            Notice = sent == 1
-                ? $"File sent to {targetName}."
-                : $"Sent {sent} files to {targetName}.";
-        }
-        else if (sent == 0)
-        {
-            Notice = $"File not sent: {lastError}";
-        }
-        else
-        {
-            Notice = $"Sent {sent} of {localPaths.Count} files to {targetName}; {failures} failed.";
+            if (failures == 0 && sent == localPaths.Count)
+            {
+                Notice = sent == 1
+                    ? $"File sent to {targetName}."
+                    : $"Sent {sent} files to {targetName}.";
+            }
+            else if (sent == 0)
+            {
+                Notice = $"File not sent: {lastError}";
+            }
+            else
+            {
+                Notice = $"Sent {sent} of {localPaths.Count} files to {targetName}; {failures} failed.";
+            }
         }
     }
 
