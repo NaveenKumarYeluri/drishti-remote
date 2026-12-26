@@ -57,6 +57,8 @@ public sealed class AppSettings
     public bool EnableRelay { get; set; } = true;
     public bool EnableDirectListener { get; set; } = true;
     public bool EnableLanDiscovery { get; set; } = true;
+    /// <summary>Off by default: the host user opts in to sharing system audio output with controllers.</summary>
+    public bool ShareAudio { get; set; }
     public int DirectPort { get; set; } = DefaultDirectPort;
     public bool UnattendedEnabled { get; set; }
     public string? UnattendedSalt { get; set; }

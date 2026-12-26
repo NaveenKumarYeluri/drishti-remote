@@ -37,6 +37,10 @@ public static class WindowsPlatform
 
     public static Core.Platform.IClipboardAccess CreateClipboard() => new WindowsClipboard();
 
+    public static Core.Platform.IAudioCapture CreateAudioCapture() => new WindowsAudioCapture();
+
+    public static Core.Platform.IAudioPlayback CreateAudioPlayback() => new WindowsAudioPlayback();
+
     public static int VirtualScreenWidth => NativeMethods.GetSystemMetrics(NativeMethods.SM_CXVIRTUALSCREEN);
 
     public static int VirtualScreenHeight => NativeMethods.GetSystemMetrics(NativeMethods.SM_CYVIRTUALSCREEN);

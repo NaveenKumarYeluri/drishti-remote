@@ -1,5 +1,6 @@
 using System.Net;
 using DrishtiRemote.App.ViewModels;
+using DrishtiRemote.Core.Platform;
 using DrishtiRemote.Core.Protocol;
 using DrishtiRemote.Core.Services;
 using DrishtiRemote.Tests.Services;
@@ -60,7 +61,8 @@ internal static class ViewModelTestHarness
         string? receiveDirectory = null,
         string displayName = "Test Host",
         string deviceId = "123456789",
-        bool allowIncoming = true) => new()
+        bool allowIncoming = true,
+        bool shareAudio = false) => new()
     {
         DeviceId = deviceId,
         DisplayName = displayName,
@@ -71,6 +73,7 @@ internal static class ViewModelTestHarness
         EnableDirectListener = true,
         AllowIncoming = allowIncoming,
         AllowAttended = true,
+        ShareAudio = shareAudio,
         DefaultJpegQuality = 72,
         DefaultMaxFps = 10,
         DefaultScale = 1.0,
@@ -84,12 +87,14 @@ internal static class ViewModelTestHarness
         FakeClipboard? clipboard = null,
         FakeScreenCapture? capture = null,
         FakeInputSink? input = null,
-        Action<ConsentPrompt>? onConsent = null)
+        Action<ConsentPrompt>? onConsent = null,
+        Func<IAudioCapture?>? audioFactory = null)
     {
         var host = new HostService(
             capture ?? new FakeScreenCapture(),
             input ?? new FakeInputSink(),
-            clipboard ?? new FakeClipboard());
+            clipboard ?? new FakeClipboard(),
+            audioFactory);
         host.ConsentRequested += onConsent ?? (prompt => prompt.Allow());
         await host.StartAsync(options);
         await TestPorts.WaitUntilAsync(() => host.Status.DirectListening, what: "direct listener started");

@@ -31,6 +31,7 @@ public class SettingsTests : IDisposable
         Assert.True(settings.AllowAttended);
         Assert.True(settings.EnableDirectListener);
         Assert.True(settings.EnableLanDiscovery);
+        Assert.False(settings.ShareAudio);
         Assert.Equal(AppSettings.DefaultDirectPort, settings.DirectPort);
         Assert.False(settings.UnattendedEnabled);
         Assert.Equal("Dark", settings.Theme);
@@ -45,6 +46,7 @@ public class SettingsTests : IDisposable
         settings.DeviceId = "123456789";
         settings.RelayUrl = "wss://relay.example.com";
         settings.DefaultJpegQuality = 60;
+        settings.ShareAudio = true;
         settings.AddHistory(new SessionHistoryEntry { PeerName = "Laptop", Direction = "incoming", Outcome = "completed" });
         settings.SavedDevices.Add(new SavedDevice { DeviceId = "987654321", Name = "Office PC" });
         settings.SetUnattendedPassword("super secret passphrase");
@@ -56,6 +58,7 @@ public class SettingsTests : IDisposable
         Assert.Equal("123456789", reloaded.DeviceId);
         Assert.Equal("wss://relay.example.com", reloaded.RelayUrl);
         Assert.Equal(60, reloaded.DefaultJpegQuality);
+        Assert.True(reloaded.ShareAudio);
         Assert.Single(reloaded.History);
         Assert.Equal("Laptop", reloaded.History[0].PeerName);
         Assert.Single(reloaded.SavedDevices);

@@ -95,6 +95,14 @@
             </StackPanel>
             <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnableLanDiscovery, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
           </Grid>
+
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <StackPanel Spacing="2">
+              <TextBlock Text="Share system audio" FontWeight="SemiBold" />
+              <TextBlock Text="Stream this PC's speaker output to connected controllers (encrypted end-to-end; off by default; never recorded to disk)." Classes="caption" TextWrapping="Wrap" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="1" IsChecked="{Binding ShareAudio, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
+          </Grid>
         </StackPanel>
       </Border>
 

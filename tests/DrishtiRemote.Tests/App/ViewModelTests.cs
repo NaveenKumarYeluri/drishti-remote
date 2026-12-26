@@ -149,6 +149,7 @@ public class SettingsViewModelTests
         vm.ScalePercent = 1;
         vm.SelectedTheme = "Unknown";
         vm.EnableLanDiscovery = false;
+        vm.ShareAudio = true;
 
         await RunAsync(vm.SaveCommand);
 
@@ -165,10 +166,23 @@ public class SettingsViewModelTests
         Assert.Equal(0.25, settings.DefaultScale);
         Assert.Equal("Dark", settings.Theme);
         Assert.False(settings.EnableLanDiscovery);
+        Assert.True(settings.ShareAudio);
         Assert.Equal("95", vm.QualityLabel);
         Assert.Equal("5 fps", vm.MaxFpsLabel);
         Assert.Equal("25%", vm.ScaleLabel);
         Assert.Equal("Dark", vm.SelectedTheme);
+    }
+
+    [Fact]
+    public void LoadFromSettings_ReflectsShareAudio()
+    {
+        var (vm, settings, _, _) = Create();
+        Assert.False(vm.ShareAudio);
+
+        settings.ShareAudio = true;
+        vm.LoadFromSettings();
+
+        Assert.True(vm.ShareAudio);
     }
 
     [Fact]

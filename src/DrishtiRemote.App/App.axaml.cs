@@ -28,7 +28,8 @@ public partial class App : Application
             var host = new HostService(
                 WindowsPlatform.CreateScreenCapture(),
                 WindowsPlatform.CreateInputSink(),
-                WindowsPlatform.CreateClipboard());
+                WindowsPlatform.CreateClipboard(),
+                () => WindowsPlatform.CreateAudioCapture());
 
             var updateService = new GitHubUpdateService(AppInfo.Version);
             _viewModel = new MainWindowViewModel(

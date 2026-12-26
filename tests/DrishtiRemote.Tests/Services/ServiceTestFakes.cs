@@ -169,6 +169,134 @@ public sealed class FakeClipboard : IClipboardAccess
     }
 }
 
+public sealed class FakeAudioCapture : IAudioCapture
+{
+    private Action<byte[]>? _callback;
+    private int _startCalls;
+    private int _stopCalls;
+    private int _disposeCalls;
+
+    public string? LastError { get; set; }
+
+    public bool StartSucceeds { get; set; } = true;
+
+    public bool ThrowOnStart { get; set; }
+
+    public int StartCalls => Volatile.Read(ref _startCalls);
+
+    public int StopCalls => Volatile.Read(ref _stopCalls);
+
+    public int DisposeCalls => Volatile.Read(ref _disposeCalls);
+
+    public bool IsStarted => Volatile.Read(ref _callback) is not null;
+
+    public bool TryStart(Action<byte[]> onPcmChunk)
+    {
+        Interlocked.Increment(ref _startCalls);
+        if (ThrowOnStart)
+        {
+            throw new InvalidOperationException("No audio endpoint.");
+        }
+
+        if (!StartSucceeds)
+        {
+            LastError = "Capture device unavailable.";
+            return false;
+        }
+
+        Volatile.Write(ref _callback, onPcmChunk);
+        return true;
+    }
+
+    public void Stop()
+    {
+        Interlocked.Increment(ref _stopCalls);
+        Volatile.Write(ref _callback, null);
+    }
+
+    public void Dispose()
+    {
+        Interlocked.Increment(ref _disposeCalls);
+        Volatile.Write(ref _callback, null);
+    }
+
+    public void Emit(byte[] pcm)
+    {
+        Volatile.Read(ref _callback)?.Invoke(pcm);
+    }
+
+    public static byte[] NewChunk(byte fill = 0x2A)
+    {
+        var chunk = new byte[AudioRules.ChunkBytes];
+        Array.Fill(chunk, fill);
+        return chunk;
+    }
+}
+
+public sealed class FakeAudioPlayback : IAudioPlayback
+{
+    private int _volume = AudioRules.DefaultVolume;
+    private int _isRunning;
+    private int _startCalls;
+    private int _addCalls;
+    private int _stopCalls;
+    private int _disposeCalls;
+    private long _bytesAdded;
+
+    public bool StartSucceeds { get; set; } = true;
+
+    public bool IsRunning => Volatile.Read(ref _isRunning) != 0;
+
+    public int Volume
+    {
+        get => Volatile.Read(ref _volume);
+        set => Volatile.Write(ref _volume, Math.Clamp(value, AudioRules.MinVolume, AudioRules.MaxVolume));
+    }
+
+    public int StartCalls => Volatile.Read(ref _startCalls);
+
+    public int AddCalls => Volatile.Read(ref _addCalls);
+
+    public int StopCalls => Volatile.Read(ref _stopCalls);
+
+    public int DisposeCalls => Volatile.Read(ref _disposeCalls);
+
+    public long BytesAdded => Interlocked.Read(ref _bytesAdded);
+
+    public ConcurrentQueue<byte[]> Chunks { get; } = new();
+
+    public bool Start()
+    {
+        Interlocked.Increment(ref _startCalls);
+        if (!StartSucceeds)
+        {
+            return false;
+        }
+
+        Volatile.Write(ref _isRunning, 1);
+        return true;
+    }
+
+    public void AddPcm(byte[] pcm, int offset, int count)
+    {
+        Interlocked.Increment(ref _addCalls);
+        Interlocked.Add(ref _bytesAdded, count);
+        Chunks.Enqueue(pcm.AsSpan(offset, count).ToArray());
+    }
+
+    public void Stop()
+    {
+        Interlocked.Increment(ref _stopCalls);
+        Volatile.Write(ref _isRunning, 0);
+    }
+
+    public void Dispose()
+    {
+        Interlocked.Increment(ref _disposeCalls);
+        Volatile.Write(ref _isRunning, 0);
+    }
+}
+
 public static class TestPorts
 {
     public static int GetFreeTcpPort()

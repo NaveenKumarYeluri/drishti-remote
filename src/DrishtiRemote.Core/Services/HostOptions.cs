@@ -26,6 +26,9 @@ public sealed record HostOptions
     public bool EnableRelay { get; init; } = true;
     public bool EnableDirectListener { get; init; } = true;
     public bool EnableLanDiscovery { get; init; } = true;
+
+    /// <summary>Whether the host shares its system audio output (opt-in; off by default).</summary>
+    public bool ShareAudio { get; init; }
     public int DirectPort { get; init; } = AppSettings.DefaultDirectPort;
 
     /// <summary>Interface the direct TCP listener binds to. Defaults to all interfaces; tests use loopback.</summary>
@@ -56,6 +59,7 @@ public sealed record HostOptions
             EnableRelay = settings.EnableRelay,
             EnableDirectListener = settings.EnableDirectListener,
             EnableLanDiscovery = settings.EnableLanDiscovery,
+            ShareAudio = settings.ShareAudio,
             DirectPort = settings.DirectPort,
             UnattendedVerifier = settings.UnattendedEnabled ? settings.GetUnattendedVerifier() : null,
             DefaultJpegQuality = settings.DefaultJpegQuality,

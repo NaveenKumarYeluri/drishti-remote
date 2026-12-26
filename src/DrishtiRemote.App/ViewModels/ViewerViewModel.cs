@@ -42,6 +42,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private readonly Action<SessionHistoryEntry> _recordHistory;
     private readonly IClipboardAccess _clipboard;
     private readonly string _recordingsDirectory;
+    private readonly IAudioPlayback _audioPlayback;
     private readonly DateTimeOffset _startedAt = DateTimeOffset.UtcNow;
 
     private readonly DispatcherTimer _statsTimer;
@@ -51,6 +52,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private readonly object _frameLock = new();
     private readonly object _noticeGate = new();
     private readonly object _recordingLock = new();
+    private readonly object _audioGate = new();
 
     private volatile SessionRecorder? _recorder;
     private volatile bool _isRecording;
@@ -58,6 +60,9 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private Task? _recordingStopTask;
     private string _recordingPath = string.Empty;
     private volatile bool _recordingLimitReached;
+    private bool _audioStarted;
+    private bool _audioStartFailed;
+    private bool _isAudioMuted;
 
     private VideoFramePacket? _pendingFrame;
     private bool _decodeRunning;
@@ -113,7 +118,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         AppSettings settings,
         Action<SessionHistoryEntry> recordHistory,
         IClipboardAccess clipboard,
-        string? recordingsDirectory = null)
+        string? recordingsDirectory = null,
+        IAudioPlayback? audioPlayback = null)
     {
         _controller = controller;
         _info = info;
@@ -123,6 +129,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         _recordingsDirectory = string.IsNullOrWhiteSpace(recordingsDirectory)
             ? SessionRecordingConstants.DefaultRecordingsDirectory
             : recordingsDirectory.Trim();
+        _audioPlayback = audioPlayback ?? new WindowsAudioPlayback();
 
         HostName = info.HostName;
         TransportLabel = info.Mode == ConnectionMode.Direct ? "Direct connection" : "Relay connection";
@@ -156,10 +163,12 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         controller.HostFileProgress += OnHostFileProgress;
         controller.HostFileCompleted += OnHostFileCompleted;
         controller.ChatMessageReceived += OnChatMessage;
+        controller.AudioReceived += OnAudio;
         controller.Closed += OnClosed;
 
         SendChatCommand = new AsyncRelayCommand(SendChatAsync, () => CanSendChat);
         ToggleRecordingCommand = new AsyncRelayCommand(ToggleRecordingAsync, () => CanRecord);
+        ToggleAudioMuteCommand = new RelayCommand(ToggleAudioMute, () => IsAudioSupported);
 
         _statsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _statsTimer.Tick += (_, _) => OnStatsTick();
@@ -259,6 +268,16 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     public bool CanSendFile => IsConnected && SupportsFileTransfer && !IsViewOnly && !_isSendingFile;
 
     public bool CanCancelFileSend => _isSendingFile;
+
+    public bool IsAudioSupported => _info.SupportsAudio;
+
+    public RelayCommand ToggleAudioMuteCommand { get; }
+
+    public bool IsAudioMuted => _isAudioMuted;
+
+    public string AudioButtonText => _isAudioMuted ? "Unmute" : "Mute";
+
+    public string AudioButtonToolTip => _isAudioMuted ? "Unmute the remote PC's system audio" : "Mute the remote PC's system audio";
 
     public AsyncRelayCommand ToggleRecordingCommand { get; }
 
@@ -1025,6 +1044,120 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         return $"{totalSeconds / 60:00}:{totalSeconds % 60:00}";
     }
 
+    private void ToggleAudioMute()
+    {
+        if (!IsAudioSupported || Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        _isAudioMuted = !_isAudioMuted;
+        OnPropertyChanged(nameof(IsAudioMuted));
+        OnPropertyChanged(nameof(AudioButtonText));
+        OnPropertyChanged(nameof(AudioButtonToolTip));
+        lock (_audioGate)
+        {
+            try
+            {
+                _audioPlayback.Volume = _isAudioMuted ? AudioRules.MinVolume : AudioRules.DefaultVolume;
+            }
+            catch
+            {
+                // Playback failures are best effort.
+            }
+        }
+    }
+
+    private void OnAudio(byte[] pcm)
+    {
+        if (Volatile.Read(ref _disposed) != 0 ||
+            !IsAudioSupported ||
+            !AudioRules.IsValidChunk(pcm))
+        {
+            return;
+        }
+
+        lock (_audioGate)
+        {
+            if (Volatile.Read(ref _disposed) != 0 || _isAudioMuted)
+            {
+                return;
+            }
+
+            if (!_audioStarted && !_audioStartFailed)
+            {
+                try
+                {
+                    _audioPlayback.Volume = AudioRules.DefaultVolume;
+                }
+                catch
+                {
+                    // ignored
+                }
+
+                bool started;
+                try
+                {
+                    started = _audioPlayback.Start();
+                }
+                catch
+                {
+                    started = false;
+                }
+
+                if (started)
+                {
+                    _audioStarted = true;
+                }
+                else
+                {
+                    _audioStartFailed = true;
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (Volatile.Read(ref _disposed) == 0)
+                        {
+                            ShowTransientNotice("Audio playback is unavailable on this PC.");
+                        }
+                    });
+                    return;
+                }
+            }
+
+            if (_audioStarted)
+            {
+                try
+                {
+                    _audioPlayback.AddPcm(pcm, 0, pcm.Length);
+                }
+                catch
+                {
+                    // Playback failures are best effort.
+                }
+            }
+        }
+    }
+
+    private void StopAudioPlayback()
+    {
+        lock (_audioGate)
+        {
+            if (!_audioStarted)
+            {
+                return;
+            }
+
+            _audioStarted = false;
+            try
+            {
+                _audioPlayback.Stop();
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+    }
+
     private void ShowTransientNotice(string text)
     {
         NoticeText = text;
@@ -1479,6 +1612,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
             IsConnected = false;
             _ = StopRecordingAsync();
+            StopAudioPlayback();
             StopTimers();
             ClearIncomingFileOffer();
             (OverlayTitle, OverlayMessage) = reason switch
@@ -1554,6 +1688,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         _controller.HostFileProgress -= OnHostFileProgress;
         _controller.HostFileCompleted -= OnHostFileCompleted;
         _controller.ChatMessageReceived -= OnChatMessage;
+        _controller.AudioReceived -= OnAudio;
         _controller.Closed -= OnClosed;
 
         var pendingOffer = _incomingFileOffer;
@@ -1562,6 +1697,16 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
         _fileSendCts?.Cancel();
         await StopRecordingAsync();
+        StopAudioPlayback();
+        try
+        {
+            _audioPlayback.Dispose();
+        }
+        catch
+        {
+            // ignored
+        }
+
         StopTimers();
         RecordHistory("disposed");
 

@@ -52,6 +52,7 @@ public sealed record ControllerSessionInfo
     public bool ViewOnly { get; init; }
     public bool SupportsClipboard { get; init; } = true;
     public bool SupportsFileTransfer { get; init; }
+    public bool SupportsAudio { get; init; }
     public TransportKind TransportKind { get; init; }
     public ConnectionMode Mode { get; init; }
     public string Target { get; init; } = string.Empty;
@@ -134,6 +135,9 @@ public sealed class ControllerService : IAsyncDisposable
 
     /// <summary>Raised once all files of a host clipboard copy batch have been saved locally.</summary>
     public event Action<IReadOnlyList<string>>? ClipboardFilesReceived;
+
+    /// <summary>Raised on the receive loop when the host shares a chunk of system audio PCM.</summary>
+    public event Action<byte[]>? AudioReceived;
 
     /// <summary>Raised on the receive loop when the host offers a file; the subscriber accepts or declines the offer.</summary>
     public event Action<HostFileOffer>? HostFileOffered;
@@ -343,6 +347,7 @@ public sealed class ControllerService : IAsyncDisposable
                     ViewOnly = viewOnly,
                     SupportsClipboard = !viewOnly && (sessionInfo.SupportsClipboard ?? true),
                     SupportsFileTransfer = !viewOnly && (sessionInfo.SupportsFileTransfer ?? false),
+                    SupportsAudio = sessionInfo.SupportsAudio ?? false,
                     TransportKind = transport.Kind,
                     Mode = request.Mode,
                     Target = target,
@@ -415,6 +420,14 @@ public sealed class ControllerService : IAsyncDisposable
                         if (!IsViewOnly)
                         {
                             RaiseClipboardImage(clipboardImage.Png);
+                        }
+
+                        break;
+
+                    case SessionPacket.Audio audio:
+                        if (Info?.SupportsAudio == true)
+                        {
+                            RaiseAudio(audio.Pcm);
                         }
 
                         break;
@@ -1832,6 +1845,18 @@ public sealed class ControllerService : IAsyncDisposable
         try
         {
             VideoFrameReceived?.Invoke(frame);
+        }
+        catch
+        {
+            // ignored
+        }
+    }
+
+    private void RaiseAudio(byte[] pcm)
+    {
+        try
+        {
+            AudioReceived?.Invoke(pcm);
         }
         catch
         {

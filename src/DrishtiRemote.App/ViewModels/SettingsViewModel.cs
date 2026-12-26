@@ -23,6 +23,7 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _enableRelay = true;
     private bool _enableDirectListener = true;
     private bool _enableLanDiscovery = true;
+    private bool _shareAudio;
     private double _quality = 72;
     private double _maxFps = 18;
     private double _scalePercent = 100;
@@ -172,6 +173,13 @@ public sealed class SettingsViewModel : ObservableObject
     {
         get => _enableLanDiscovery;
         set => SetProperty(ref _enableLanDiscovery, value);
+    }
+
+    /// <summary>Opt-in host setting: stream this PC's system audio output to controllers.</summary>
+    public bool ShareAudio
+    {
+        get => _shareAudio;
+        set => SetProperty(ref _shareAudio, value);
     }
 
     public double Quality
@@ -341,6 +349,7 @@ public sealed class SettingsViewModel : ObservableObject
         EnableRelay = s.EnableRelay;
         EnableDirectListener = s.EnableDirectListener;
         EnableLanDiscovery = s.EnableLanDiscovery;
+        ShareAudio = s.ShareAudio;
         Quality = s.DefaultJpegQuality;
         MaxFps = s.DefaultMaxFps;
         ScalePercent = Math.Round(s.DefaultScale * 100);
@@ -413,6 +422,7 @@ public sealed class SettingsViewModel : ObservableObject
         s.EnableRelay = EnableRelay;
         s.EnableDirectListener = EnableDirectListener;
         s.EnableLanDiscovery = EnableLanDiscovery;
+        s.ShareAudio = ShareAudio;
         s.RelayUrl = relayUrl;
         s.DirectPort = port;
         s.DefaultJpegQuality = Math.Clamp((int)Math.Round(Quality), 30, 95);

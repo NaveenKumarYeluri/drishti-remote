@@ -61,6 +61,14 @@ public sealed class SecureSession : IAsyncDisposable
         await SendPlaintextAsync(plaintext, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Sends one host-to-controller audio chunk (48 kHz, 16-bit stereo PCM).</summary>
+    public async Task SendAudioAsync(byte[] pcm, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(pcm);
+        var plaintext = SessionPacketCodec.EncodeAudio(pcm);
+        await SendPlaintextAsync(plaintext, cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task SendPlaintextAsync(byte[] plaintext, CancellationToken cancellationToken)
     {
         if (Volatile.Read(ref _closed) != 0)

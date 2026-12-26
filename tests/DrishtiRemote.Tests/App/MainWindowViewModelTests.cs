@@ -230,6 +230,15 @@ public class MainWindowViewModelTests
         Assert.Equal("Renamed Host", mvm.Settings.DisplayName);
         Assert.Equal(env.Host.CurrentCode, mvm.Home.SecurityCode);
         Assert.True(Volatile.Read(ref stateChanges) > changesBefore);
+
+        // Toggling system-audio sharing also restarts hosting (it is a host option).
+        var codeBeforeAudio = env.Host.CurrentCode;
+        env.Settings.ShareAudio = true;
+        await mvm.ApplySettingsAsync();
+        Assert.True(env.Store.Load().ShareAudio);
+        Assert.True(env.Host.IsRunning);
+        Assert.NotEqual(codeBeforeAudio, env.Host.CurrentCode);
+        await TestPorts.WaitUntilAsync(() => env.Host.Status.DirectListening, what: "direct listener restarted for audio");
     }
 
     [Fact]

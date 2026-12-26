@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Threading.Channels;
 using DrishtiRemote.Core.Platform;
 using DrishtiRemote.Core.Protocol;
 using DrishtiRemote.Core.Session;
@@ -21,10 +22,12 @@ internal sealed class HostSessionRunner
     private readonly IScreenCapture _capture;
     private readonly IInputSink _input;
     private readonly IClipboardAccess _clipboard;
+    private readonly IAudioCapture? _audioCapture;
     private readonly string _hostName;
     private readonly string _platform;
     private readonly string _version;
     private readonly bool _viewOnly;
+    private bool _audioSupported;
     private readonly string _receiveDirectory;
     private readonly Dictionary<Guid, IncomingFile> _incomingFiles = new();
     private readonly Dictionary<string, ClipboardFileBatch> _clipboardFileGroups = new();
@@ -60,12 +63,14 @@ internal sealed class HostSessionRunner
         IScreenCapture capture,
         IInputSink input,
         IClipboardAccess clipboard,
-        bool viewOnly = false)
+        bool viewOnly = false,
+        IAudioCapture? audioCapture = null)
     {
         _session = session;
         _capture = capture;
         _input = input;
         _clipboard = clipboard;
+        _audioCapture = audioCapture;
         _viewOnly = viewOnly;
         _hostName = string.IsNullOrWhiteSpace(options.DisplayName) ? Environment.MachineName : options.DisplayName.Trim();
         _platform = options.Platform;
@@ -98,6 +103,31 @@ internal sealed class HostSessionRunner
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(serviceToken);
         var ct = linked.Token;
 
+        Task? audioTask = null;
+        if (_audioCapture is not null)
+        {
+            var audioChannel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(32)
+            {
+                SingleReader = true,
+                SingleWriter = false,
+                FullMode = BoundedChannelFullMode.DropOldest,
+                AllowSynchronousContinuations = false,
+            });
+            try
+            {
+                _audioSupported = _audioCapture.TryStart(chunk => audioChannel.Writer.TryWrite(chunk));
+            }
+            catch
+            {
+                _audioSupported = false;
+            }
+
+            if (_audioSupported)
+            {
+                audioTask = Task.Run(() => AudioLoopAsync(audioChannel.Reader, ct), CancellationToken.None);
+            }
+        }
+
         var receiveTask = Task.Run(() => ReceiveLoopAsync(ct), CancellationToken.None);
         var videoTask = Task.Run(() => VideoLoopAsync(ct), CancellationToken.None);
         var clipboardTask = Task.Run(() => ClipboardLoopAsync(ct), CancellationToken.None);
@@ -113,14 +143,32 @@ internal sealed class HostSessionRunner
         }
 
         linked.Cancel();
+        try
+        {
+            _audioCapture?.Stop();
+        }
+        catch
+        {
+            // Best-effort capture stop.
+        }
+
         FailPendingOutgoingFile("The session ended.");
         try
         {
-            await Task.WhenAll(videoTask, clipboardTask).WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            await Task.WhenAll(videoTask, clipboardTask, audioTask ?? Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
         }
         catch
         {
             // Loops may end with cancellation or transport errors; both are expected here.
+        }
+
+        try
+        {
+            _audioCapture?.Dispose();
+        }
+        catch
+        {
+            // Best-effort capture disposal.
         }
 
         CleanupIncomingFiles();
@@ -828,9 +876,40 @@ internal sealed class HostSessionRunner
             ViewOnly = _viewOnly,
             SupportsClipboard = !_viewOnly,
             SupportsFileTransfer = !_viewOnly,
+            SupportsAudio = _audioSupported,
             Displays = _displays.ToList(),
         }, ct).ConfigureAwait(false);
         _infoSent.TrySetResult();
+    }
+
+    private async Task AudioLoopAsync(ChannelReader<byte[]> reader, CancellationToken ct)
+    {
+        try
+        {
+            await _infoSent.Task.WaitAsync(ct).ConfigureAwait(false);
+            while (!ct.IsCancellationRequested)
+            {
+                var chunk = await reader.ReadAsync(ct).ConfigureAwait(false);
+                if (!AudioRules.IsValidChunk(chunk))
+                {
+                    continue;
+                }
+
+                await _session.SendAudioAsync(chunk, ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Session is ending.
+        }
+        catch (ChannelClosedException)
+        {
+            // Session is ending.
+        }
+        catch
+        {
+            // Transport failures end the session through the receive loop.
+        }
     }
 
     private void SelectDisplay(int index)

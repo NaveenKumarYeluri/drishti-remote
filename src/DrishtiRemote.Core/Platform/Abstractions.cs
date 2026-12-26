@@ -57,3 +57,32 @@ public interface IClipboardAccess
     /// <summary>Places file paths on the clipboard as a file-drop list (replacing other clipboard contents).</summary>
     bool SetFiles(IReadOnlyList<string> paths) => false;
 }
+
+/// <summary>
+/// Host system-audio capture abstraction. Delivers 48 kHz, 16-bit stereo little-endian PCM
+/// chunks (typically <see cref="DrishtiRemote.Core.Protocol.AudioRules.ChunkBytes"/> bytes each).
+/// </summary>
+public interface IAudioCapture : IDisposable
+{
+    string? LastError { get; }
+
+    /// <summary>Starts capturing system audio and invoking <paramref name="onPcmChunk"/> with PCM chunks.</summary>
+    bool TryStart(Action<byte[]> onPcmChunk);
+
+    void Stop();
+}
+
+/// <summary>Controller audio playback abstraction for 48 kHz, 16-bit stereo little-endian PCM.</summary>
+public interface IAudioPlayback : IDisposable
+{
+    bool IsRunning { get; }
+
+    /// <summary>Playback volume from 0 (muted) to 100.</summary>
+    int Volume { get; set; }
+
+    bool Start();
+
+    void AddPcm(byte[] pcm, int offset, int count);
+
+    void Stop();
+}

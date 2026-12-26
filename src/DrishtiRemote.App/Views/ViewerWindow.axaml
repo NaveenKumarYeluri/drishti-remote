@@ -77,6 +77,14 @@
               <TextBlock Text="{Binding ChatButtonText}" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
+          <Button Classes="secondary" Command="{Binding ToggleAudioMuteCommand}"
+                  IsVisible="{Binding IsAudioSupported}"
+                  ToolTip.Tip="{Binding AudioButtonToolTip}">
+            <StackPanel Orientation="Horizontal" Spacing="7">
+              <TextBlock Text="&#xE767;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding AudioButtonText}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
           <Button Classes="secondary" Click="OnFullscreenClick" ToolTip.Tip="F11">
             <StackPanel Orientation="Horizontal" Spacing="7">
               <TextBlock Text="&#xE740;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />

@@ -10,6 +10,7 @@ public enum PacketKind : byte
     Clipboard = 3,
     FileChunk = 4,
     ClipboardImage = 5,
+    Audio = 6,
 }
 
 public sealed record DisplayInfo
@@ -166,6 +167,7 @@ public abstract record SessionPacket
     public sealed record Control(ControlMessage Message) : SessionPacket;
     public sealed record ClipboardText(string Text) : SessionPacket;
     public sealed record ClipboardImage(byte[] Png) : SessionPacket;
+    public sealed record Audio(byte[] Pcm) : SessionPacket;
     public sealed record FileChunk(FileChunkPacket Chunk) : SessionPacket;
 }
 
@@ -212,6 +214,20 @@ public static class SessionPacketCodec
         return output;
     }
 
+    public static byte[] EncodeAudio(byte[] pcm)
+    {
+        ArgumentNullException.ThrowIfNull(pcm);
+        if (!AudioRules.IsValidChunk(pcm))
+        {
+            throw new ArgumentException("Audio chunk is empty, oversized, or not aligned to 16-bit stereo frames.", nameof(pcm));
+        }
+
+        var output = new byte[1 + pcm.Length];
+        output[0] = (byte)PacketKind.Audio;
+        pcm.CopyTo(output.AsSpan(1));
+        return output;
+    }
+
     public static byte[] Encode(VideoFramePacket frame)
     {
         ArgumentNullException.ThrowIfNull(frame);
@@ -253,6 +269,14 @@ public static class SessionPacketCodec
             case PacketKind.ClipboardImage:
                 var png = payload.ToArray();
                 return ClipboardRules.IsValidImage(png) ? new SessionPacket.ClipboardImage(png) : null;
+
+            case PacketKind.Audio:
+                if (!AudioRules.IsValidChunk(payload))
+                {
+                    return null;
+                }
+
+                return new SessionPacket.Audio(payload.ToArray());
 
             case PacketKind.VideoFrame:
                 return VideoFramePacket.TryDecode(payload, out var frame) && frame is not null

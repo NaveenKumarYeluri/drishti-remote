@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Reflection;
 using DrishtiRemote.App.Services;
 using DrishtiRemote.App.ViewModels;
+using DrishtiRemote.Core.Platform;
 using DrishtiRemote.Core.Protocol;
 using DrishtiRemote.Core.Services;
 using DrishtiRemote.Core.Storage;
@@ -35,13 +36,16 @@ public class ViewerViewModelTests
         string? receiveDirectory = null,
         FakeClipboard? clipboard = null,
         FakeScreenCapture? capture = null,
-        FakeInputSink? input = null)
+        FakeInputSink? input = null,
+        bool shareAudio = false,
+        Func<IAudioCapture?>? audioFactory = null)
     {
         return await ViewModelTestHarness.StartHostAsync(
-            ViewModelTestHarness.DirectHostOptions(port, receiveDirectory),
+            ViewModelTestHarness.DirectHostOptions(port, receiveDirectory, shareAudio: shareAudio),
             clipboard ?? new FakeClipboard { Text = "host-initial" },
             capture,
-            input);
+            input,
+            audioFactory: audioFactory);
     }
 
     private static ViewerViewModel CreateAttached(
@@ -49,7 +53,8 @@ public class ViewerViewModelTests
         Action<SessionHistoryEntry>? recordHistory = null,
         FakeClipboard? clipboard = null,
         AppSettings? settings = null,
-        string? recordingsDirectory = null)
+        string? recordingsDirectory = null,
+        FakeAudioPlayback? audioPlayback = null)
     {
         Assert.NotNull(controller.Info);
         return new ViewerViewModel(
@@ -58,7 +63,8 @@ public class ViewerViewModelTests
             settings ?? NewSettings(),
             recordHistory ?? (_ => { }),
             clipboard ?? new FakeClipboard(),
-            recordingsDirectory);
+            recordingsDirectory,
+            audioPlayback);
     }
 
     [Fact]
@@ -1635,6 +1641,209 @@ public class ViewerViewModelTests
         {
             TryDelete(root);
         }
+    }
+
+    [Fact]
+    public async Task Audio_SupportedHost_StartsPlaybackAndMuteToggles()
+    {
+        TestUiDispatcher.WaitReady();
+        var port = TestPorts.GetFreeTcpPort();
+        var hostAudio = new FakeAudioCapture();
+        await using var host = await StartHostAsync(port, shareAudio: true, audioFactory: () => hostAudio);
+        await using var controller = await ConnectDirectAsync(host, port, "Audio Viewer");
+        var playback = new FakeAudioPlayback();
+        await using var viewer = CreateAttached(controller, clipboard: new FakeClipboard(), audioPlayback: playback);
+
+        Assert.True(viewer.IsAudioSupported);
+        Assert.Equal("Mute", viewer.AudioButtonText);
+        Assert.Equal("Mute the remote PC's system audio", viewer.AudioButtonToolTip);
+        Assert.True(viewer.ToggleAudioMuteCommand.CanExecute(null));
+        await WaitUntilAsync(() => hostAudio.IsStarted, what: "host audio capture started");
+
+        var first = FakeAudioCapture.NewChunk(0x11);
+        hostAudio.Emit(first);
+        await WaitUntilAsync(() => playback.AddCalls == 1, what: "first audio chunk played");
+        Assert.True(playback.IsRunning);
+        Assert.Equal(1, playback.StartCalls);
+        Assert.Equal(AudioRules.DefaultVolume, playback.Volume);
+        Assert.Equal(first, playback.Chunks.Last());
+
+        viewer.ToggleAudioMuteCommand.Execute(null);
+        Assert.True(viewer.IsAudioMuted);
+        Assert.Equal("Unmute", viewer.AudioButtonText);
+        Assert.Equal("Unmute the remote PC's system audio", viewer.AudioButtonToolTip);
+        Assert.Equal(AudioRules.MinVolume, playback.Volume);
+
+        hostAudio.Emit(FakeAudioCapture.NewChunk(0x22));
+        await Task.Delay(150);
+        Assert.Equal(1, playback.AddCalls);
+
+        viewer.ToggleAudioMuteCommand.Execute(null);
+        Assert.False(viewer.IsAudioMuted);
+        Assert.Equal("Mute", viewer.AudioButtonText);
+        Assert.Equal(AudioRules.DefaultVolume, playback.Volume);
+
+        hostAudio.Emit(FakeAudioCapture.NewChunk(0x33));
+        await WaitUntilAsync(() => playback.AddCalls == 2, what: "audio resumes after unmute");
+        Assert.Equal(0x33, playback.Chunks.Last()[0]);
+
+        await viewer.DisposeAsync();
+        Assert.Equal(1, playback.DisposeCalls);
+        Assert.False(playback.IsRunning);
+    }
+
+    [Fact]
+    public async Task Audio_UnsupportedHost_HidesControlsAndIgnoresChunks()
+    {
+        TestUiDispatcher.WaitReady();
+        var playback = new FakeAudioPlayback();
+        var info = new ControllerSessionInfo
+        {
+            HostName = "Old PC",
+            SupportsAudio = false,
+            Displays = [new DisplayInfo { Index = 0, Name = "DISPLAY1", Width = 800, Height = 600, Primary = true }],
+        };
+        await using var viewer = new ViewerViewModel(
+            new ControllerService(),
+            info,
+            NewSettings(),
+            _ => { },
+            new FakeClipboard(),
+            null,
+            playback);
+
+        Assert.False(viewer.IsAudioSupported);
+        Assert.False(viewer.ToggleAudioMuteCommand.CanExecute(null));
+
+        InvokeOnAudio(viewer, FakeAudioCapture.NewChunk());
+        Assert.Equal(0, playback.StartCalls);
+        Assert.Equal(0, playback.AddCalls);
+        Assert.False(viewer.IsAudioMuted);
+    }
+
+    [Fact]
+    public async Task Audio_InvalidChunksAreIgnored()
+    {
+        TestUiDispatcher.WaitReady();
+        var playback = new FakeAudioPlayback();
+        var info = new ControllerSessionInfo
+        {
+            HostName = "Audio PC",
+            SupportsAudio = true,
+            Displays = [new DisplayInfo { Index = 0, Name = "DISPLAY1", Width = 800, Height = 600, Primary = true }],
+        };
+        await using var viewer = new ViewerViewModel(
+            new ControllerService(),
+            info,
+            NewSettings(),
+            _ => { },
+            new FakeClipboard(),
+            null,
+            playback);
+
+        Assert.True(viewer.IsAudioSupported);
+        Assert.True(viewer.ToggleAudioMuteCommand.CanExecute(null));
+        InvokeOnAudio(viewer, []);
+        InvokeOnAudio(viewer, new byte[3]);
+        InvokeOnAudio(viewer, new byte[AudioRules.MaxChunkBytes + 4]);
+        Assert.Equal(0, playback.StartCalls);
+        Assert.Equal(0, playback.AddCalls);
+
+        InvokeOnAudio(viewer, FakeAudioCapture.NewChunk(0x44));
+        await WaitUntilAsync(() => playback.AddCalls == 1, what: "valid audio chunk played after invalid ones");
+    }
+
+    [Fact]
+    public async Task Audio_PlaybackUnavailable_ShowsNoticeOnce()
+    {
+        TestUiDispatcher.WaitReady();
+        var playback = new FakeAudioPlayback { StartSucceeds = false };
+        var info = new ControllerSessionInfo
+        {
+            HostName = "Audio PC",
+            SupportsAudio = true,
+            Displays = [new DisplayInfo { Index = 0, Name = "DISPLAY1", Width = 800, Height = 600, Primary = true }],
+        };
+        await using var viewer = new ViewerViewModel(
+            new ControllerService(),
+            info,
+            NewSettings(),
+            _ => { },
+            new FakeClipboard(),
+            null,
+            playback);
+
+        InvokeOnAudio(viewer, FakeAudioCapture.NewChunk());
+        await WaitUntilAsync(
+            () => viewer.NoticeText == "Audio playback is unavailable on this PC.",
+            what: "audio unavailable notice");
+        Assert.Equal(1, playback.StartCalls);
+        Assert.False(playback.IsRunning);
+
+        InvokeOnAudio(viewer, FakeAudioCapture.NewChunk());
+        await Task.Delay(100);
+        Assert.Equal(1, playback.StartCalls);
+        Assert.Equal(0, playback.AddCalls);
+    }
+
+    [Fact]
+    public async Task Audio_AllowedInViewOnlySessions()
+    {
+        TestUiDispatcher.WaitReady();
+        var playback = new FakeAudioPlayback();
+        var info = new ControllerSessionInfo
+        {
+            HostName = "ViewOnly Audio PC",
+            ViewOnly = true,
+            SupportsClipboard = false,
+            SupportsFileTransfer = false,
+            SupportsAudio = true,
+            Displays = [new DisplayInfo { Index = 0, Name = "DISPLAY1", Width = 800, Height = 600, Primary = true }],
+        };
+        await using var viewer = new ViewerViewModel(
+            new ControllerService(),
+            info,
+            NewSettings(),
+            _ => { },
+            new FakeClipboard(),
+            null,
+            playback);
+
+        Assert.True(viewer.IsViewOnly);
+        Assert.True(viewer.IsAudioSupported);
+        Assert.True(viewer.ToggleAudioMuteCommand.CanExecute(null));
+
+        InvokeOnAudio(viewer, FakeAudioCapture.NewChunk(0x77));
+        await WaitUntilAsync(() => playback.AddCalls == 1, what: "view-only audio chunk played");
+    }
+
+    [Fact]
+    public async Task Audio_StopsPlaybackWhenSessionCloses()
+    {
+        TestUiDispatcher.WaitReady();
+        var port = TestPorts.GetFreeTcpPort();
+        var hostAudio = new FakeAudioCapture();
+        await using var host = await StartHostAsync(port, shareAudio: true, audioFactory: () => hostAudio);
+        await using var controller = await ConnectDirectAsync(host, port, "Closed Audio Viewer");
+        var playback = new FakeAudioPlayback();
+        await using var viewer = CreateAttached(controller, clipboard: new FakeClipboard(), audioPlayback: playback);
+
+        await WaitUntilAsync(() => hostAudio.IsStarted, what: "host audio capture started");
+        hostAudio.Emit(FakeAudioCapture.NewChunk(0x5A));
+        await WaitUntilAsync(() => playback.AddCalls == 1, what: "audio chunk played");
+        Assert.True(playback.IsRunning);
+
+        await controller.DisconnectAsync();
+        await WaitUntilAsync(() => viewer.ShowOverlay, what: "viewer overlay after disconnect");
+        await WaitUntilAsync(() => playback.StopCalls >= 1, what: "audio playback stopped on close");
+        Assert.False(playback.IsRunning);
+    }
+
+    private static void InvokeOnAudio(ViewerViewModel viewer, byte[] pcm)
+    {
+        var method = typeof(ViewerViewModel).GetMethod("OnAudio", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(method);
+        method!.Invoke(viewer, [pcm]);
     }
 
     private static void InvokeFinish(ControllerService controller, string reason)

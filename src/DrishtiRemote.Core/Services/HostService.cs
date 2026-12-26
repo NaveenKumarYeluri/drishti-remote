@@ -23,6 +23,7 @@ public sealed class HostService : IAsyncDisposable
     private readonly IScreenCapture _capture;
     private readonly IInputSink _input;
     private readonly IClipboardAccess _clipboard;
+    private readonly Func<IAudioCapture?>? _audioCaptureFactory;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly object _gate = new();
     private readonly ConcurrentDictionary<Guid, ActiveHostSession> _sessions = new();
@@ -54,11 +55,16 @@ public sealed class HostService : IAsyncDisposable
     private DiscoveredDevice[] _lanDevices = [];
     private bool _lanActive;
 
-    public HostService(IScreenCapture capture, IInputSink input, IClipboardAccess clipboard)
+    public HostService(
+        IScreenCapture capture,
+        IInputSink input,
+        IClipboardAccess clipboard,
+        Func<IAudioCapture?>? audioCaptureFactory = null)
     {
         _capture = capture ?? throw new ArgumentNullException(nameof(capture));
         _input = input ?? throw new ArgumentNullException(nameof(input));
         _clipboard = clipboard ?? throw new ArgumentNullException(nameof(clipboard));
+        _audioCaptureFactory = audioCaptureFactory;
     }
 
     /// <summary>Raised (on a background thread) whenever status, sessions, code, or LAN devices change.</summary>
@@ -977,7 +983,20 @@ public sealed class HostService : IAsyncDisposable
         var started = DateTimeOffset.UtcNow;
         try
         {
-            var runner = new HostSessionRunner(session, options, _capture, _input, _clipboard, result.ViewOnly);
+            IAudioCapture? audioCapture = null;
+            if (options.ShareAudio && _audioCaptureFactory is not null)
+            {
+                try
+                {
+                    audioCapture = _audioCaptureFactory();
+                }
+                catch
+                {
+                    audioCapture = null;
+                }
+            }
+
+            var runner = new HostSessionRunner(session, options, _capture, _input, _clipboard, result.ViewOnly, audioCapture);
             runner.ChatMessageReceived += text => AddChatMessage(id, new HostChatMessage(true, text, DateTimeOffset.UtcNow));
             _runners[id] = runner;
             _sessions[id] = info;

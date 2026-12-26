@@ -505,6 +505,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                left.EnableRelay == right.EnableRelay &&
                left.EnableDirectListener == right.EnableDirectListener &&
                left.EnableLanDiscovery == right.EnableLanDiscovery &&
+               left.ShareAudio == right.ShareAudio &&
                left.DirectPort == right.DirectPort &&
                left.DefaultJpegQuality == right.DefaultJpegQuality &&
                left.DefaultMaxFps == right.DefaultMaxFps &&
