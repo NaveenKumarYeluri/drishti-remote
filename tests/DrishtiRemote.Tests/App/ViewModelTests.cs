@@ -149,6 +149,7 @@ public class SettingsViewModelTests
         vm.ScalePercent = 1;
         vm.SelectedTheme = "Unknown";
         vm.EnableLanDiscovery = false;
+        vm.EnableP2P = false;
         vm.ShareAudio = true;
 
         await RunAsync(vm.SaveCommand);
@@ -166,6 +167,7 @@ public class SettingsViewModelTests
         Assert.Equal(0.25, settings.DefaultScale);
         Assert.Equal("Dark", settings.Theme);
         Assert.False(settings.EnableLanDiscovery);
+        Assert.False(settings.EnableP2P);
         Assert.True(settings.ShareAudio);
         Assert.Equal("95", vm.QualityLabel);
         Assert.Equal("5 fps", vm.MaxFpsLabel);
@@ -183,6 +185,18 @@ public class SettingsViewModelTests
         vm.LoadFromSettings();
 
         Assert.True(vm.ShareAudio);
+    }
+
+    [Fact]
+    public void LoadFromSettings_ReflectsEnableP2P()
+    {
+        var (vm, settings, _, _) = Create();
+        Assert.True(vm.EnableP2P);
+
+        settings.EnableP2P = false;
+        vm.LoadFromSettings();
+
+        Assert.False(vm.EnableP2P);
     }
 
     [Fact]
@@ -688,6 +702,18 @@ public class SessionsViewModelTests
         Assert.Equal(
             DateTime.SpecifyKind(entry.TimestampUtc, DateTimeKind.Utc).ToLocalTime().ToString("MMM d, HH:mm"),
             row.WhenText);
+    }
+
+    [Fact]
+    public void Refresh_MapsDirectP2PMode()
+    {
+        var vm = new SessionsViewModel(() => { });
+        var entry = Entry();
+        entry.Mode = "p2p";
+
+        vm.Refresh([entry]);
+
+        Assert.Equal("Direct P2P", Assert.Single(vm.Items).ModeLabel);
     }
 
     [Fact]

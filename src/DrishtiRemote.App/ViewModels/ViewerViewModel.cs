@@ -6,6 +6,7 @@ using DrishtiRemote.Core.Platform;
 using DrishtiRemote.Core.Protocol;
 using DrishtiRemote.Core.Services;
 using DrishtiRemote.Core.Storage;
+using DrishtiRemote.Core.Transport;
 using DrishtiRemote.Platform.Windows;
 
 namespace DrishtiRemote.App.ViewModels;
@@ -132,7 +133,9 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         _audioPlayback = audioPlayback ?? new WindowsAudioPlayback();
 
         HostName = info.HostName;
-        TransportLabel = info.Mode == ConnectionMode.Direct ? "Direct connection" : "Relay connection";
+        TransportLabel = info.TransportKind == TransportKind.DirectUdp
+            ? "Direct P2P connection"
+            : info.Mode == ConnectionMode.Direct ? "Direct connection" : "Relay connection";
         AuthLabel = info.AuthMode == ControlTypes.AuthPassword ? "Unattended password" : "One-time code";
 
         for (var i = 0; i < info.Displays.Count; i++)
@@ -1656,7 +1659,9 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         {
             Direction = "outgoing",
             PeerName = _info.HostName,
-            Mode = _info.Mode == ConnectionMode.Direct ? "direct" : "relay",
+            Mode = _info.TransportKind == TransportKind.DirectUdp
+                ? "p2p"
+                : _info.Mode == ConnectionMode.Direct ? "direct" : "relay",
             AuthMode = _info.AuthMode,
             Outcome = outcome,
             DurationSeconds = duration,

@@ -29,9 +29,12 @@ public partial class ConsentDialog : Window
         AuthText.Text = prompt.AuthMode == ControlTypes.AuthPassword
             ? "Unattended password"
             : "One-time security code";
-        TransportText.Text = prompt.TransportKind == TransportKind.Relay
-            ? "Relay (internet)"
-            : "Direct (local network)";
+        TransportText.Text = prompt.TransportKind switch
+        {
+            TransportKind.Relay => "Relay (internet)",
+            TransportKind.DirectUdp => "Direct P2P (hole-punched)",
+            _ => "Direct (local network)",
+        };
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         _timer.Tick += (_, _) => UpdateCountdown();

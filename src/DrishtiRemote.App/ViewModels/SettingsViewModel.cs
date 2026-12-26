@@ -23,6 +23,7 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _enableRelay = true;
     private bool _enableDirectListener = true;
     private bool _enableLanDiscovery = true;
+    private bool _enableP2P = true;
     private bool _shareAudio;
     private double _quality = 72;
     private double _maxFps = 18;
@@ -173,6 +174,13 @@ public sealed class SettingsViewModel : ObservableObject
     {
         get => _enableLanDiscovery;
         set => SetProperty(ref _enableLanDiscovery, value);
+    }
+
+    /// <summary>Try direct UDP hole punching through the relay server before falling back to relay.</summary>
+    public bool EnableP2P
+    {
+        get => _enableP2P;
+        set => SetProperty(ref _enableP2P, value);
     }
 
     /// <summary>Opt-in host setting: stream this PC's system audio output to controllers.</summary>
@@ -349,6 +357,7 @@ public sealed class SettingsViewModel : ObservableObject
         EnableRelay = s.EnableRelay;
         EnableDirectListener = s.EnableDirectListener;
         EnableLanDiscovery = s.EnableLanDiscovery;
+        EnableP2P = s.EnableP2P;
         ShareAudio = s.ShareAudio;
         Quality = s.DefaultJpegQuality;
         MaxFps = s.DefaultMaxFps;
@@ -422,6 +431,7 @@ public sealed class SettingsViewModel : ObservableObject
         s.EnableRelay = EnableRelay;
         s.EnableDirectListener = EnableDirectListener;
         s.EnableLanDiscovery = EnableLanDiscovery;
+        s.EnableP2P = EnableP2P;
         s.ShareAudio = ShareAudio;
         s.RelayUrl = relayUrl;
         s.DirectPort = port;

@@ -63,7 +63,12 @@ public sealed class SessionsViewModel : ObservableObject
     private static SessionHistoryRow CreateRow(SessionHistoryEntry entry)
     {
         var incoming = string.Equals(entry.Direction, "incoming", StringComparison.OrdinalIgnoreCase);
-        var modeLabel = string.Equals(entry.Mode, "direct", StringComparison.OrdinalIgnoreCase) ? "Direct" : "Relay";
+        var modeLabel = entry.Mode switch
+        {
+            var m when string.Equals(m, "direct", StringComparison.OrdinalIgnoreCase) => "Direct",
+            var m when string.Equals(m, "p2p", StringComparison.OrdinalIgnoreCase) => "Direct P2P",
+            _ => "Relay",
+        };
         var authLabel = string.Equals(entry.AuthMode, "password", StringComparison.OrdinalIgnoreCase) ? "Password" : "One-time code";
 
         var (outcomeLabel, success, failure) = entry.Outcome switch

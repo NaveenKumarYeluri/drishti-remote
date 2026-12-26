@@ -27,6 +27,10 @@ public sealed record HostOptions
     public bool EnableDirectListener { get; init; } = true;
     public bool EnableLanDiscovery { get; init; } = true;
 
+    /// <summary>Try direct UDP hole punching when the relay server advertises P2P support; falls back to relay.</summary>
+    public bool EnableP2P { get; init; } = true;
+    public TimeSpan P2PTimeout { get; init; } = TimeSpan.FromSeconds(3);
+
     /// <summary>Whether the host shares its system audio output (opt-in; off by default).</summary>
     public bool ShareAudio { get; init; }
     public int DirectPort { get; init; } = AppSettings.DefaultDirectPort;
@@ -59,6 +63,7 @@ public sealed record HostOptions
             EnableRelay = settings.EnableRelay,
             EnableDirectListener = settings.EnableDirectListener,
             EnableLanDiscovery = settings.EnableLanDiscovery,
+            EnableP2P = settings.EnableP2P,
             ShareAudio = settings.ShareAudio,
             DirectPort = settings.DirectPort,
             UnattendedVerifier = settings.UnattendedEnabled ? settings.GetUnattendedVerifier() : null,
@@ -80,7 +85,12 @@ public sealed record ActiveHostSession(
 {
     public bool IsUnattended => AuthMode == ControlTypes.AuthPassword;
 
-    public string TransportLabel => TransportKind == TransportKind.Relay ? "Relay" : "Direct";
+    public string TransportLabel => TransportKind switch
+    {
+        TransportKind.Relay => "Relay",
+        TransportKind.DirectUdp => "Direct P2P",
+        _ => "Direct",
+    };
 
     public string AuthLabel => IsUnattended ? "Unattended password" : "One-time code";
 

@@ -7,6 +7,7 @@ using DrishtiRemote.Core.Platform;
 using DrishtiRemote.Core.Protocol;
 using DrishtiRemote.Core.Services;
 using DrishtiRemote.Core.Storage;
+using DrishtiRemote.Core.Transport;
 using DrishtiRemote.Tests.Services;
 using static DrishtiRemote.Tests.App.ViewModelTestHarness;
 
@@ -1641,6 +1642,37 @@ public class ViewerViewModelTests
         {
             TryDelete(root);
         }
+    }
+
+    [Fact]
+    public async Task P2PTransport_ShowsDirectP2PLabelAndHistoryMode()
+    {
+        TestUiDispatcher.WaitReady();
+        var history = new List<SessionHistoryEntry>();
+        var info = new ControllerSessionInfo
+        {
+            HostName = "Hole Punch PC",
+            Mode = ConnectionMode.Relay,
+            TransportKind = TransportKind.DirectUdp,
+            AuthMode = ControlTypes.AuthCode,
+            Displays = [new DisplayInfo { Index = 0, Name = "DISPLAY1", Width = 800, Height = 600, Primary = true }],
+        };
+        var viewer = new ViewerViewModel(
+            new ControllerService(),
+            info,
+            NewSettings(),
+            entry => history.Add(entry),
+            new FakeClipboard(),
+            null,
+            new FakeAudioPlayback());
+
+        Assert.Equal("Direct P2P connection", viewer.TransportLabel);
+        Assert.Contains("Direct P2P connection", viewer.HeaderSubtitle);
+        Assert.Equal($"Drishti Remote {EmDash} Hole Punch PC", viewer.WindowTitle);
+
+        await viewer.DisposeAsync();
+        var entry = Assert.Single(history);
+        Assert.Equal("p2p", entry.Mode);
     }
 
     [Fact]

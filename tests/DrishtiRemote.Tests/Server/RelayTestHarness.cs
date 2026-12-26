@@ -33,6 +33,8 @@ public sealed class RelayServerFixture : IAsyncLifetime
 
     public int UdpPort => _reflector?.Port ?? 0;
 
+    public RelayHub Hub => _app?.Services.GetRequiredService<RelayHub>() ?? throw new InvalidOperationException("Server fixture is not running.");
+
     public string WsUrl(string path) => HttpUrl.Replace("http://", "ws://", StringComparison.Ordinal).TrimEnd('/') + path;
 
     public async ValueTask InitializeAsync()

@@ -731,7 +731,7 @@ public sealed class HostService : IAsyncDisposable
         {
             SetRelayState(RelayConnectionState.Connecting, attempt == 0 ? "Connecting to relay…" : "Reconnecting to relay…");
 
-            var client = new RelayClient(relayUrl, RelayClientRole.Host, options.DeviceId, options.DisplayName, options.Platform, options.Version);
+            var client = new RelayClient(relayUrl, RelayClientRole.Host, options.DeviceId, options.DisplayName, options.Platform, options.Version, supportsP2P: options.EnableP2P);
             var closed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             client.ConnectionClosed += reason => closed.TrySetResult(reason);
             client.SessionOpened += transport => _ = Task.Run(() => HandleIncomingAsync(transport, ct), CancellationToken.None);
@@ -919,6 +919,28 @@ public sealed class HostService : IAsyncDisposable
                 return;
             }
 
+            if (transport is RelaySessionTransport relayTransport &&
+                options.EnableP2P &&
+                relayTransport.SupportsP2P &&
+                relayTransport.UdpReflectorPort is int udpPort &&
+                udpPort > 0 &&
+                Uri.TryCreate(options.RelayUrl, UriKind.Absolute, out var relayUri))
+            {
+                var negotiation = await P2PNegotiator.TryUpgradeAsync(
+                    relayTransport,
+                    isHost: true,
+                    relayUri,
+                    udpPort,
+                    options.P2PTimeout,
+                    serviceToken).ConfigureAwait(false);
+                if (negotiation.Upgraded)
+                {
+                    await relayTransport.DisposeAsync().ConfigureAwait(false);
+                }
+
+                transport = negotiation.Transport;
+            }
+
             var authOptions = new HostAuthOptions
             {
                 AllowAttended = options.AllowAttended,
@@ -1075,7 +1097,12 @@ public sealed class HostService : IAsyncDisposable
         {
             Direction = direction,
             PeerName = string.IsNullOrWhiteSpace(peerName) ? "Unknown device" : peerName,
-            Mode = kind == TransportKind.Relay ? "relay" : "direct",
+            Mode = kind switch
+            {
+                TransportKind.Relay => "relay",
+                TransportKind.DirectUdp => "p2p",
+                _ => "direct",
+            },
             AuthMode = authMode,
             Outcome = outcome,
             DurationSeconds = durationSeconds,

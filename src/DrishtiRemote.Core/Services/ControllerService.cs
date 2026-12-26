@@ -40,6 +40,10 @@ public sealed class ControllerConnectRequest
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(12);
     public TimeSpan ApprovalTimeout { get; init; } = TimeSpan.FromSeconds(70);
 
+    /// <summary>Attempt direct UDP hole punching when the relay signals both peers and the server support it.</summary>
+    public bool EnableP2P { get; init; } = true;
+    public TimeSpan P2PTimeout { get; init; } = TimeSpan.FromSeconds(3);
+
     /// <summary>Folder where files sent by the host are saved. Defaults to Downloads\DrishtiRemote; tests override it.</summary>
     public string? ReceivedFilesDirectory { get; init; }
 }
@@ -189,6 +193,7 @@ public sealed class ControllerService : IAsyncDisposable
             ? FileTransferRules.GetDefaultReceiveDirectory()
             : request.ReceivedFilesDirectory!;
         ITransport? transport = null;
+        var connected = false;
 
         try
         {
@@ -237,7 +242,27 @@ public sealed class ControllerService : IAsyncDisposable
                 try
                 {
                     await relay.ConnectAsync(connectCts.Token).ConfigureAwait(false);
-                    transport = await relay.OpenSessionAsync(target, controllerName, connectCts.Token).ConfigureAwait(false);
+                    var relayTransport = await relay.OpenSessionAsync(target, controllerName, connectCts.Token, supportsP2P: request.EnableP2P).ConfigureAwait(false);
+                    transport = relayTransport;
+                    if (request.EnableP2P &&
+                        relayTransport.SupportsP2P &&
+                        relayTransport.UdpReflectorPort is int udpPort &&
+                        udpPort > 0)
+                    {
+                        var negotiation = await P2PNegotiator.TryUpgradeAsync(
+                            relayTransport,
+                            isHost: false,
+                            relayUrl,
+                            udpPort,
+                            request.P2PTimeout,
+                            cancellationToken).ConfigureAwait(false);
+                        if (negotiation.Upgraded)
+                        {
+                            await relayTransport.DisposeAsync().ConfigureAwait(false);
+                        }
+
+                        transport = negotiation.Transport;
+                    }
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
@@ -371,6 +396,7 @@ public sealed class ControllerService : IAsyncDisposable
             }
 
             _pump = Task.Run(() => PumpAsync(session, _cts.Token), CancellationToken.None);
+            connected = true;
             return ControllerConnectResult.Ok(Info);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -382,6 +408,20 @@ public sealed class ControllerService : IAsyncDisposable
         {
             await CleanupAsync().ConfigureAwait(false);
             return ControllerConnectResult.Fail(ControllerErrors.ConnectFailed, ex.Message);
+        }
+        finally
+        {
+            if (!connected && transport is not null)
+            {
+                try
+                {
+                    await transport.DisposeAsync().ConfigureAwait(false);
+                }
+                catch
+                {
+                    // ignored
+                }
+            }
         }
     }
 

@@ -239,6 +239,15 @@ public class MainWindowViewModelTests
         Assert.True(env.Host.IsRunning);
         Assert.NotEqual(codeBeforeAudio, env.Host.CurrentCode);
         await TestPorts.WaitUntilAsync(() => env.Host.Status.DirectListening, what: "direct listener restarted for audio");
+
+        // Toggling direct P2P hole punching likewise restarts hosting.
+        var codeBeforeP2P = env.Host.CurrentCode;
+        env.Settings.EnableP2P = false;
+        await mvm.ApplySettingsAsync();
+        Assert.False(env.Store.Load().EnableP2P);
+        Assert.True(env.Host.IsRunning);
+        Assert.NotEqual(codeBeforeP2P, env.Host.CurrentCode);
+        await TestPorts.WaitUntilAsync(() => env.Host.Status.DirectListening, what: "direct listener restarted for P2P");
     }
 
     [Fact]

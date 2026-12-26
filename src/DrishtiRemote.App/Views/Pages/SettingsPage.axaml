@@ -98,6 +98,14 @@
 
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
             <StackPanel Spacing="2">
+              <TextBlock Text="Direct peer-to-peer (UDP hole punching)" FontWeight="SemiBold" />
+              <TextBlock Text="When the relay server supports it, try a direct encrypted UDP path and fall back to the relay if hole punching fails." Classes="caption" TextWrapping="Wrap" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnableP2P, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
+          </Grid>
+
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <StackPanel Spacing="2">
               <TextBlock Text="Share system audio" FontWeight="SemiBold" />
               <TextBlock Text="Stream this PC's speaker output to connected controllers (encrypted end-to-end; off by default; never recorded to disk)." Classes="caption" TextWrapping="Wrap" />
             </StackPanel>

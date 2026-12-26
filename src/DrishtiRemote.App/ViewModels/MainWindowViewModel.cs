@@ -319,7 +319,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     {
         AppLog.Info(
             "Connect",
-            $"Outgoing session established with {info.HostName} via {(info.Mode == ConnectionMode.Direct ? "direct" : "relay")} using {(info.AuthMode == ControlTypes.AuthPassword ? "unattended password" : "one-time code")}.");
+            $"Outgoing session established with {info.HostName} via {(info.TransportKind == TransportKind.DirectUdp ? "direct P2P" : info.Mode == ConnectionMode.Direct ? "direct" : "relay")} using {(info.AuthMode == ControlTypes.AuthPassword ? "unattended password" : "one-time code")}.");
         var viewer = new ViewerViewModel(controller, info, _settings, RecordHistory);
         var handler = ViewerRequested;
         if (handler is null)
@@ -378,7 +378,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     {
         AppLog.Info(
             "Consent",
-            $"Connection request from {prompt.ControllerName} via {(prompt.TransportKind == TransportKind.Relay ? "relay" : "direct")} using {(prompt.AuthMode == ControlTypes.AuthPassword ? "unattended password" : "one-time code")}{(prompt.ViewOnly ? " (view only)" : string.Empty)}.");
+            $"Connection request from {prompt.ControllerName} via {(prompt.TransportKind switch { TransportKind.Relay => "relay", TransportKind.DirectUdp => "direct P2P", _ => "direct" })} using {(prompt.AuthMode == ControlTypes.AuthPassword ? "unattended password" : "one-time code")}{(prompt.ViewOnly ? " (view only)" : string.Empty)}.");
         _ = prompt.Decision.ContinueWith(
             task => AppLog.Info(
                 "Consent",
@@ -505,6 +505,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                left.EnableRelay == right.EnableRelay &&
                left.EnableDirectListener == right.EnableDirectListener &&
                left.EnableLanDiscovery == right.EnableLanDiscovery &&
+               left.EnableP2P == right.EnableP2P &&
                left.ShareAudio == right.ShareAudio &&
                left.DirectPort == right.DirectPort &&
                left.DefaultJpegQuality == right.DefaultJpegQuality &&
