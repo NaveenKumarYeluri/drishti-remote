@@ -6,4 +6,8 @@
     <AssemblyName>DrishtiRemote.Core</AssemblyName>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="DrishtiRemote.Tests" />
+  </ItemGroup>
+
 </Project>

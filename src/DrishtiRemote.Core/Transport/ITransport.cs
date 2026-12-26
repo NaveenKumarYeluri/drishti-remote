@@ -4,6 +4,7 @@ public enum TransportKind
 {
     DirectTcp,
     Relay,
+    DirectUdp,
 }
 
 public abstract record TransportFrame
