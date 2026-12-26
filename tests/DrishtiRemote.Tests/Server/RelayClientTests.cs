@@ -9,14 +9,19 @@ public class RelayClientTests : IClassFixture<RelayServerFixture>
 {
     private readonly RelayServerFixture _fixture;
 
+    private readonly Uri _hostUrl;
+    private readonly Uri _controlUrl;
+
     public RelayClientTests(RelayServerFixture fixture)
     {
         _fixture = fixture;
+        _hostUrl = new(_fixture.WsUrl("/ws/host"));
+        _controlUrl = new(_fixture.WsUrl("/ws/control"));
     }
 
-    private Uri HostUrl => new(_fixture.WsUrl("/ws/host"));
+    private Uri HostUrl => _hostUrl;
 
-    private Uri ControlUrl => new(_fixture.WsUrl("/ws/control"));
+    private Uri ControlUrl => _controlUrl;
 
     private static string NewDeviceId() => Random.Shared.Next(100000000, 999999999).ToString();
 
