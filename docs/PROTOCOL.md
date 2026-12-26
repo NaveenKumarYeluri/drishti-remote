@@ -40,7 +40,7 @@ JSON text messages use the `SignalMessage` envelope (`type` plus optional fields
 { "type": "register", "deviceId": "123456789", "name": "Office PC", "platform": "windows", "version": "0.1.0" }
 ```
 
-2. Server replies `registered` (with `deviceId`, `serverName`, `protocolVersion`) or `register_failed` with a code (`id_taken`, `invalid_request`, `message_too_large`, …).
+2. Server replies `registered` (with `deviceId`, `serverName`, `protocolVersion`, optional `udpPort`) or `register_failed` with a code (`id_taken`, `invalid_request`, `message_too_large`, …). The host may set `"supportsP2P": true` (present only when enabled) to advertise UDP hole-punching capability.
 3. Host keeps the socket open, receives `incoming` offers, `relay` text messages, `peer_left` notifications, and `error` messages.
 
 ### Controller connect
@@ -52,9 +52,11 @@ JSON text messages use the `SignalMessage` envelope (`type` plus optional fields
 ```
 
 2. Server replies either:
-   - `session_created` with `requestId`, `sessionId` (32 hex chars), `hostName`; or
+   - `session_created` with `requestId`, `sessionId` (32 hex chars), `hostName`, and optionally `p2p`/`udpPort`; or
    - `connect_failed` with `requestId`, `code`, `message`. Codes include `offline`, `host_busy`, `host_unreachable`, `rate_limited`, `server_busy`, `invalid_request`, `message_too_large`.
-3. On success the server also sends the host an `incoming` message with `sessionId` and `controllerName`. Both sides now begin the end-to-end handshake over the relay session.
+3. On success the server also sends the host an `incoming` message with `sessionId`, `controllerName`, and optionally `p2p`/`udpPort`. Both sides now begin the end-to-end handshake over the relay session.
+
+The controller may set `"supportsP2P": true` in `connect` (present when enabled). The server sets `p2p: true` on both `incoming` and `session_created` only when the reflector is running (`udpPort` advertised), the host registered `supportsP2P: true`, and the controller sent `supportsP2P: true`. In all other cases `p2p` is false/omitted and peers skip P2P negotiation, preserving compatibility with older servers and clients. `udpPort` is also returned by `GET /api/info` and `GET /healthz` when reflection is available.
 
 ### Session frames over the relay
 
@@ -65,6 +67,28 @@ Once paired, each side sends:
 - **Close:** `{ "type": "close_session", "sessionId": "..." }`; the peer receives `peer_left` with `sessionId` and `reason`.
 
 The server only forwards between the two sockets registered for that session GUID. Frames for unknown sessions or from unpaired sockets are rejected. Limits: 8 active sessions per host, 30 pending connects per minute per host.
+
+### Direct P2P upgrade (UDP hole punching)
+
+When both peers and the server signalled `p2p: true` and `udpPort`, the paired peers first try to switch from the relay WebSocket to a direct reliable UDP transport. This negotiation uses only `drishti-p2p:` prefixed text frames over the relay session channel (base64 inside `relay` JSON messages) before the SRP handshake:
+
+1. **Reflection:** each peer resolves the relay host to IPv4, binds an ephemeral IPv4 UDP socket, and sends a 20-byte reflection request `DRR1` + 16-byte random nonce to the server's UDP reflector port (`udpPort`). The server replies with a 26-byte `DRA1` + echoed nonce + observed IPv4 address (4 bytes) + observed port (2 bytes, big-endian). Malformed requests are ignored. Reflection is attempted for up to 25% of the P2P timeout (80–800 ms).
+2. **Offer:** each peer builds candidates (observed public `ip:port` first, then local IPv4 interface addresses at its socket's local port, deduplicated, max 8) and sends `drishti-p2p:{"type":"offer","version":1,"nonce":"<32 hex chars>","candidates":["ip:port",...]}` over the relay text channel. If reflection failed, the offer has no public candidate but may still include local candidates.
+3. **Validation:** each peer waits for the peer offer (or abort). The combined 64-bit UDP session token is the first 8 bytes (big-endian) of `SHA-256("drishti/p2p/v1" || hostNonce || controllerNonce)`. Empty/invalid candidate lists or missing sockets trigger the abort flow.
+4. **Probing:** peers send 13-byte UDP probes `DRP1` + opcode (`'P'` probe, `'A'` ack) + token to all peer candidates every 70 ms. Receiving a valid probe causes an ack to be sent to the probe's source endpoint; receiving a valid ack marks the local peer ready and records the ack source as the peer endpoint. Tokens and endpoint checks reject stray datagrams.
+5. **Commit/abort:** once locally ready, each peer sends `drishti-p2p:{"type":"commit"}`. If both peers are ready and both commits have been received (after a 35 ms grace to observe a racing abort), the relay session is closed and the session continues over direct UDP. On timeout, validation failure, or a peer `abort`, the peer sends/echoes `drishti-p2p:{"type":"abort"}`, waits up to 600 ms for the peer's abort, and falls back to the relay transport. Any non-P2P frames consumed by the negotiation reader while waiting (for example a handshake message sent immediately after abort) are replayed before the relay's remaining frames, so the fallback handshake is not disrupted.
+
+The existing SRP handshake, host approval, `hello`/`session_info`, encryption, and all session packets run unchanged over the selected transport (`TransportKind` `DirectUdp`, shown as **Direct P2P**). The server cannot read the session even if it helps with reflection/signaling.
+
+#### Reliable UDP transport (`DRU1`)
+
+Each UDP datagram is ≤ 1200 bytes and starts with a 16-byte header: magic `DRU1`, type (1 data, 2 ack, 3 bye, 4 keepalive), flags, 2 reserved bytes, and the 64-bit session token (big-endian).
+
+- **Data (type 1):** 12-byte fragment header after the common header: sequence number (uint32 BE), message id (uint32 BE), fragment index (uint16 BE), fragment count (uint16 BE), then up to 1172 bytes of payload. Flags bit 0 selects text (0) or binary (1); fragments of one frame repeat the same flags. Empty frames use one zero-length fragment. A frame is limited to 16 MiB (at most 14,314 fragments).
+- **Acknowledgement (type 2):** 4-byte cumulative `ackSeq` (next expected sequence) + 128-bit selective ACK bitmap (`sackLow`, `sackHigh`, uint64 BE each) covering `ackSeq..ackSeq+127`. Receivers ack every data fragment (including duplicates) and re-ack duplicate sequence numbers so senders stop retransmitting.
+- **Reliability:** senders keep up to 128 unacknowledged fragments in flight, retransmit unacked fragments after an initial 180 ms RTO with exponential backoff up to 1 s, and deliver reassembled messages strictly in message-id order (up to 64 messages ahead of the next deliverable message; buffered data is capped at 32 MiB). Duplicate fragments, sequences, and messages are ignored. Frames larger than the window are streamed across multiple windows.
+- **Liveness:** both peers send a keepalive every 5 s; if no valid datagram from the peer endpoint arrives within 30 s, the transport closes and the session ends (`connection_lost`). `bye` (type 3) notifies the peer during a graceful close.
+- **Limits:** IPv4 UDP only; datagrams with a wrong magic/token/remote endpoint or invalid fragment metadata are dropped. There is no mid-session fallback to the relay once the UDP path is active; reconnect creates a new session.
 
 ## End-to-end handshake (SRP-6a)
 

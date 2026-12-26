@@ -16,6 +16,7 @@
   - **LAN discovery** — nearby Drishti Remote PCs appear automatically on the This PC page.
   - **Direct TCP** — connect straight to a host (`host` or `host:port`) with no server involved.
   - **Self-hosted relay** — connect across networks using a 9-digit device ID through your own lightweight relay/rendezvous server. The server forwards encrypted packets and never sees your screen, input, code, or password.
+- **Direct P2P (UDP hole punching)** - when both peers and the relay server support it, the relay advertises an optional UDP reflection port, the peers exchange candidates, probe each other, and upgrade the session to a reliable encrypted direct UDP path. If hole punching fails (for example symmetric NAT or blocked UDP), the session falls back to the relay before the handshake starts. Enabled by default and can be turned off with **Settings → Hosting & network → Direct peer-to-peer (UDP hole punching)** on the host. IPv4 only; the relay's UDP port (default `47800/udp`) must be reachable for the reflection step.
 - **Security**
   - End-to-end encryption using **SRP-6a** (PAKE) to derive **AES-256-GCM** directional session keys. The relay cannot read or modify session content.
   - **Attended sessions** use a rotating 8-character one-time code (every 5 minutes and after each session) plus explicit host approval with a 60-second countdown. Deny is the default, and incoming requests bring the app forward and flash the taskbar button. **View-only** requests are labeled in the consent dialog.
@@ -42,7 +43,7 @@
 | **Relay** | Different networks without port forwarding | Host and controller both reach the same relay server (default `ws://127.0.0.1:47800` during local testing) |
 | **LAN discovery** | Finding nearby hosts | UDP broadcast/multicast on `47825`; selecting a discovered host fills in its direct address |
 
-Both direct and relayed sessions run the exact same end-to-end handshake and encryption. The relay is a rendezvous and forwarding service only. Direct UDP hole-punching for server-less internet P2P is on the roadmap; until then, use the relay across networks.
+Both direct and relayed sessions run the exact same end-to-end handshake and encryption. The relay is a rendezvous and forwarding service only. When both peers and the relay support UDP hole punching, a relayed session first attempts to upgrade to a direct reliable UDP path (the relay's UDP reflection port is used only to discover public endpoints and exchange candidates); if that fails, the same encrypted session continues through the relay. The upgrade runs before the SRP handshake, so the handshake and every session packet are protected end-to-end in either case. A direct P2P or relayed session never exposes plaintext to the relay.
 
 ## Quick start (Windows)
 
@@ -67,6 +68,15 @@ Open **Settings → Updates** to see the installed version and the last check ti
 - **Restart and install** launches a hidden helper that waits for Drishti Remote to exit, copies the staged files over the app folder with `robocopy`, and starts `DrishtiRemote.exe` again. Settings, saved devices, and history live under `%APPDATA%` and are kept.
 - Keep the app in a folder your Windows user can write to; if the folder is read-only (for example Program Files without elevation), the app reports it and you can re-extract the release zip manually. Builds run from source, or folders without `DrishtiRemote.exe`, cannot self-update.
 - Older releases that predate the `.sha256` asset are not offered automatically; update those manually from the releases page.
+
+### Direct P2P (UDP hole punching)
+
+When you connect by 9-digit ID through a relay server that supports P2P, Drishti Remote tries to upgrade the session to a direct UDP path before starting the SRP handshake:
+
+- The relay server runs a small UDP reflection port (by default the same numeric port as the relay WebSocket, for example `47800/udp`, or set `DRISHTI_UDP_PORT`). Each peer discovers its public UDP endpoint, exchanges public and local IPv4 candidates over the authenticated relay WebSocket pair, and sends small probe/ack packets to open NAT mappings.
+- If both sides succeed, the session switches to an encrypted reliable UDP transport and the server relay session is closed. The viewer, host consent dialog, active session list, and history show **Direct P2P** / **P2P**. If probing or validation fails, both sides cleanly abort and continue through the relay with no interruption to the handshake.
+- P2P is enabled by default on the host and can be turned off with **Settings → Hosting & network → Direct peer-to-peer (UDP hole punching)** (takes effect after hosting restarts). Existing hosts/servers that do not advertise P2P never trigger the negotiation, preserving compatibility.
+- Current limits: IPv4 only; hole punching can fail behind symmetric NATs, carrier-grade NAT, or firewalls that block UDP (the relay fallback is automatic); a P2P session does not fall back to the relay mid-session if the UDP path later drops. For the relay server, allow inbound UDP on the relay port if you want P2P across the internet. See [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) for `DRISHTI_UDP_PORT` and firewall details.
 
 ### System audio
 
@@ -105,7 +115,7 @@ On the PC you want to control (the host), open Drishti Remote and go to **Settin
 2. Confirm **Register on the relay server** is turned on and **Relay URL** is `ws://127.0.0.1:47800`. If you change either value, click **Save settings**.
 3. In the **Local relay server** card, confirm it says **Runtime ready**, then click **Start**.
 4. Wait for the chip to read **Running** and the text "The local relay is running on port 47800 and accepting connections."
-5. If Windows Defender Firewall asks, allow Drishti Remote on **Private networks** so a phone or another PC on your Wi-Fi can reach TCP port `47800`.
+5. If Windows Defender Firewall asks, allow Drishti Remote on **Private networks** so a phone or another PC on your Wi-Fi can reach TCP port `47800`. Allow UDP port `47800` as well if you want direct UDP hole punching (P2P); without UDP the relay still works and P2P falls back automatically.
 6. Optional check: open `http://127.0.0.1:47800/healthz` in a browser on the host PC. You should see `"status":"ok"` and `"paused":false`.
 7. On **This PC** in Drishti Remote, confirm **Accept connections** is on, and note the 9-digit **Device ID** and the current **Security code**.
 8. On the Android phone (or another controller on the same Wi-Fi):
@@ -148,7 +158,7 @@ If Docker Desktop is already installed, open a terminal in the repository folder
 docker compose up -d --build
 ```
 
-The relay listens on `0.0.0.0:47800`; stop it with `docker compose down`. See [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) for firewall, TLS, and other deployment details.
+The relay listens on `0.0.0.0:47800` (TCP WebSocket plus UDP `47800` for P2P reflection); stop it with `docker compose down`. See [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) for firewall, TLS, and other deployment details.
 
 ### Relay troubleshooting for beginners
 
@@ -263,9 +273,9 @@ Docker files: `Dockerfile`, `docker-compose.yml`, and `deploy/Caddyfile.example`
 
 ## Roadmap highlights
 
-Implemented: SRP-6a + AES-256-GCM end-to-end sessions, rotating OTP with host approval, unattended verifier, direct TCP, LAN discovery, self-hosted relay, multi-monitor, adaptive JPEG streaming, clipboard sync (text, images, copied files), resumable file transfer in both directions, encrypted in-session chat, opt-in host system-audio forwarding with viewer mute, fullscreen, history, settings, theme, Windows capture/input, opt-in in-app updates with verified downloads, local session recording with in-app playback.
+Implemented: SRP-6a + AES-256-GCM end-to-end sessions, rotating OTP with host approval, unattended verifier, direct TCP, LAN discovery, self-hosted relay with optional UDP hole punching and direct P2P fallback, multi-monitor, adaptive JPEG streaming, clipboard sync (text, images, copied files), resumable file transfer in both directions, encrypted in-session chat, opt-in host system-audio forwarding with viewer mute, fullscreen, history, settings, theme, Windows capture/input, opt-in in-app updates with verified downloads, local session recording with in-app playback.
 
-Planned: UDP hole punching for server-less P2P, Windows service mode and UAC support, Android/Linux hosts, hardware video encoding, audio compression/bidirectional audio, code signing, SPAKE2/Noise and an external security audit. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Planned: IPv6 and HTTP proxy support, NAT traversal refinements (port prediction, mid-session P2P fallback), Windows service mode and UAC support, Android/Linux hosts, hardware video encoding, audio compression/bidirectional audio, code signing, SPAKE2/Noise and an external security audit. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## License
 

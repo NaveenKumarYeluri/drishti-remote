@@ -6,6 +6,7 @@ Drishti Remote works without a server on a LAN (direct TCP + discovery). For con
 
 - A Linux or Windows host with Docker, or the .NET 11 runtime if you run a published binary.
 - An inbound TCP port for WebSockets: `47800` by default.
+- Optional: an inbound UDP port on the same relay host for P2P hole punching endpoint reflection: `47800` by default (the same numeric port as the WebSocket port, or set `DRISHTI_UDP_PORT`). Without it, sessions still work through the relay; P2P is simply not attempted.
 - For internet use, a DNS name and TLS certificate. Use `wss://` in the app.
 
 Resource target: ~30–80 MB RAM idle for the relay process. There is no database.
@@ -33,14 +34,14 @@ powershell -ExecutionPolicy Bypass -File scripts/relay.ps1 -Stop
 - The server listens on `0.0.0.0:47800`; `-Port 49000` changes the port and `-Build` forces a rebuild.
 - Logs and the background PID file live in `%LOCALAPPDATA%\DrishtiRemote\` (`relay.log`, `relay.err.log`, `relay.pid`).
 - Windows app: default **Relay URL** is `ws://127.0.0.1:47800`; turn on **Enable relay** in Settings.
-- Android phone on the same Wi-Fi: set its **Relay URL** to `ws://<this-PC-IP>:47800`, allow inbound TCP `47800` in Windows Firewall, and connect with the PC's 9-digit device ID.
+- Android phone on the same Wi-Fi: set its **Relay URL** to `ws://<this-PC-IP>:47800`, allow inbound TCP `47800` in Windows Firewall (and UDP `47800` if you want P2P hole punching), and connect with the PC's 9-digit device ID.
 - Minimal runtime: if you only run already-built server/app DLLs without the SDK, install **ASP.NET Core Runtime 11 (x64)**. It includes the .NET runtime used by the desktop app and ASP.NET Core used by the relay. The .NET 11 SDK already contains both.
 
 ## In-app local relay controls (Windows app)
 
 The Windows app can manage a local relay process from **Settings → Local relay server** without Docker or a separate terminal. The controls require the .NET 11 runtime (**ASP.NET Core Runtime 11, x64**) to be installed and the packaged `relay\DrishtiRemote.Server.dll` (included in the Windows app release zip; development builds find `src/DrishtiRemote.Server/bin/<Debug|Release>/net11.0/`). When either is missing the buttons are disabled and the card explains what is needed.
 
-- **Start** launches the server with the detected `dotnet` host on `0.0.0.0` and the port from **Relay URL** (for example `ws://127.0.0.1:47800`), using a random per-launch token for the loopback control endpoint. Only plain `ws://` root URLs on a valid port can be started locally; use a TLS reverse proxy for `wss://` in production.
+- **Start** launches the server with the detected `dotnet` host on `0.0.0.0` and the port from **Relay URL** (for example `ws://127.0.0.1:47800`), using a random per-launch token for the loopback control endpoint. Only plain `ws://` root URLs on a valid port can be started locally; use a TLS reverse proxy for `wss://` in production. The server also binds UDP on the same numeric port for P2P reflection; if that UDP port is unavailable the relay still runs in relay-only mode.
 - **Pause / Resume** refuses new host registrations (`register_failed` with `relay_paused`) and controller connect requests (`connect_failed` with `relay_paused`), while existing paired sessions keep relaying.
 - **Stop** asks the server to shut down gracefully over the authenticated loopback endpoint. **Close** kills the relay process immediately and disconnects active sessions.
 - The relay process is also stopped when the app exits. Its stdout/stderr is captured for failure details and lifecycle actions are written to the app log (no tokens or session content).
@@ -54,7 +55,7 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
-This builds `drishti-relay:0.1.0`, publishes port `47800`, and restarts the container unless stopped.
+This builds `drishti-relay:0.1.0`, publishes TCP port `47800` and UDP port `47800` (for optional P2P reflection), and restarts the container unless stopped.
 
 Test it:
 
@@ -87,6 +88,7 @@ For Windows use `-r win-x64` and run `publish\server\DrishtiRemote.Server.exe`. 
 Configuration:
 
 - `DRISHTI_URLS` (or ASP.NET Core `urls`) controls the listen address. Default: `http://0.0.0.0:47800`.
+- `DRISHTI_UDP_PORT` overrides the UDP reflection port used for P2P hole punching. Default: the port from `DRISHTI_URLS` (fallback `47800`). Set an invalid/zero value or leave the port unusable to disable reflection and run relay-only.
 - `ASPNETCORE_URLS` is also honored by the runtime.
 - `DRISHTI_CONTROL_TOKEN` enables the loopback-only `POST /internal/control` lifecycle endpoint (`pause`, `resume`, `shutdown`) authenticated by the `X-Drishti-Control-Token` header. Leave it unset for normal standalone/Docker deployments.
 - The app's Relay URL is separate: set it in Drishti Remote → Settings → Relay URL.
@@ -149,11 +151,14 @@ server {
 
 Set the app's Relay URL to `wss://relay.example.com`.
 
+P2P hole punching uses UDP reflection directly on the relay host, not through the HTTP reverse proxy. Keep the relay's UDP port reachable (for example allow UDP `47800` in the firewall). If only TCP through the proxy is reachable, P2P negotiation fails safely and every session uses the relayed WebSocket path.
+
 ## Firewall and network
 
 - Allow inbound TCP `47800` (or `443` when using a TLS proxy) on the relay host.
+- Optional P2P: allow inbound UDP `47800` (or `DRISHTI_UDP_PORT`) on the relay host. The reflection endpoint is a tiny stateless nonce echo used only for NAT endpoint discovery.
 - The relay needs outbound internet only for updates/telemetry-free package pulls; it does not call out at runtime.
-- Hosts and controllers need outbound access to the relay URL. They do **not** need inbound ports when using the relay.
+- Hosts and controllers need outbound access to the relay URL. They do **not** need inbound ports when using the relay; for P2P hole punching they also send/receive UDP to the relay's UDP port and to each other's discovered endpoints (outbound-initiated, with relay fallback).
 - For direct connections instead, allow inbound TCP on the host's direct port (default `47821`) and share `host:port`.
 
 ## Endpoints
@@ -163,10 +168,11 @@ Set the app's Relay URL to `wss://relay.example.com`.
 | `GET /` | Static landing page with brand mark |
 | `GET /favicon.svg` | Vector brand icon |
 | `GET /favicon.ico` | Multi-size ICO brand icon |
-| `GET /healthz` | JSON status with paused flag, online hosts, and active session counts |
-| `GET /api/info` | Server name, version, protocol version, counts |
+| `GET /healthz` | JSON status with paused flag, online hosts, active session counts, and `udpPort` (null when P2P reflection is off) |
+| `GET /api/info` | Server name, version, protocol version, counts, and `udpPort` |
 | `WS /ws/host` | Host registration and session frames |
 | `WS /ws/control` | Controller connect requests and session frames |
+| `UDP 47800` | Stateless UDP endpoint reflection for P2P hole punching (when enabled; `DRR1` nonce request → `DRA1` observed IPv4/port response) |
 | `POST /internal/control` | Loopback-only pause/resume/shutdown when `DRISHTI_CONTROL_TOKEN` is set (used by the app-local launcher) |
 
 ## Scaling and limits
