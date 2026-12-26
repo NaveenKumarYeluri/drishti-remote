@@ -15,9 +15,23 @@ namespace DrishtiRemote.Tests.Server;
 public sealed class RelayServerFixture : IAsyncLifetime
 {
     public const string ControlToken = "test-control-token";
+    private readonly bool _enableUdp;
     private WebApplication? _app;
+    private RelayUdpReflector? _reflector;
+
+    public RelayServerFixture()
+        : this(enableUdp: false)
+    {
+    }
+
+    internal RelayServerFixture(bool enableUdp)
+    {
+        _enableUdp = enableUdp;
+    }
 
     public string HttpUrl { get; private set; } = string.Empty;
+
+    public int UdpPort => _reflector?.Port ?? 0;
 
     public string WsUrl(string path) => HttpUrl.Replace("http://", "ws://", StringComparison.Ordinal).TrimEnd('/') + path;
 
@@ -28,9 +42,19 @@ public sealed class RelayServerFixture : IAsyncLifetime
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddSingleton<RelayHub>();
 
+        if (_enableUdp)
+        {
+            _reflector = new RelayUdpReflector(System.Net.IPAddress.Loopback, 0);
+        }
+
         _app = builder.Build();
         _app.MapRelayEndpoints(ControlToken);
         await _app.StartAsync();
+
+        if (_reflector is not null)
+        {
+            _app.Services.GetRequiredService<RelayHub>().UdpReflectorPort = _reflector.Port;
+        }
 
         var addresses = _app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses;
         HttpUrl = addresses.First();
@@ -43,6 +67,8 @@ public sealed class RelayServerFixture : IAsyncLifetime
             await _app.StopAsync();
             await _app.DisposeAsync();
         }
+
+        _reflector?.Dispose();
     }
 }
 

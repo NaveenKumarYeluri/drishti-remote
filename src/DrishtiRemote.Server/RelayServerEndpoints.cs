@@ -36,6 +36,7 @@ public static class RelayServerEndpoints
             paused = hub.IsPaused,
             onlineHosts = hub.OnlineHosts,
             activeSessions = hub.ActiveSessions,
+            udpPort = hub.UdpReflectorPort > 0 ? hub.UdpReflectorPort : (int?)null,
             timeUtc = DateTime.UtcNow,
         }));
 
@@ -47,6 +48,7 @@ public static class RelayServerEndpoints
             ProtocolVersion = 1,
             OnlineHosts = hub.OnlineHosts,
             ActiveSessions = hub.ActiveSessions,
+            UdpPort = hub.UdpReflectorPort > 0 ? hub.UdpReflectorPort : (int?)null,
         }));
 
         app.MapGet("/favicon.svg", () => Results.Bytes(FaviconSvg, "image/svg+xml"));

@@ -40,6 +40,7 @@ public sealed class RelayClient : IAsyncDisposable
     private readonly string _name;
     private readonly string _platform;
     private readonly string _version;
+    private readonly bool _supportsP2P;
     private readonly ClientWebSocket _socket = new();
     private readonly CancellationTokenSource _cts = new();
     private readonly SemaphoreSlim _sendLock = new(1, 1);
@@ -51,7 +52,7 @@ public sealed class RelayClient : IAsyncDisposable
     private int _completed;
     private int _disposed;
 
-    public RelayClient(Uri url, RelayClientRole role, string? deviceId = null, string? name = null, string? platform = null, string? version = null)
+    public RelayClient(Uri url, RelayClientRole role, string? deviceId = null, string? name = null, string? platform = null, string? version = null, bool supportsP2P = false)
     {
         ArgumentNullException.ThrowIfNull(url);
         if (url.Scheme != "ws" && url.Scheme != "wss")
@@ -70,6 +71,7 @@ public sealed class RelayClient : IAsyncDisposable
         _name = string.IsNullOrWhiteSpace(name) ? "Windows PC" : name.Trim();
         _platform = string.IsNullOrWhiteSpace(platform) ? "windows" : platform.Trim();
         _version = string.IsNullOrWhiteSpace(version) ? "0.1.0" : version.Trim();
+        _supportsP2P = supportsP2P;
     }
 
     /// <summary>Raised on the receive loop when a controller opens a relayed session to this host.</summary>
@@ -96,6 +98,7 @@ public sealed class RelayClient : IAsyncDisposable
             Name = _name,
             Platform = _platform,
             Version = _version,
+            SupportsP2P = _supportsP2P ? true : null,
         }, cancellationToken).ConfigureAwait(false);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -165,7 +168,7 @@ public sealed class RelayClient : IAsyncDisposable
     }
 
     /// <summary>Asks the relay to connect to a host ID and returns a session transport once the server pairs them.</summary>
-    public async Task<RelaySessionTransport> OpenSessionAsync(string targetId, string controllerName, CancellationToken cancellationToken = default)
+    public async Task<RelaySessionTransport> OpenSessionAsync(string targetId, string controllerName, CancellationToken cancellationToken = default, bool supportsP2P = false)
     {
         EnsureRole(RelayClientRole.Controller);
         if (!IsConnected)
@@ -193,6 +196,7 @@ public sealed class RelayClient : IAsyncDisposable
                 RequestId = requestId,
                 TargetId = targetId.Trim(),
                 ControllerName = string.IsNullOrWhiteSpace(controllerName) ? "Controller" : controllerName.Trim(),
+                SupportsP2P = supportsP2P ? true : null,
             }, cancellationToken).ConfigureAwait(false);
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -223,7 +227,9 @@ public sealed class RelayClient : IAsyncDisposable
                 sessionId,
                 isHostSide: false,
                 controllerName: controllerName,
-                hostName: result.Created.HostName ?? "Remote PC");
+                hostName: result.Created.HostName ?? "Remote PC",
+                supportsP2P: result.Created.P2P == true,
+                udpReflectorPort: result.Created.UdpPort);
             if (!_sessions.TryAdd(sessionId, transport))
             {
                 throw new RelayException("protocol_error", "A duplicate relay session was created.");
@@ -461,7 +467,9 @@ public sealed class RelayClient : IAsyncDisposable
             sessionId,
             isHostSide: true,
             controllerName: message.ControllerName ?? "Controller",
-            hostName: _name);
+            hostName: _name,
+            supportsP2P: message.P2P == true,
+            udpReflectorPort: message.UdpPort);
         if (!_sessions.TryAdd(sessionId, transport))
         {
             return;
@@ -599,13 +607,15 @@ public sealed class RelaySessionTransport : ITransport
 
     private int _closed;
 
-    internal RelaySessionTransport(RelayClient client, Guid sessionId, bool isHostSide, string? controllerName, string? hostName)
+    internal RelaySessionTransport(RelayClient client, Guid sessionId, bool isHostSide, string? controllerName, string? hostName, bool supportsP2P = false, int? udpReflectorPort = null)
     {
         _client = client;
         SessionId = sessionId;
         IsHostSide = isHostSide;
         ControllerName = controllerName;
         HostName = hostName;
+        SupportsP2P = supportsP2P;
+        UdpReflectorPort = udpReflectorPort;
     }
 
     public TransportKind Kind => TransportKind.Relay;
@@ -617,6 +627,12 @@ public sealed class RelaySessionTransport : ITransport
     public string? ControllerName { get; }
 
     public string? HostName { get; }
+
+    /// <summary>True when the server signaled that both paired peers support UDP hole punching.</summary>
+    public bool SupportsP2P { get; }
+
+    /// <summary>UDP reflection port advertised by the server for P2P; null/0 when unavailable.</summary>
+    public int? UdpReflectorPort { get; }
 
     public Task SendTextAsync(string text, CancellationToken cancellationToken = default)
     {

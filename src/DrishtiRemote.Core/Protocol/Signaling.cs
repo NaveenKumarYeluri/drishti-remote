@@ -68,6 +68,9 @@ public sealed class SignalMessage
     public int? ProtocolVersion { get; set; }
     public int? OnlineHosts { get; set; }
     public int? ActiveSessions { get; set; }
+    public bool? SupportsP2P { get; set; }
+    public bool? P2P { get; set; }
+    public int? UdpPort { get; set; }
 }
 
 public static class SignalMessageSerializer

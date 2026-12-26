@@ -22,6 +22,7 @@ public sealed class RelayHub
     private readonly ConcurrentDictionary<Guid, RelaySession> _sessions = new();
     private readonly ILogger<RelayHub> _logger;
     private int _paused;
+    private int _udpReflectorPort;
 
     public RelayHub(ILogger<RelayHub> logger)
     {
@@ -38,6 +39,13 @@ public sealed class RelayHub
     public bool IsPaused => Volatile.Read(ref _paused) != 0;
 
     public void SetPaused(bool paused) => Volatile.Write(ref _paused, paused ? 1 : 0);
+
+    /// <summary>Port of the server's UDP reflection endpoint (0 when P2P hole punching is unavailable).</summary>
+    public int UdpReflectorPort
+    {
+        get => Volatile.Read(ref _udpReflectorPort);
+        set => Volatile.Write(ref _udpReflectorPort, value);
+    }
 
     public async Task HandleHostAsync(WebSocket socket, CancellationToken cancellationToken)
     {
@@ -83,7 +91,7 @@ public sealed class RelayHub
                 return;
             }
 
-            host = new HostConnection(peer, deviceId, Sanitize(register.Name, "Windows PC", 64), Sanitize(register.Platform, "windows", 32), Sanitize(register.Version, "0.0.0", 32));
+            host = new HostConnection(peer, deviceId, Sanitize(register.Name, "Windows PC", 64), Sanitize(register.Platform, "windows", 32), Sanitize(register.Version, "0.0.0", 32), register.SupportsP2P == true);
             if (!_hosts.TryAdd(deviceId, host))
             {
                 await SendAndCloseAsync(peer, Json(new SignalMessage
@@ -103,6 +111,7 @@ public sealed class RelayHub
                 DeviceId = deviceId,
                 ServerName = "Drishti Relay",
                 ProtocolVersion = SessionHandshakeVersion,
+                UdpPort = UdpReflectorPort > 0 ? UdpReflectorPort : (int?)null,
             })).ConfigureAwait(false);
             _logger.LogInformation("Host {DeviceId} ({Name}) registered from {Remote}", deviceId, host.Name, peer.Remote);
 
@@ -287,11 +296,16 @@ public sealed class RelayHub
         host.Sessions[session.Id] = 0;
         controller.Sessions[session.Id] = 0;
 
+        var udpPort = UdpReflectorPort > 0 ? UdpReflectorPort : (int?)null;
+        var p2p = udpPort is not null && host.SupportsP2P && message.SupportsP2P == true;
+
         var notified = await host.Peer.SendTextAsync(Json(new SignalMessage
         {
             Type = SignalTypes.Incoming,
             SessionId = session.Id.ToString("N"),
             ControllerName = session.ControllerName,
+            P2P = p2p,
+            UdpPort = udpPort,
         })).ConfigureAwait(false);
 
         if (!notified || host.Sessions.Count > MaxSessionsPerHost)
@@ -309,6 +323,8 @@ public sealed class RelayHub
             RequestId = requestId,
             SessionId = session.Id.ToString("N"),
             HostName = host.Name,
+            P2P = p2p,
+            UdpPort = udpPort,
         })).ConfigureAwait(false);
 
         _logger.LogInformation("Session {SessionId} created: controller {Controller} -> host {DeviceId}", session.Id.ToString("N"), controller.Id, targetId);
@@ -589,13 +605,14 @@ public sealed class RelayHub
 
     private sealed class HostConnection
     {
-        public HostConnection(PeerConnection peer, string deviceId, string name, string platform, string version)
+        public HostConnection(PeerConnection peer, string deviceId, string name, string platform, string version, bool supportsP2P)
         {
             Peer = peer;
             DeviceId = deviceId;
             Name = name;
             Platform = platform;
             Version = version;
+            SupportsP2P = supportsP2P;
         }
 
         public PeerConnection Peer { get; }
@@ -603,6 +620,7 @@ public sealed class RelayHub
         public string Name { get; }
         public string Platform { get; }
         public string Version { get; }
+        public bool SupportsP2P { get; }
         public ConcurrentDictionary<Guid, byte> Sessions { get; } = new();
     }
 

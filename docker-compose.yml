@@ -6,6 +6,7 @@ services:
     restart: unless-stopped
     ports:
       - "47800:47800"
+      - "47800:47800/udp"
     environment:
       DRISHTI_URLS: "http://0.0.0.0:47800"
       ASPNETCORE_URLS: "http://0.0.0.0:47800"
