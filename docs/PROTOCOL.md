@@ -132,9 +132,9 @@ View-only is negotiated inside the authenticated handshake and then enforced by 
 
 1. The controller sends `hello { ..., "viewOnly": true }`. The host records it as `AuthContext.ViewOnly`, shows it in the attended consent prompt (title/subtitle/explanation change and the request log appends `(view only)`), and carries it on unattended auto-accept as well.
 2. After approval the host sends encrypted `accepted { viewOnly: true }` and `session_info { viewOnly: true, supportsClipboard: false, supportsFileTransfer: false, ... }`. Both handshake result types expose the negotiated `ViewOnly` flag.
-3. The host's session pump treats the session as read-only: `mouse_*`, `key`, `text`, `clipboard_get`, `clipboard_set`, binary clipboard text/image packets, and clipboard/file chunks are ignored, no clipboard polling runs, `file_start` (including clipboard file batches) is answered with `file_error` ("File transfer is disabled in view-only sessions."), and `HostService.SendFileAsync` is rejected. `set_stream`, `select_display`, and `ping`/`pong` remain available so the viewer can still watch comfortably.
+3. The host's session pump treats the session as read-only: `mouse_*`, `key`, `text`, `clipboard_get`, `clipboard_set`, binary clipboard text/image packets, and clipboard/file chunks are ignored, no clipboard polling runs, `file_start` (including clipboard file batches) is answered with `file_error` ("File transfer is disabled in view-only sessions."), and `HostService.SendFileAsync` is rejected. `set_stream`, `select_display`, `ping`/`pong`, encrypted `chat`, and host-to-controller audio (when sharing is enabled) remain available so the viewer can still watch and listen comfortably.
 4. The controller applies a local safeguard as well: `ControllerService` computes view-only as `request.ViewOnly || handshake.ViewOnly || sessionInfo.ViewOnly`, forces `supportsClipboard`/`supportsFileTransfer` off, makes typed input/clipboard/image/file helpers return `false` or a failure result, ignores incoming clipboard text/image packets and `FileChunk` packets, and rejects host `host_file_start` offers with `host_file_error`. This keeps the viewer safe even when talking to an older host that does not understand `viewOnly`.
-- **The app UI reflects view-only everywhere:** the Connect page has a **View only** toggle, the host's consent dialog and active-session list label view-only sessions (hiding per-session **Send file**), and the viewer shows a `VIEW ONLY` badge, suppresses pointer/keyboard/text input, and hides **Send file** while keeping stream controls, fullscreen (F11/Esc), Disconnect, and in-session chat available. Chat stays allowed because it does not control the remote PC.
+- **The app UI reflects view-only everywhere:** the Connect page has a **View only** toggle, the host's consent dialog and active-session list label view-only sessions (hiding per-session **Send file**), and the viewer shows a `VIEW ONLY` badge, suppresses pointer/keyboard/text input, and hides **Send file** while keeping stream controls, fullscreen (F11/Esc), Disconnect, in-session chat, and audio playback/mute available. Chat and host audio stay allowed because they do not control the remote PC.
 
 ## Secure session packets
 
@@ -191,6 +191,10 @@ Chunks travel in either direction (controller → host for controller-initiated 
 
 PNG image bytes: the payload must start with the 8-byte PNG signature and be at most 12 MiB (`ClipboardRules.MaxImageBytes`). Sent in either direction for clipboard image sync; invalid or oversized packets are ignored by the decoder. Older peers ignore unknown packet kinds, so text sync remains compatible.
 
+### Packet kind 6 — audio (host → controller)
+
+Raw PCM: 48 kHz, 16-bit signed little-endian, 2 channels (4 bytes per stereo frame). The payload must be non-empty, aligned to whole stereo frames, and at most 16 KiB (`AudioRules.MaxChunkBytes`); normal capture chunks are 20 ms = 3840 bytes. Sent only by the host, only after `session_info` advertised `supportsAudio: true` (the host user enabled **Share system audio** and capture started), and only when the session is still active. Invalid, misaligned, empty, or oversized packets are dropped by the decoder. Audio remains available in view-only sessions; older peers ignore the unknown packet kind.
+
 ## Control messages
 
 Controller → host:
@@ -222,7 +226,7 @@ Host → controller:
 
 | `type` | Fields | Meaning |
 |---|---|---|
-| `session_info` | `hostName`, `platform`, `version`, `displays[]`, `supportsClipboard`, `supportsFileTransfer`, `viewOnly`, `protocolVersion` | Session metadata; video starts after this |
+| `session_info` | `hostName`, `platform`, `version`, `displays[]`, `supportsClipboard`, `supportsFileTransfer`, `supportsAudio`, `viewOnly`, `protocolVersion` | Session metadata; video starts after this; `supportsAudio` is omitted/false unless the host enabled system-audio sharing and capture started |
 | `accepted` | `viewOnly` | Approval succeeded (sent before `session_info`) |
 | `rejected` | `reason` | Approval denied/timed out (`rejected`, `approval_timeout`) |
 | `pong` | `id`, `hostTimeMs` | Latency response |
@@ -247,6 +251,12 @@ Clipboard sync runs in both directions and supports plain text, PNG images, and 
 - **`clipboard_get`:** host answers plain text/image immediately; for copied files it updates its signature and starts a background host → controller clipboard batch so it never blocks the receive loop.
 - **View-only:** `clipboard_get`, `clipboard_set`, packet kind 3, packet kind 5, clipboard file batches, and all clipboard polling are ignored/blocked in view-only sessions on both sides.
 - **Legacy peers:** optional `clipboardGroup`/`clipboardLast` fields are ignored by older hosts/controllers and unknown packet kind 5 is skipped, so plain-text sync keeps working. An older host receiving a controller clipboard file batch treats it as ordinary file transfers and does not update its clipboard; an older controller receiving a host clipboard batch prompts per file via the normal file-offer flow and does not update its clipboard automatically.
+
+### Audio streaming (host → controller, opt-in)
+
+When the host user enables **Settings → Hosting & network → Share system audio** (off by default, `AppSettings.ShareAudio` / `HostOptions.ShareAudio`), the host captures the Windows default playback device (WASAPI loopback) for each session. `AudioPcmConverter` converts the device mix format (float or integer PCM at the device rate and channel count) to 48 kHz, 16-bit stereo little-endian PCM. Capture is cut into 20 ms chunks (`AudioRules.ChunkBytes` = 3840 bytes) and forwarded through a bounded 32-slot drop-oldest channel after `session_info` has been sent, as packet kind 6. Capture stops when the session ends or its task is cancelled; any start failure simply leaves `supportsAudio` false and the session continues without audio. There is no controller → host audio.
+
+`ControllerService` raises `AudioReceived` for valid audio packets only when the connected host advertised `supportsAudio: true`; a malformed packet is ignored by the decoder, and unadvertised audio from an older or misbehaving host is ignored after decoding. The viewer programs `WindowsAudioPlayback` (48 kHz/16-bit/stereo, 500 ms buffer) on the first valid chunk, starts at volume 80 (`AudioRules.DefaultVolume`), and the **Mute / Unmute** toolbar toggle switches volume between 0 and 80. If playback cannot start, the viewer shows `Audio playback is unavailable on this PC.` once and ignores further audio for that session. Playback stops when the session closes or the viewer is disposed. Audio is never written to session recordings or logs.
 
 ### In-session chat
 
