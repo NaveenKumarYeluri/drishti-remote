@@ -39,4 +39,21 @@ public class OneTimeCodeTests
         Assert.Equal("ABCD-2345", OneTimeCode.Format("ABCD2345"));
         Assert.Equal("ABC", OneTimeCode.Format("ABC"));
     }
+
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("a", "A")]
+    [InlineData("abcd", "ABCD")]
+    [InlineData("abcd2", "ABCD-2")]
+    [InlineData("abcd2345", "ABCD-2345")]
+    [InlineData("abcd23456", "ABCD-2345")]
+    [InlineData("abcd-2345", "ABCD-2345")]
+    [InlineData(" abcd 2345 ", "ABCD-2345")]
+    [InlineData("ab!cd@2345", "ABCD-2345")]
+    [InlineData("-abcd--2345-", "ABCD-2345")]
+    [InlineData(null, "")]
+    public void FormatInput_InsertsHyphenAndLimitsToEightCharacters(string? input, string expected)
+    {
+        Assert.Equal(expected, OneTimeCode.FormatInput(input));
+    }
 }

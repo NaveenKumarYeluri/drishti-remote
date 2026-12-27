@@ -52,4 +52,43 @@ public static class OneTimeCode
 
         return builder.ToString();
     }
+
+    /// <summary>
+    /// Formats free-form input while the user types: keeps letters/digits, strips separators,
+    /// uppercases, caps at eight characters, and inserts the XXXX-XXXX hyphen once the fifth
+    /// character is present. Pasting an already formatted code ("abcd-2345") yields "ABCD-2345".
+    /// </summary>
+    public static string FormatInput(string? code)
+    {
+        if (string.IsNullOrEmpty(code))
+        {
+            return string.Empty;
+        }
+
+        var builder = new StringBuilder(Length);
+        foreach (var ch in code)
+        {
+            if (char.IsWhiteSpace(ch) || ch == '-')
+            {
+                continue;
+            }
+
+            if (!char.IsAsciiLetterOrDigit(ch))
+            {
+                continue;
+            }
+
+            if (builder.Length >= Length)
+            {
+                break;
+            }
+
+            builder.Append(char.ToUpperInvariant(ch));
+        }
+
+        var normalized = builder.ToString();
+        return normalized.Length <= 4
+            ? normalized
+            : string.Concat(normalized.AsSpan(0, 4), "-", normalized.AsSpan(4));
+    }
 }
