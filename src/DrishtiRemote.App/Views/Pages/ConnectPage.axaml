@@ -55,7 +55,7 @@
               <Button Classes="pill" Classes.active="{Binding UsePassword}" Command="{Binding SelectPasswordCommand}" Content="Unattended password" />
             </StackPanel>
             <TextBox x:Name="SecretBox" Text="{Binding Secret, Mode=TwoWay}" PlaceholderText="{Binding SecretWatermark}"
-                     PasswordChar="{Binding SecretMaskChar}" KeyDown="OnFieldKeyDown" />
+                     PasswordChar="{Binding SecretMaskChar}" KeyDown="OnFieldKeyDown" TextChanged="OnSecretTextChanged" />
             <TextBlock Text="{Binding AuthHint}" Classes="caption" />
           </StackPanel>
 
