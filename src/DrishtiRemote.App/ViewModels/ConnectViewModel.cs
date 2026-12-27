@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using DrishtiRemote.Core.Net;
 using DrishtiRemote.Core.Protocol;
+using DrishtiRemote.Core.Security;
 using DrishtiRemote.Core.Services;
 using DrishtiRemote.Core.Storage;
 
@@ -361,7 +362,8 @@ public sealed class ConnectViewModel : ObservableObject
         get => _secret;
         set
         {
-            if (SetProperty(ref _secret, value))
+            var next = UseCode ? OneTimeCode.FormatInput(value) : value ?? string.Empty;
+            if (SetProperty(ref _secret, next))
             {
                 Error = string.Empty;
             }

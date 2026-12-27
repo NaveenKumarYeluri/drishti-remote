@@ -404,6 +404,7 @@ public class ConnectViewModelTests
     {
         var (vm, _, _) = Create();
         vm.Secret = "ABCD1234";
+        Assert.Equal("ABCD-1234", vm.Secret);
 
         vm.SelectPasswordCommand.Execute(null);
         Assert.True(vm.UsePassword);
@@ -419,6 +420,38 @@ public class ConnectViewModelTests
         Assert.Equal("XXXX-XXXX", vm.SecretWatermark);
         Assert.Equal('\0', vm.SecretMaskChar);
         Assert.Contains("8-character", vm.AuthHint);
+    }
+
+    [Fact]
+    public void CodeSecret_AutoFormatsUppercaseHyphenAndLength()
+    {
+        var (vm, _, _) = Create();
+
+        vm.Secret = "abcd";
+        Assert.Equal("ABCD", vm.Secret);
+        vm.Secret = "abcd2";
+        Assert.Equal("ABCD-2", vm.Secret);
+        vm.Secret = "abcd2345";
+        Assert.Equal("ABCD-2345", vm.Secret);
+        vm.Secret = "abcd23456";
+        Assert.Equal("ABCD-2345", vm.Secret);
+        vm.Secret = " abcd-2345 ";
+        Assert.Equal("ABCD-2345", vm.Secret);
+        vm.Secret = "ab!cd@2345";
+        Assert.Equal("ABCD-2345", vm.Secret);
+        vm.Secret = "";
+        Assert.Equal(string.Empty, vm.Secret);
+    }
+
+    [Fact]
+    public void PasswordSecret_IsNotAutoFormattedOrLimited()
+    {
+        var (vm, _, _) = Create();
+        vm.SelectPasswordCommand.Execute(null);
+
+        vm.Secret = "  My long-Password 123  ";
+
+        Assert.Equal("  My long-Password 123  ", vm.Secret);
     }
 
     [Fact]
