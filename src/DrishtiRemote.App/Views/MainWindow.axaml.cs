@@ -10,6 +10,7 @@ public partial class MainWindow : Window
     private readonly MainWindowViewModel _viewModel;
     private readonly Queue<ConsentPrompt> _consentQueue = new();
     private readonly Dictionary<Guid, HostChatWindow> _chatWindows = new();
+    private readonly HashSet<ViewerWindow> _viewerWindows = new();
     private bool _showingConsent;
 
     public MainWindow(MainWindowViewModel viewModel)
@@ -66,8 +67,24 @@ public partial class MainWindow : Window
 
     private void OnViewerRequested(ViewerViewModel viewer)
     {
+        // Show the viewer as an independent top-level window (not owned by MainWindow) so the
+        // main app can still be brought forward from the taskbar while a session is active.
         var window = new ViewerWindow(viewer);
-        window.Show(this);
+        _viewerWindows.Add(window);
+        window.Closed += (_, _) => _viewerWindows.Remove(window);
+        window.Show();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        // Closing the main window still ends all open viewer sessions.
+        foreach (var window in _viewerWindows.ToList())
+        {
+            window.Close();
+        }
+
+        _viewerWindows.Clear();
+        base.OnClosed(e);
     }
 
     private void OnHostChatRequested(HostChatViewModel chat)
