@@ -45,6 +45,26 @@
 
 Both direct and relayed sessions run the exact same end-to-end handshake and encryption. The relay is a rendezvous and forwarding service only. When both peers and the relay support UDP hole punching, a relayed session first attempts to upgrade to a direct reliable UDP path (the relay's UDP reflection port is used only to discover public endpoints and exchange candidates); if that fails, the same encrypted session continues through the relay. The upgrade runs before the SRP handshake, so the handshake and every session packet are protected end-to-end in either case. A direct P2P or relayed session never exposes plaintext to the relay.
 
+## Cross-network without a public IP (NetBird mesh VPN)
+
+If the Windows host is behind CGNAT or a mobile hotspot and you do not want to run a VPS, Caddy, DDNS, or router port forwarding, join the Windows host and the Android controller to a private [NetBird](https://netbird.io) mesh network. NetBird is an open-source WireGuard-based overlay (built in Europe; the Cloud Free tier covers up to 5 users and 100 machines). It tries a direct peer-to-peer path and falls back to NetBird's encrypted relay when carrier NAT blocks direct UDP. NetBird can see connection metadata (device names, IPs, timing, bytes), but Drishti's SRP-6a + AES-256-GCM session encryption runs end-to-end inside the WireGuard tunnel, so NetBird and its relays cannot read your screen, input, clipboard, files, chat, or audio.
+
+1. **Create a NetBird network** at `https://app.netbird.io` and choose **Peer-to-Peer Network** during onboarding (this is the right mode for a phone connecting to one PC; Remote Network Access is for reaching a whole LAN without installing NetBird on each device).
+2. **Windows host:** install the official NetBird Windows client from `netbird.io` and sign in/connect. Find this PC's NetBird IP (for example `100.112.185.212`):
+   ```powershell
+   netbird status --ipv4
+   ```
+   The `/16` suffix shown in the desktop app is only the interface prefix length; use just the address. Allow Drishti's direct host port from the NetBird range (PowerShell as Administrator):
+   ```powershell
+   New-NetFirewallRule -DisplayName "Drishti Host 47821 (NetBird)" `
+     -Direction Inbound -Protocol TCP -LocalPort 47821 `
+     -RemoteAddress 100.64.0.0/10 -Action Allow
+   ```
+3. **Android controller:** install **JetBird** from F-Droid (`dev.bg.jetbird`; the official NetBird Android app also works — do not mix signing sources for the same app). In the NetBird dashboard open **Setup Keys -> Create**, then in JetBird enter the management server URL `https://api.netbird.io` (not `app.netbird.io`) and paste the setup key. Connect and accept Android's VPN permission. Android allows only one active VPN at a time.
+4. **Connect with Drishti:** start the Drishti host on Windows, then in the Android app choose **Connect -> Direct** and enter `<Windows NetBird IP>:47821` (for example `100.112.185.212:47821`). Enter the host's one-time code and approve the request on the PC. No Drishti relay, domain, certificate, DDNS, VPS, or router port forwarding is needed.
+
+Notes: this works from mobile data, mobile hotspots, and CGNAT networks. If NetBird cannot punch through carrier NAT, it automatically relays through its own encrypted relay; that adds some latency and mobile-data usage but keeps the Drishti stream end-to-end encrypted. Keep NetBird/JetBird connected while the session is active, and exempt them from aggressive battery optimization if the tunnel drops in the background. To control an Android host (Host tab) from Windows, use the same setup in reverse with the phone's NetBird IP and port `47821`; the Android host requires manual approval and keeps the screen/CPU awake while hosting (see the [Android repository README](https://github.com/NaveenKumarYeluri/drishti-remote-android)). Tailscale is a similar WireGuard mesh alternative; NetBird is documented here because its F-Droid Android path is fully open source.
+
 ## Quick start (Windows)
 
 Requirements: Windows 10 or 11 (x64).
@@ -55,6 +75,8 @@ Requirements: Windows 10 or 11 (x64).
 4. **On the PC you are connecting from:** open **Connect**, choose **Internet · Device ID** (or **Local network · Direct**), enter the target and the one-time code, optionally turn on **View only** to watch without controlling, and select **Connect**.
 5. **On the host:** review the connection request showing the controller's name, authentication type, connection route, and whether it is view only, then select **Allow** (or **Deny**). Nothing is shared until you allow it.
 6. The viewer window opens. Use the toolbar to change stream quality, switch monitors, toggle fullscreen, or disconnect.
+
+The one-time code is shown as `XXXX-XXXX`. The **Security code** field on the Connect page auto-inserts the hyphen while you type, uppercases letters, removes spaces/extra hyphens, caps the code at eight characters, and accepts a pasted formatted code. The unattended-password field is left unchanged.
 
 To allow connections without anyone at the host, enable **Unattended access** in **Settings** and set a password of at least 8 characters. Controllers then choose **Unattended password** instead of **One-time code**.
 
