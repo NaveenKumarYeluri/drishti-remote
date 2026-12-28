@@ -190,8 +190,7 @@
               <TextBlock Text="Remote file offer" FontWeight="SemiBold" />
               <TextBlock Text="{Binding IncomingFileOfferText}" Classes="caption" />
             </StackPanel>
-            <CheckBox Content="Auto-accept for this session"
-                      IsChecked="{Binding AutoAcceptIncomingFileForSession, Mode=TwoWay}"
+            <CheckBox x:Name="AutoAcceptOfferCheckBox" Content="Auto-accept for this session"
                       VerticalAlignment="Center" />
             <Button Classes="primary" Content="Receive" Click="OnAcceptFileOfferClick" VerticalAlignment="Center" />
             <Button Classes="secondary" Content="Decline" Click="OnDeclineFileOfferClick" VerticalAlignment="Center" />

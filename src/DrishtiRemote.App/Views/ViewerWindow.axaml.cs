@@ -480,10 +480,17 @@ public partial class ViewerWindow : Window
         await _viewModel.SendFilesAsync(paths);
     }
 
-    private void OnAcceptFileOfferClick(object? sender, RoutedEventArgs e) =>
-        _viewModel.AcceptIncomingFileOffer(_viewModel.AutoAcceptIncomingFileForSession);
+    private void OnAcceptFileOfferClick(object? sender, RoutedEventArgs e)
+    {
+        _viewModel.AcceptIncomingFileOffer(AutoAcceptOfferCheckBox.IsChecked == true);
+        AutoAcceptOfferCheckBox.IsChecked = false;
+    }
 
-    private void OnDeclineFileOfferClick(object? sender, RoutedEventArgs e) => _viewModel.DeclineIncomingFileOffer();
+    private void OnDeclineFileOfferClick(object? sender, RoutedEventArgs e)
+    {
+        AutoAcceptOfferCheckBox.IsChecked = false;
+        _viewModel.DeclineIncomingFileOffer();
+    }
 
     private void OnOfferBannerPointerPressed(object? sender, PointerPressedEventArgs e) => e.Handled = true;
 
