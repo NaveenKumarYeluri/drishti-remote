@@ -1661,7 +1661,7 @@ internal sealed class HostSessionRunner
 
         try
         {
-            if (accepted)
+            if (accepted && !pending.Cancellation.IsCancellationRequested && !ct.IsCancellationRequested)
             {
                 if (pending.Prompt.AutoAcceptForSession)
                 {
