@@ -44,6 +44,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private readonly IClipboardAccess _clipboard;
     private readonly string _recordingsDirectory;
     private readonly IAudioPlayback _audioPlayback;
+    private readonly Func<Task<string?>>? _reconnectAction;
     private readonly DateTimeOffset _startedAt = DateTimeOffset.UtcNow;
 
     private readonly DispatcherTimer _statsTimer;
@@ -84,6 +85,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private bool _clipboardFilesSyncing;
     private bool _initializing = true;
     private bool _isConnected = true;
+    private bool _isReconnecting;
     private bool _showOverlay;
     private string _overlayTitle = string.Empty;
     private string _overlayMessage = string.Empty;
@@ -112,8 +114,9 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         ControllerService controller,
         ControllerSessionInfo info,
         AppSettings settings,
-        Action<SessionHistoryEntry> recordHistory)
-        : this(controller, info, settings, recordHistory, SystemClipboard)
+        Action<SessionHistoryEntry> recordHistory,
+        Func<Task<string?>>? reconnectAction = null)
+        : this(controller, info, settings, recordHistory, SystemClipboard, reconnectAction: reconnectAction)
     {
     }
 
@@ -124,7 +127,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         Action<SessionHistoryEntry> recordHistory,
         IClipboardAccess clipboard,
         string? recordingsDirectory = null,
-        IAudioPlayback? audioPlayback = null)
+        IAudioPlayback? audioPlayback = null,
+        Func<Task<string?>>? reconnectAction = null)
     {
         _controller = controller;
         _info = info;
@@ -135,6 +139,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             ? SessionRecordingConstants.DefaultRecordingsDirectory
             : recordingsDirectory.Trim();
         _audioPlayback = audioPlayback ?? new WindowsAudioPlayback();
+        _reconnectAction = reconnectAction;
 
         HostName = info.HostName;
         TransportLabel = info.TransportKind == TransportKind.DirectUdp
@@ -253,6 +258,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    public event Action? CloseRequested;
+
     public bool IsConnected
     {
         get => _isConnected;
@@ -263,12 +270,23 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
                 OnPropertyChanged(nameof(CanSendFile));
                 OnPropertyChanged(nameof(CanSendChat));
                 OnPropertyChanged(nameof(CanRecord));
+                OnPropertyChanged(nameof(HasReconnectAction));
+                OnPropertyChanged(nameof(CanReconnect));
+                OnPropertyChanged(nameof(ReconnectButtonText));
                 OnPropertyChanged(nameof(CanRetryFileSend));
                 SendChatCommand?.RaiseCanExecuteChanged();
                 ToggleRecordingCommand?.RaiseCanExecuteChanged();
             }
         }
     }
+
+    public bool HasReconnectAction => _reconnectAction is not null;
+
+    public bool CanReconnect => _reconnectAction is not null && !IsConnected && !_isReconnecting;
+
+    public bool IsReconnecting => _isReconnecting;
+
+    public string ReconnectButtonText => _isReconnecting ? "Reconnecting…" : "Reconnect";
 
     public bool SupportsFileTransfer => _info.SupportsFileTransfer;
 
@@ -651,6 +669,51 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         StopTimers();
         RecordHistory("disconnected");
         await _controller.DisconnectAsync();
+    }
+
+    /// <summary>
+    /// Attempts to reconnect to the same host using the in-memory connection request (no stored
+    /// password/code). Invokes <see cref="CloseRequested"/> after a new viewer is opened; on
+    /// failure the overlay message explains why the reconnect did not succeed.
+    /// </summary>
+    public async Task ReconnectAsync()
+    {
+        if (IsConnected || _isReconnecting || _reconnectAction is null)
+        {
+            return;
+        }
+
+        _isReconnecting = true;
+        OnPropertyChanged(nameof(IsReconnecting));
+        OnPropertyChanged(nameof(CanReconnect));
+        OnPropertyChanged(nameof(ReconnectButtonText));
+        string? error;
+        try
+        {
+            error = await _reconnectAction();
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        _isReconnecting = false;
+        OnPropertyChanged(nameof(IsReconnecting));
+        OnPropertyChanged(nameof(CanReconnect));
+        OnPropertyChanged(nameof(ReconnectButtonText));
+        if (error is null)
+        {
+            CloseRequested?.Invoke();
+        }
+        else
+        {
+            OverlayMessage = $"Reconnect failed: {error}";
+        }
     }
 
     /// <summary>Sends a local file to the host and shows progress/completion in the viewer notice toast.</summary>
@@ -1766,6 +1829,9 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
                 return;
             }
 
+            OnPropertyChanged(nameof(IsReconnecting));
+            OnPropertyChanged(nameof(CanReconnect));
+            OnPropertyChanged(nameof(ReconnectButtonText));
             IsConnected = false;
             _isFileSendPaused = false;
             OnPropertyChanged(nameof(IsFileSendPaused));

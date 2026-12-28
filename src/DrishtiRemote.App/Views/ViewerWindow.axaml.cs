@@ -43,6 +43,15 @@ public partial class ViewerWindow : Window
         // Typing in chat must never reach the remote host; release held keys when focus moves there.
         ChatInputBox.GotFocus += (_, _) => ReleaseAllKeys();
         _viewModel.ChatLines.CollectionChanged += OnChatLinesChanged;
+        _viewModel.CloseRequested += OnCloseRequested;
+    }
+
+    private void OnCloseRequested()
+    {
+        if (!_disposed)
+        {
+            Close();
+        }
     }
 
     protected override void OnOpened(EventArgs e)
@@ -59,6 +68,7 @@ public partial class ViewerWindow : Window
         {
             _disposed = true;
             _viewModel.ChatLines.CollectionChanged -= OnChatLinesChanged;
+            _viewModel.CloseRequested -= OnCloseRequested;
             _ = _viewModel.DisposeAsync();
         }
 
@@ -521,6 +531,18 @@ public partial class ViewerWindow : Window
     }
 
     private void OnFullscreenClick(object? sender, RoutedEventArgs e) => ToggleFullscreen();
+
+    private async void OnReconnectClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await _viewModel.ReconnectAsync();
+        }
+        catch
+        {
+            // Reconnect failures keep the overlay open with the error message.
+        }
+    }
 
     private void OnDisconnectClick(object? sender, RoutedEventArgs e) => _ = DisconnectSafelyAsync();
 

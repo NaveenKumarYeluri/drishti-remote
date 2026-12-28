@@ -27,6 +27,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private string _activeSessionText = string.Empty;
     private bool _hasUnreadChat;
     private string _unreadChatText = string.Empty;
+    private ControllerConnectRequest? _lastOutgoingRequest;
+    private bool _reconnecting;
     private bool _disposed;
 
     public MainWindowViewModel(
@@ -320,7 +322,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         AppLog.Info(
             "Connect",
             $"Outgoing session established with {info.HostName} via {(info.TransportKind == TransportKind.DirectUdp ? "direct P2P" : info.Mode == ConnectionMode.Direct ? "direct" : "relay")} using {(info.AuthMode == ControlTypes.AuthPassword ? "unattended password" : "one-time code")}.");
-        var viewer = new ViewerViewModel(controller, info, _settings, RecordHistory);
+        _lastOutgoingRequest = request;
+        var viewer = new ViewerViewModel(controller, info, _settings, RecordHistory, ReconnectLastAsync);
         var handler = ViewerRequested;
         if (handler is null)
         {
@@ -330,6 +333,63 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
         handler(viewer);
     }
+
+    /// <summary>
+    /// Reconnects to the most recent outgoing host using the in-memory request (no stored
+    /// secret). Returns null on success (a new viewer is opened), or an error message.
+    /// </summary>
+    private async Task<string?> ReconnectLastAsync()
+    {
+        var request = _lastOutgoingRequest;
+        if (request is null)
+        {
+            return "There is no recent session to reconnect.";
+        }
+
+        if (_reconnecting)
+        {
+            return "A reconnect attempt is already in progress.";
+        }
+
+        _reconnecting = true;
+        var controller = new ControllerService();
+        try
+        {
+            AppLog.Info(
+                "Connect",
+                $"Reconnecting to {infoHostLabel(request)} via {(request.Mode == ConnectionMode.Direct ? "direct" : "relay")}.");
+            var result = await controller.ConnectAsync(request);
+            if (!result.Success || result.Info is null)
+            {
+                await controller.DisposeAsync();
+                return result.ErrorMessage ?? "The connection could not be established.";
+            }
+
+            OnControllerConnected(controller, result.Info, request);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                await controller.DisposeAsync();
+            }
+            catch
+            {
+                // ignored
+            }
+
+            AppLog.Error("Connect", "Reconnect failed", ex);
+            return ex.Message;
+        }
+        finally
+        {
+            _reconnecting = false;
+        }
+    }
+
+    private static string infoHostLabel(ControllerConnectRequest request) =>
+        request.Mode == ConnectionMode.Relay ? $"device {request.Target}" : request.Target;
 
     private void RecordHistory(SessionHistoryEntry entry)
     {
