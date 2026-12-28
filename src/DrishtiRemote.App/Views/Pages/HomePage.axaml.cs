@@ -13,6 +13,31 @@ public partial class HomePage : UserControl
         InitializeComponent();
     }
 
+    private void OnTogglePauseFileSendClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is HomeViewModel viewModel)
+        {
+            viewModel.ToggleFileSendPause();
+        }
+    }
+
+    private async void OnRetryFileSendClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not HomeViewModel viewModel)
+        {
+            return;
+        }
+
+        try
+        {
+            await viewModel.RetryFileSendAsync();
+        }
+        catch (Exception ex)
+        {
+            viewModel.ShowFileError(ex.Message);
+        }
+    }
+
     private async void OnSendFileClick(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: ActiveHostSession session } ||

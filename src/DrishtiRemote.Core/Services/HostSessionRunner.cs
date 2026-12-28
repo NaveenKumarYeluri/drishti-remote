@@ -619,6 +619,30 @@ internal sealed class HostSessionRunner
 
                 while (offset < size)
                 {
+                    while (pending.IsPaused)
+                    {
+                        if (pending.ErrorMessage is not null)
+                        {
+                            return FileTransferResult.Fail(pending.ErrorMessage);
+                        }
+
+                        if (cancellationToken.IsCancellationRequested)
+                        {
+                            await SendHostFileCancelBestEffortAsync(transferId).ConfigureAwait(false);
+                            return FileTransferResult.Fail("Transfer canceled.");
+                        }
+
+                        try
+                        {
+                            await Task.Delay(50, cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            await SendHostFileCancelBestEffortAsync(transferId).ConfigureAwait(false);
+                            return FileTransferResult.Fail("Transfer canceled.");
+                        }
+                    }
+
                     if (pending.ErrorMessage is not null)
                     {
                         return FileTransferResult.Fail(pending.ErrorMessage);
@@ -719,6 +743,25 @@ internal sealed class HostSessionRunner
             }
 
             _outgoingFileGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Pauses or resumes the active host-to-controller file send between chunks. Returns false
+    /// when no outgoing host file transfer is active.
+    /// </summary>
+    public bool SetOutgoingFilePaused(bool paused)
+    {
+        lock (_outgoingFileLock)
+        {
+            var pending = _outgoingFile;
+            if (pending is null)
+            {
+                return false;
+            }
+
+            pending.IsPaused = paused;
+            return true;
         }
     }
 
@@ -849,6 +892,14 @@ internal sealed class HostSessionRunner
         public Guid Id { get; }
 
         public long ResumeOffset { get; set; }
+
+        private volatile bool _paused;
+
+        public bool IsPaused
+        {
+            get => _paused;
+            set => _paused = value;
+        }
 
         public TaskCompletionSource<bool> Accepted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 

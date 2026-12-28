@@ -54,12 +54,28 @@
               <TextBlock Text="{Binding RecordingButtonText}" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
+          <Button Classes="secondary" Click="OnTogglePauseFileSendClick"
+                  IsVisible="{Binding CanPauseFileSend}"
+                  ToolTip.Tip="Pause or resume the current file send">
+            <StackPanel Orientation="Horizontal" Spacing="7">
+              <TextBlock Text="&#xE769;" Classes="glyph" FontSize="12" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding PauseFileSendButtonText}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
           <Button Classes="secondary" Click="OnCancelFileSendClick"
                   IsVisible="{Binding IsSendingFile}"
                   ToolTip.Tip="Cancel the current file send">
             <StackPanel Orientation="Horizontal" Spacing="7">
               <TextBlock Text="&#xE711;" Classes="glyph" FontSize="12" VerticalAlignment="Center" />
               <TextBlock Text="Cancel send" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Classes="secondary" Click="OnRetryFileSendClick"
+                  IsVisible="{Binding CanRetryFileSend}"
+                  ToolTip.Tip="Retry the file(s) that failed or were not sent">
+            <StackPanel Orientation="Horizontal" Spacing="7">
+              <TextBlock Text="&#xE72C;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
+              <TextBlock Text="Retry send" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
           <Button Classes="secondary" Click="OnSendFileClick"

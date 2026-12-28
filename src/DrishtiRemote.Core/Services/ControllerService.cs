@@ -114,6 +114,7 @@ public sealed class ControllerService : IAsyncDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly object _transferGate = new();
     private readonly Dictionary<Guid, PendingFileTransfer> _pendingTransfers = new();
+    private PendingFileTransfer? _activeOutgoingFile;
     private readonly object _hostFileGate = new();
     private readonly object _hostClipboardGroupsLock = new();
     private readonly Dictionary<string, ClipboardFileBatch> _hostClipboardGroups = new();
@@ -842,6 +843,7 @@ public sealed class ControllerService : IAsyncDisposable
         lock (_transferGate)
         {
             _pendingTransfers[transferId] = pending;
+            _activeOutgoingFile = pending;
         }
 
         try
@@ -938,6 +940,30 @@ public sealed class ControllerService : IAsyncDisposable
 
                 while (offset < size)
                 {
+                    while (pending.IsPaused)
+                    {
+                        if (pending.ErrorMessage is not null)
+                        {
+                            return FileTransferResult.Fail(pending.ErrorMessage);
+                        }
+
+                        if (cancellationToken.IsCancellationRequested)
+                        {
+                            await SendFileCancelBestEffortAsync(transferId).ConfigureAwait(false);
+                            return FileTransferResult.Fail("Transfer canceled.");
+                        }
+
+                        try
+                        {
+                            await Task.Delay(50, cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            await SendFileCancelBestEffortAsync(transferId).ConfigureAwait(false);
+                            return FileTransferResult.Fail("Transfer canceled.");
+                        }
+                    }
+
                     if (pending.ErrorMessage is not null)
                     {
                         return FileTransferResult.Fail(pending.ErrorMessage);
@@ -1032,7 +1058,30 @@ public sealed class ControllerService : IAsyncDisposable
             lock (_transferGate)
             {
                 _pendingTransfers.Remove(transferId);
+                if (ReferenceEquals(_activeOutgoingFile, pending))
+                {
+                    _activeOutgoingFile = null;
+                }
             }
+        }
+    }
+
+    /// <summary>
+    /// Pauses or resumes the active controller-to-host file send between chunks. Returns false
+    /// when no outgoing file transfer is active.
+    /// </summary>
+    public bool SetFileSendPaused(bool paused)
+    {
+        lock (_transferGate)
+        {
+            var pending = _activeOutgoingFile;
+            if (pending is null)
+            {
+                return false;
+            }
+
+            pending.IsPaused = paused;
+            return true;
         }
     }
 
@@ -1824,6 +1873,14 @@ public sealed class ControllerService : IAsyncDisposable
         public Guid Id { get; }
 
         public long ResumeOffset { get; set; }
+
+        private volatile bool _paused;
+
+        public bool IsPaused
+        {
+            get => _paused;
+            set => _paused = value;
+        }
 
         public TaskCompletionSource<bool> Accepted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 

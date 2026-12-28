@@ -393,6 +393,12 @@ public sealed class HostService : IAsyncDisposable
         return runner.SendFileAsync(localPath, progress, cancellationToken);
     }
 
+    /// <summary>Pauses or resumes the active host-to-controller file send for <paramref name="sessionId"/>.</summary>
+    public bool SetFileSendPaused(Guid sessionId, bool paused)
+    {
+        return _runners.TryGetValue(sessionId, out var runner) && runner.SetOutgoingFilePaused(paused);
+    }
+
     /// <summary>Sends an encrypted chat message to the controller connected under <paramref name="sessionId"/>.</summary>
     public async Task<ChatSendResult> SendChatAsync(Guid sessionId, string text, CancellationToken cancellationToken = default)
     {

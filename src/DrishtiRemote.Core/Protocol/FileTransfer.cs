@@ -385,6 +385,9 @@ public sealed record FileTransferProgress(string FileName, long BytesTransferred
     /// <summary>True when the transfer continued from previously staged bytes instead of starting at 0.</summary>
     public bool Resumed { get; init; }
 
+    /// <summary>True while an outgoing file send is paused by the user.</summary>
+    public bool Paused { get; init; }
+
     public double Percent => TotalBytes <= 0
         ? 100
         : Math.Clamp((double)BytesTransferred / TotalBytes * 100.0, 0, 100);

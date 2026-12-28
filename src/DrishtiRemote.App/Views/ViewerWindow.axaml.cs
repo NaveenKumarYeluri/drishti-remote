@@ -410,6 +410,20 @@ public partial class ViewerWindow : Window
 
     private void OnCancelFileSendClick(object? sender, RoutedEventArgs e) => _viewModel.CancelFileSend();
 
+    private void OnTogglePauseFileSendClick(object? sender, RoutedEventArgs e) => _viewModel.ToggleFileSendPause();
+
+    private async void OnRetryFileSendClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await _viewModel.RetryFileSendAsync();
+        }
+        catch (Exception ex)
+        {
+            _viewModel.ShowFileError(ex.Message);
+        }
+    }
+
     private void OnDragOver(object? sender, DragEventArgs e)
     {
         e.DragEffects = _viewModel.CanSendFile && e.DataTransfer.Contains(DataFormat.File)

@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Avalonia.Threading;
+using DrishtiRemote.App.Services;
 using DrishtiRemote.Core.Net;
 using DrishtiRemote.Core.Protocol;
 using DrishtiRemote.Core.Services;
@@ -45,6 +46,14 @@ public sealed class HomeViewModel : ObservableObject
     private bool _hasActiveSessions;
     private string _activeSessionsSummary = string.Empty;
     private bool _isSendingFile;
+    private volatile bool _isFileSendPaused;
+    private Guid _fileSendSessionId;
+    private string _fileSendTargetName = string.Empty;
+    private int _fileSendTotal;
+    private int _currentFileSendIndex = -1;
+    private FileTransferProgress? _lastFileSendProgress;
+    private List<string>? _retryFilePaths;
+    private Guid _retrySessionId;
     private int _directPort = AppSettings.DefaultDirectPort;
     private int _addressRefreshTicks;
 
@@ -285,10 +294,21 @@ public sealed class HomeViewModel : ObservableObject
             Volatile.Write(ref _isSendingFile, value);
             OnPropertyChanged();
             OnPropertyChanged(nameof(CanSendFiles));
+            OnPropertyChanged(nameof(CanPauseFileSend));
+            OnPropertyChanged(nameof(CanRetryFileSend));
         }
     }
 
     public bool CanSendFiles => !IsSendingFile && ActiveSessions.Any(s => s.CanOfferFiles);
+
+    public bool CanPauseFileSend => IsSendingFile;
+
+    public bool IsFileSendPaused => _isFileSendPaused;
+
+    public string PauseFileSendButtonText => _isFileSendPaused ? "Resume send" : "Pause send";
+
+    public bool CanRetryFileSend =>
+        !IsSendingFile && _retryFilePaths is { Count: > 0 } && ActiveSessions.Any(s => s.Id == _retrySessionId);
 
     public string ActiveSessionsSummary
     {
@@ -407,6 +427,7 @@ public sealed class HomeViewModel : ObservableObject
         SyncCollection(ActiveSessions, status.Sessions);
         HasActiveSessions = ActiveSessions.Count > 0;
         OnPropertyChanged(nameof(CanSendFiles));
+        OnPropertyChanged(nameof(CanRetryFileSend));
         ActiveSessionsSummary = ActiveSessions.Count == 1
             ? $"{ActiveSessions[0].ControllerName} connected via {ActiveSessions[0].TransportLabel.ToLowerInvariant()}"
             : $"{ActiveSessions.Count} remote sessions active";
@@ -473,10 +494,21 @@ public sealed class HomeViewModel : ObservableObject
         }
 
         var targetName = session?.ControllerName ?? "the remote PC";
+        _retryFilePaths = null;
+        _isFileSendPaused = false;
+        _fileSendSessionId = sessionId;
+        _fileSendTargetName = targetName;
+        _fileSendTotal = localPaths.Count;
+        _currentFileSendIndex = 0;
+        _lastFileSendProgress = null;
         IsSendingFile = true;
+        OnPropertyChanged(nameof(IsFileSendPaused));
+        OnPropertyChanged(nameof(PauseFileSendButtonText));
+        OnPropertyChanged(nameof(CanRetryFileSend));
         var sent = 0;
         var failures = 0;
         var lastError = string.Empty;
+        var unsent = new List<string>();
         try
         {
             for (var i = 0; i < localPaths.Count; i++)
@@ -485,9 +517,15 @@ public sealed class HomeViewModel : ObservableObject
                 {
                     failures++;
                     lastError = "the session ended";
+                    for (var j = i; j < localPaths.Count; j++)
+                    {
+                        unsent.Add(localPaths[j]);
+                    }
+
                     break;
                 }
 
+                _currentFileSendIndex = i;
                 var localPath = localPaths[i];
                 var displayName = Path.GetFileName(localPath);
                 var ordinal = i + 1;
@@ -502,10 +540,12 @@ public sealed class HomeViewModel : ObservableObject
                     {
                         if (IsSendingFile)
                         {
-                            var verb = p.Resumed ? "Resuming" : "Sending";
-                            Notice = localPaths.Count == 1
-                                ? $"{verb} {p.FileName} to {targetName} · {p.Percent:0}%"
-                                : $"{verb} {p.FileName} ({fileIndex + 1}/{localPaths.Count}) to {targetName} · {p.Percent:0}%";
+                            _lastFileSendProgress = p;
+                            if (!_isFileSendPaused)
+                            {
+                                var verb = p.Resumed ? "Resuming" : "Sending";
+                                Notice = FormatFileProgress(verb, p.FileName, p, targetName, fileIndex + 1, localPaths.Count);
+                            }
                         }
                     }
                 }));
@@ -519,8 +559,14 @@ public sealed class HomeViewModel : ObservableObject
                 {
                     failures++;
                     lastError = $"{displayName}: {result.ErrorMessage}";
+                    unsent.Add(localPath);
                     if (!ActiveSessions.Any(s => s.Id == sessionId))
                     {
+                        for (var j = i + 1; j < localPaths.Count; j++)
+                        {
+                            unsent.Add(localPaths[j]);
+                        }
+
                         break;
                     }
                 }
@@ -528,7 +574,16 @@ public sealed class HomeViewModel : ObservableObject
         }
         finally
         {
+            _retryFilePaths = unsent.Count > 0 ? unsent : null;
+            _retrySessionId = sessionId;
+            _currentFileSendIndex = -1;
+            _fileSendTotal = 0;
+            _lastFileSendProgress = null;
+            _isFileSendPaused = false;
             IsSendingFile = false;
+            OnPropertyChanged(nameof(IsFileSendPaused));
+            OnPropertyChanged(nameof(PauseFileSendButtonText));
+            OnPropertyChanged(nameof(CanRetryFileSend));
         }
 
         lock (_noticeGate)
@@ -548,6 +603,71 @@ public sealed class HomeViewModel : ObservableObject
                 Notice = $"Sent {sent} of {localPaths.Count} files to {targetName}; {failures} failed.";
             }
         }
+    }
+
+    /// <summary>Pauses or resumes the active host-to-controller file send between chunks.</summary>
+    public void ToggleFileSendPause()
+    {
+        if (!IsSendingFile)
+        {
+            return;
+        }
+
+        var paused = !_isFileSendPaused;
+        if (!_host.SetFileSendPaused(_fileSendSessionId, paused))
+        {
+            return;
+        }
+
+        _isFileSendPaused = paused;
+        OnPropertyChanged(nameof(IsFileSendPaused));
+        OnPropertyChanged(nameof(PauseFileSendButtonText));
+        lock (_noticeGate)
+        {
+            var progress = _lastFileSendProgress;
+            if (progress is not null)
+            {
+                var verb = paused ? "Paused" : progress.Resumed ? "Resuming" : "Sending";
+                Notice = FormatFileProgress(
+                    verb,
+                    progress.FileName,
+                    progress,
+                    _fileSendTargetName,
+                    Math.Max(1, _currentFileSendIndex + 1),
+                    Math.Max(1, _fileSendTotal));
+            }
+            else if (paused)
+            {
+                Notice = "File send paused.";
+            }
+        }
+    }
+
+    /// <summary>Retries the files that failed or were not sent to the last controller session.</summary>
+    public async Task RetryFileSendAsync()
+    {
+        if (IsSendingFile || _retryFilePaths is not { Count: > 0 } || !CanRetryFileSend)
+        {
+            return;
+        }
+
+        var sessionId = _retrySessionId;
+        var paths = _retryFilePaths.ToArray();
+        await SendFilesAsync(sessionId, paths);
+    }
+
+    private static string FormatFileProgress(
+        string verb,
+        string fileName,
+        FileTransferProgress progress,
+        string targetName,
+        int ordinal,
+        int total)
+    {
+        var bytes = $"{SessionDiagnostics.FormatBytes(progress.BytesTransferred)} / {SessionDiagnostics.FormatBytes(progress.TotalBytes)}";
+        return total <= 1
+            ? $"{verb} {fileName} to {targetName} · {progress.Percent:0}% · {bytes}"
+            : $"{verb} {fileName} ({ordinal}/{total}) to {targetName} · {progress.Percent:0}% · {bytes}";
     }
 
     private void OnTimerTick()

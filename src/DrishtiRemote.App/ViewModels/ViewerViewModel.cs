@@ -95,8 +95,12 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private double _lastMoveNx = double.NaN;
     private double _lastMoveNy = double.NaN;
     private volatile bool _isSendingFile;
+    private volatile bool _isFileSendPaused;
     private CancellationTokenSource? _fileSendCts;
     private volatile int _currentFileSendIndex = -1;
+    private int _fileSendTotal;
+    private FileTransferProgress? _lastFileSendProgress;
+    private List<string>? _lastFailedFileSendPaths;
     private HostFileOffer? _incomingFileOffer;
     private string _incomingFileOfferText = string.Empty;
     private bool _isChatOpen;
@@ -259,6 +263,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
                 OnPropertyChanged(nameof(CanSendFile));
                 OnPropertyChanged(nameof(CanSendChat));
                 OnPropertyChanged(nameof(CanRecord));
+                OnPropertyChanged(nameof(CanRetryFileSend));
                 SendChatCommand?.RaiseCanExecuteChanged();
                 ToggleRecordingCommand?.RaiseCanExecuteChanged();
             }
@@ -272,6 +277,16 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     public bool CanSendFile => IsConnected && SupportsFileTransfer && !IsViewOnly && !_isSendingFile;
 
     public bool CanCancelFileSend => _isSendingFile;
+
+    public bool CanPauseFileSend => _isSendingFile;
+
+    public bool IsFileSendPaused => _isFileSendPaused;
+
+    public string PauseFileSendButtonText => _isFileSendPaused ? "Resume send" : "Pause send";
+
+    public bool CanRetryFileSend =>
+        IsConnected && SupportsFileTransfer && !IsViewOnly && !_isSendingFile &&
+        _lastFailedFileSendPaths is { Count: > 0 };
 
     public bool IsAudioSupported => _info.SupportsAudio;
 
@@ -644,7 +659,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     /// <summary>
     /// Sends one or more local files to the host sequentially. The host accepts one transfer at a
     /// time, so queued files start only after the previous one completes. Cancelling stops the
-    /// current transfer and leaves the remaining queue unsent.
+    /// current transfer and leaves the remaining queue unsent. The active send can be paused and
+    /// resumed between chunks; failed/canceled files are retained for a quick retry.
     /// </summary>
     public async Task SendFilesAsync(IReadOnlyList<string> localPaths)
     {
@@ -653,18 +669,27 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
+        _lastFailedFileSendPaths = null;
         _isSendingFile = true;
+        _isFileSendPaused = false;
+        _lastFileSendProgress = null;
+        _fileSendTotal = localPaths.Count;
         _currentFileSendIndex = 0;
         _noticeTimer.Stop();
         OnPropertyChanged(nameof(IsSendingFile));
         OnPropertyChanged(nameof(CanSendFile));
         OnPropertyChanged(nameof(CanCancelFileSend));
+        OnPropertyChanged(nameof(CanPauseFileSend));
+        OnPropertyChanged(nameof(IsFileSendPaused));
+        OnPropertyChanged(nameof(PauseFileSendButtonText));
+        OnPropertyChanged(nameof(CanRetryFileSend));
 
         using var cts = new CancellationTokenSource();
         _fileSendCts = cts;
 
         var sent = new List<string>();
         var failures = new List<string>();
+        var unsent = new List<string>();
         string? finalNotice = null;
         try
         {
@@ -672,6 +697,11 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             {
                 if (cts.IsCancellationRequested || !IsConnected)
                 {
+                    for (var j = i; j < localPaths.Count; j++)
+                    {
+                        unsent.Add(localPaths[j]);
+                    }
+
                     break;
                 }
 
@@ -690,10 +720,12 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
                     {
                         if (IsConnected && IsSendingFile && _currentFileSendIndex == fileIndex)
                         {
-                            var verb = p.Resumed ? "Resuming" : "Sending";
-                            NoticeText = localPaths.Count == 1
-                                ? $"{verb} {p.FileName} · {p.Percent:0}%"
-                                : $"{verb} {p.FileName} ({ordinal}/{localPaths.Count}) · {p.Percent:0}%";
+                            _lastFileSendProgress = p;
+                            if (!_isFileSendPaused)
+                            {
+                                var verb = p.Resumed ? "Resuming" : "Sending";
+                                NoticeText = FormatFileProgress(verb, p.FileName, p, ordinal, localPaths.Count);
+                            }
                         }
                     }
                 }));
@@ -711,8 +743,14 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
                 else
                 {
                     failures.Add($"{displayName}: {result.ErrorMessage}");
+                    unsent.Add(localPath);
                     if (!IsConnected)
                     {
+                        for (var j = i + 1; j < localPaths.Count; j++)
+                        {
+                            unsent.Add(localPaths[j]);
+                        }
+
                         break;
                     }
                 }
@@ -764,11 +802,19 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
                 _fileSendCts = null;
             }
 
+            _lastFailedFileSendPaths = unsent.Count > 0 ? unsent : null;
             _currentFileSendIndex = -1;
+            _fileSendTotal = 0;
+            _lastFileSendProgress = null;
             _isSendingFile = false;
+            _isFileSendPaused = false;
             OnPropertyChanged(nameof(IsSendingFile));
             OnPropertyChanged(nameof(CanSendFile));
             OnPropertyChanged(nameof(CanCancelFileSend));
+            OnPropertyChanged(nameof(CanPauseFileSend));
+            OnPropertyChanged(nameof(IsFileSendPaused));
+            OnPropertyChanged(nameof(PauseFileSendButtonText));
+            OnPropertyChanged(nameof(CanRetryFileSend));
         }
 
         // Apply the final notice after clearing the sending state so any queued progress
@@ -784,6 +830,70 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>Stops the current file transfer and any queued files. Partial host-side data is deleted.</summary>
     public void CancelFileSend() => _fileSendCts?.Cancel();
+
+    /// <summary>Pauses or resumes the active outgoing file send between chunks.</summary>
+    public void ToggleFileSendPause()
+    {
+        if (!_isSendingFile)
+        {
+            return;
+        }
+
+        var paused = !_isFileSendPaused;
+        if (!_controller.SetFileSendPaused(paused))
+        {
+            return;
+        }
+
+        _isFileSendPaused = paused;
+        OnPropertyChanged(nameof(IsFileSendPaused));
+        OnPropertyChanged(nameof(PauseFileSendButtonText));
+        lock (_noticeGate)
+        {
+            var progress = _lastFileSendProgress;
+            if (progress is not null)
+            {
+                _noticeTimer.Stop();
+                var verb = paused ? "Paused" : progress.Resumed ? "Resuming" : "Sending";
+                NoticeText = FormatFileProgress(
+                    verb,
+                    progress.FileName,
+                    progress,
+                    Math.Max(1, _currentFileSendIndex + 1),
+                    Math.Max(1, _fileSendTotal));
+            }
+            else if (paused)
+            {
+                _noticeTimer.Stop();
+                NoticeText = "File send paused.";
+            }
+        }
+    }
+
+    /// <summary>Retries the files that failed or were not sent in the previous attempt.</summary>
+    public async Task RetryFileSendAsync()
+    {
+        if (_isSendingFile || _lastFailedFileSendPaths is not { Count: > 0 } || !CanSendFile)
+        {
+            return;
+        }
+
+        var paths = _lastFailedFileSendPaths.ToArray();
+        await SendFilesAsync(paths);
+    }
+
+    private static string FormatFileProgress(
+        string verb,
+        string fileName,
+        FileTransferProgress progress,
+        int ordinal,
+        int total)
+    {
+        var bytes = $"{SessionDiagnostics.FormatBytes(progress.BytesTransferred)} / {SessionDiagnostics.FormatBytes(progress.TotalBytes)}";
+        return total <= 1
+            ? $"{verb} {fileName} · {progress.Percent:0}% · {bytes}"
+            : $"{verb} {fileName} ({ordinal}/{total}) · {progress.Percent:0}% · {bytes}";
+    }
 
     /// <summary>Accepts the host's pending file offer and starts receiving it.</summary>
     public void AcceptIncomingFileOffer()
@@ -1605,7 +1715,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
             _noticeTimer.Stop();
             var verb = progress.Resumed ? "Resuming" : "Receiving";
-            NoticeText = $"{verb} {progress.FileName} · {progress.Percent:0}%";
+            NoticeText = $"{verb} {progress.FileName} · {progress.Percent:0}% · " +
+                $"{SessionDiagnostics.FormatBytes(progress.BytesTransferred)} / {SessionDiagnostics.FormatBytes(progress.TotalBytes)}";
         });
     }
 
@@ -1656,6 +1767,10 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             }
 
             IsConnected = false;
+            _isFileSendPaused = false;
+            OnPropertyChanged(nameof(IsFileSendPaused));
+            OnPropertyChanged(nameof(PauseFileSendButtonText));
+            OnPropertyChanged(nameof(CanPauseFileSend));
             _ = StopRecordingAsync();
             StopAudioPlayback();
             StopTimers();

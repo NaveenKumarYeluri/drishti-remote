@@ -26,7 +26,15 @@
       </Grid>
 
       <Border Classes="infoBox" IsVisible="{Binding HasNotice}">
-        <TextBlock Text="{Binding Notice}" />
+        <StackPanel Spacing="8">
+          <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsSendingFile}">
+            <Button Classes="secondary" Content="{Binding PauseFileSendButtonText}" Click="OnTogglePauseFileSendClick" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding CanRetryFileSend}">
+            <Button Classes="primary" Content="Retry send" Click="OnRetryFileSendClick" />
+          </StackPanel>
+        </StackPanel>
       </Border>
       <Border Classes="errorBox" IsVisible="{Binding IsPaused}">
         <TextBlock Text="Incoming connections are paused. Nobody can connect to this PC until you turn Accept connections back on." />
