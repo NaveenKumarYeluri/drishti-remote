@@ -10,7 +10,7 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 - One-time codes (40 bits, 5-minute rotation + rotate after use).
 - Control message DTO/serializer, video frame codec, session packet codec (video, control, clipboard text/image, file chunk, host-to-controller audio).
 - Host-to-controller system audio streaming: packet kind 6 (48 kHz, 16-bit stereo little-endian PCM, 20 ms / 3840-byte chunks, 16 KiB max) guarded by `session_info.supportsAudio`; host opt-in only, unavailable in old peers.
-- Direct P2P UDP hole punching: `UdpTransport` reliable ordered datagram transport (1200-byte datagrams, fragmentation, 128-fragment window, cumulative + 128-bit selective ACKs, retransmission with backoff, keepalives, 30 s idle timeout, token validation), `UdpReflection` (`DRR1`/`DRA1` endpoint discovery) and `P2PNegotiator` (relay-mediated offer/probe/commit/abort with handshake-safe fallback replay).
+- Direct P2P UDP hole punching: `UdpTransport` reliable ordered datagram transport over IPv4 or IPv6 (1200-byte datagrams, fragmentation, 128-fragment window, cumulative + 128-bit selective ACKs, retransmission with backoff, keepalives, 30 s idle timeout, token validation, Windows ICMP-reset hardening), `UdpReflection` (`DRR1` request with `DRA1` IPv4 / `DRA6` IPv6 endpoint discovery) and `P2PNegotiator` (multi-socket IPv4/IPv6 candidates — up to two UDP ports per family — version 2 `DRP2` probe/ack with socket selection, host-authoritative pair convergence, legacy `DRP1` v1 interop, relay-mediated offer/commit/abort with handshake-safe fallback replay).
 - Host and controller handshakes with mutual proofs, approval flow, and user-facing errors.
 - View-only session negotiation (`hello.viewOnly`, `accepted.viewOnly`, `session_info.viewOnly`) with host-side enforcement and controller-side defense-in-depth.
 - Direct TCP transport with length-prefixed text/binary framing.
@@ -21,7 +21,7 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 - Host registration by 9-digit ID, controller connect pairing, text and binary forwarding keyed by session GUID.
 - Authorization: rejects relay attempts from unpaired sockets; size and rate limits.
 - Pause mode (`relay_paused`) and loopback-only token-authenticated lifecycle control endpoint (`/internal/control`), used by the Windows app's local relay controls.
-- Optional UDP reflection endpoint (default same numeric port as HTTP, `DRISHTI_UDP_PORT` override) for P2P endpoint discovery; capability signaling (`supportsP2P`, `p2p`, `udpPort`) only enables hole punching when the reflector and both peers support it; `/healthz` and `/api/info` report `udpPort`.
+- Optional dual-stack UDP reflection endpoint (default same numeric port as HTTP, `DRISHTI_UDP_PORT` override) for P2P endpoint discovery (`DRA1` IPv4 / `DRA6` IPv6); capability signaling (`supportsP2P`, `p2p`, `udpPort`) only enables hole punching when the reflector and both peers support it; `/healthz` and `/api/info` report `udpPort`.
 - Docker, docker-compose (publishes TCP and UDP 47800), and Caddy example.
 
 ### LAN and Windows platform
@@ -69,7 +69,7 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 2. **Broader app-side automated tests**: `VirtualKeys` mapping, Settings/Connect/Sessions/AddressBook/LocalRelay view models, and viewer/main-window/host-chat/home view models (presets, clipboard, file queue/offers, chat, overlays, history, consent, unread banners) are covered headlessly; remaining candidates are window-level UI tests (drag/drop, focus isolation, fullscreen restore) where Avalonia supports them.
 3. **UX polish**: clearer first-run guidance, connection quality indicator + copyable diagnostics (done), rotating log files + export from Settings (done).
 4. **Hardening**: pin GitHub Actions by commit SHA, code-sign the Windows app and sign update packages/checksums, dependency review, fuzzing of parsers and relay server, and an external security audit.
-5. **Networking**: NAT traversal refinements for direct P2P (port prediction, IPv6 UDP, mid-session fallback to relay), IPv6 support, HTTP proxy support.
+5. **Networking**: remaining P2P refinements (mid-session fallback to relay), HTTP proxy support, broader IPv6 connectivity polish.
 6. **Windows service / unattended mode**: run without an interactive desktop session (session 0 capture limitations), auto-start as a service, UAC elevation support.
 7. **Multi-platform**: Linux host/controller (X11/Wayland + uinput/Portal), Android client, shared UI core.
 

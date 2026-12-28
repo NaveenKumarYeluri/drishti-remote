@@ -6,7 +6,7 @@ Drishti Remote works without a server on a LAN (direct TCP + discovery). For con
 
 - A Linux or Windows host with Docker, or the .NET 11 runtime if you run a published binary.
 - An inbound TCP port for WebSockets: `47800` by default.
-- Optional: an inbound UDP port on the same relay host for P2P hole punching endpoint reflection: `47800` by default (the same numeric port as the WebSocket port, or set `DRISHTI_UDP_PORT`). Without it, sessions still work through the relay; P2P is simply not attempted.
+- Optional: an inbound UDP port on the same relay host for P2P hole punching endpoint reflection: `47800` by default (the same numeric port as the WebSocket port, or set `DRISHTI_UDP_PORT`). The reflector prefers a dual-stack UDP socket (IPv4 + IPv6) and falls back to IPv4 when IPv6 is unavailable. Without it, sessions still work through the relay; P2P is simply not attempted.
 - For internet use, a DNS name and TLS certificate. Use `wss://` in the app.
 
 Resource target: ~30–80 MB RAM idle for the relay process. There is no database.
@@ -88,7 +88,7 @@ For Windows use `-r win-x64` and run `publish\server\DrishtiRemote.Server.exe`. 
 Configuration:
 
 - `DRISHTI_URLS` (or ASP.NET Core `urls`) controls the listen address. Default: `http://0.0.0.0:47800`.
-- `DRISHTI_UDP_PORT` overrides the UDP reflection port used for P2P hole punching. Default: the port from `DRISHTI_URLS` (fallback `47800`). Set an invalid/zero value or leave the port unusable to disable reflection and run relay-only.
+- `DRISHTI_UDP_PORT` overrides the UDP reflection port used for P2P hole punching. Default: the port from `DRISHTI_URLS` (fallback `47800`). Set an invalid/zero value or leave the port unusable to disable reflection and run relay-only. The server binds a dual-stack IPv6 socket for IPv4 + IPv6 reflection when the OS supports it, otherwise IPv4 only.
 - `ASPNETCORE_URLS` is also honored by the runtime.
 - `DRISHTI_CONTROL_TOKEN` enables the loopback-only `POST /internal/control` lifecycle endpoint (`pause`, `resume`, `shutdown`) authenticated by the `X-Drishti-Control-Token` header. Leave it unset for normal standalone/Docker deployments.
 - The app's Relay URL is separate: set it in Drishti Remote → Settings → Relay URL.
@@ -151,7 +151,7 @@ server {
 
 Set the app's Relay URL to `wss://relay.example.com`.
 
-P2P hole punching uses UDP reflection directly on the relay host, not through the HTTP reverse proxy. Keep the relay's UDP port reachable (for example allow UDP `47800` in the firewall). If only TCP through the proxy is reachable, P2P negotiation fails safely and every session uses the relayed WebSocket path.
+P2P hole punching uses UDP reflection directly on the relay host, not through the HTTP reverse proxy. Keep the relay's UDP port reachable on IPv4 (and IPv6 if you use IPv6 P2P) (for example allow UDP `47800` in the firewall). If only TCP through the proxy is reachable, P2P negotiation fails safely and every session uses the relayed WebSocket path.
 
 ## Firewall and network
 
@@ -172,7 +172,7 @@ P2P hole punching uses UDP reflection directly on the relay host, not through th
 | `GET /api/info` | Server name, version, protocol version, counts, and `udpPort` |
 | `WS /ws/host` | Host registration and session frames |
 | `WS /ws/control` | Controller connect requests and session frames |
-| `UDP 47800` | Stateless UDP endpoint reflection for P2P hole punching (when enabled; `DRR1` nonce request → `DRA1` observed IPv4/port response) |
+| `UDP 47800` | Stateless dual-stack UDP endpoint reflection for P2P hole punching (when enabled; `DRR1` nonce request → `DRA1` IPv4 / `DRA6` IPv6 observed-endpoint response) |
 | `POST /internal/control` | Loopback-only pause/resume/shutdown when `DRISHTI_CONTROL_TOKEN` is set (used by the app-local launcher) |
 
 ## Scaling and limits
