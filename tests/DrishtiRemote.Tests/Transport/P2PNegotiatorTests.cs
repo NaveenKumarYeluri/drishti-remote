@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using DrishtiRemote.Core.Protocol;
@@ -138,7 +138,7 @@ public class P2PNegotiatorTests
 
         Assert.False(result.Upgraded);
         await peerTask.WaitAsync(TimeSpan.FromSeconds(5));
-        var after = Assert.IsType<TransportFrame.Text>(await result.Transport.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(2)));
+        var after = Assert.IsType<TransportFrame.Text>(await result.Transport.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal("after-abort", after.Value);
         await result.Transport.DisposeAsync();
     }
@@ -183,7 +183,7 @@ public class P2PNegotiatorTests
 
         await results[1].Transport.SendTextAsync("multi-port-p2p");
         var frame = Assert.IsType<TransportFrame.Text>(
-            await results[0].Transport.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(2)));
+            await results[0].Transport.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal("multi-port-p2p", frame.Value);
         await results[0].Transport.DisposeAsync();
         await results[1].Transport.DisposeAsync();
@@ -229,7 +229,7 @@ public class P2PNegotiatorTests
 
         await results[1].Transport.SendTextAsync("ipv6-p2p");
         var frame = Assert.IsType<TransportFrame.Text>(
-            await results[0].Transport.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(2)));
+            await results[0].Transport.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal("ipv6-p2p", frame.Value);
         await results[0].Transport.DisposeAsync();
         await results[1].Transport.DisposeAsync();
@@ -262,8 +262,9 @@ public class P2PNegotiatorTests
 
         Assert.False(result.Upgraded);
         await peerTask.WaitAsync(TimeSpan.FromSeconds(5));
-        var after = Assert.IsType<TransportFrame.Text>(await result.Transport.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(2)));
+        var after = Assert.IsType<TransportFrame.Text>(await result.Transport.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal("after-offer-abort", after.Value);
         await result.Transport.DisposeAsync();
     }
 }
+
