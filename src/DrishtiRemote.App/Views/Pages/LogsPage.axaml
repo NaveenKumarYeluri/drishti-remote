@@ -1,0 +1,78 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="DrishtiRemote.App.Views.Pages.LogsPage"
+             Foreground="{DynamicResource TextPrimaryBrush}">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="30,26,30,30" Spacing="18" MaxWidth="980">
+      <StackPanel Spacing="4">
+        <TextBlock Text="Diagnostics &amp; logs" Classes="h1" />
+        <TextBlock Text="Connection events and errors are written to a rotating log (up to 5 files, 512 KB each). Passwords, one-time codes, clipboard text, and screen contents are never written." Classes="subtitle" TextWrapping="Wrap" />
+      </StackPanel>
+
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <Border Classes="subtle">
+            <StackPanel Spacing="4">
+              <TextBlock Text="LOG FOLDER" Classes="label" />
+              <TextBlock Text="{Binding Settings.Logs.DirectoryPath}" Classes="caption mono" TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Classes="secondary" Content="Export logs" Click="OnExportLogsClick"
+                    ToolTip.Tip="Save a text report of the retained logs to share for troubleshooting" />
+            <Button Classes="secondary" Content="Open logs folder" Click="OnOpenLogsFolderClick" />
+            <Button Classes="ghost" Content="Refresh" Command="{Binding Settings.Logs.RefreshCommand}" />
+          </StackPanel>
+          <TextBlock Text="{Binding Settings.Logs.SummaryText}" Classes="caption" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <TextBlock Text="Delete logs" Classes="h2" />
+          <Grid ColumnDefinitions="Auto,160,*" ColumnSpacing="12">
+            <TextBlock Text="Delete logs older than" Classes="muted" VerticalAlignment="Center" />
+            <NumericUpDown Grid.Column="1" Value="{Binding Settings.Logs.DeleteDays, Mode=TwoWay}"
+                           Minimum="1" Maximum="365" Increment="1" FormatString="0" Width="130" HorizontalAlignment="Left" />
+            <TextBlock Grid.Column="2" Text="days" Classes="caption" VerticalAlignment="Center" />
+          </Grid>
+          <Button Classes="secondary" Content="Delete older logs" Click="OnDeleteOlderLogsClick" HorizontalAlignment="Left" />
+          <Grid ColumnDefinitions="Auto,160,*" ColumnSpacing="12">
+            <TextBlock Text="Keep latest" Classes="muted" VerticalAlignment="Center" />
+            <NumericUpDown Grid.Column="1" Value="{Binding Settings.Logs.KeepFiles, Mode=TwoWay}"
+                           Minimum="1" Maximum="5" Increment="1" FormatString="0" Width="130" HorizontalAlignment="Left" />
+            <TextBlock Grid.Column="2" Text="log files" Classes="caption" VerticalAlignment="Center" />
+          </Grid>
+          <Button Classes="secondary" Content="Delete extra log files" Click="OnKeepLatestLogsClick" HorizontalAlignment="Left" />
+          <Button Classes="dangerOutline" Content="Delete all logs" Click="OnDeleteAllLogsClick" HorizontalAlignment="Left" />
+          <TextBlock Text="{Binding Settings.Logs.StatusMessage}" Classes="statusText"
+                     Classes.success="{Binding Settings.Logs.IsStatusSuccess}" Classes.error="{Binding Settings.Logs.IsStatusError}"
+                     IsVisible="{Binding Settings.Logs.HasStatus}" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card">
+        <StackPanel Spacing="12">
+          <TextBlock Text="Retained log files" Classes="h2" />
+          <TextBlock Text="No log files yet." Classes="caption" IsVisible="{Binding Settings.Logs.IsEmpty}" />
+          <ItemsControl ItemsSource="{Binding Settings.Logs.Files}" IsVisible="{Binding Settings.Logs.HasFiles}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Classes="subtle" Margin="0,0,0,8">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding DetailText}" Classes="caption" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Classes="dangerOutline" Content="Delete" Click="OnDeleteLogFileClick"
+                            Tag="{Binding FilePath}" VerticalAlignment="Center" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

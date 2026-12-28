@@ -76,6 +76,13 @@ public sealed class HostService : IAsyncDisposable
     /// </summary>
     public event Action<ConsentPrompt>? ConsentRequested;
 
+    /// <summary>
+    /// Raised (on a background thread) when a controller offers a regular file and the host is
+    /// set to ask first. Subscribe and call <see cref="HostFileOfferPrompt.Accept"/> or
+    /// <see cref="HostFileOfferPrompt.Decline"/>; no handler declines the offer.
+    /// </summary>
+    public event Action<HostFileOfferPrompt>? FileOfferRequested;
+
     /// <summary>Raised when a session ends (or a connection attempt fails late). Persist via SettingsStore.</summary>
     public event Action<SessionHistoryEntry>? HistoryRecorded;
 
@@ -1024,7 +1031,16 @@ public sealed class HostService : IAsyncDisposable
                 }
             }
 
-            var runner = new HostSessionRunner(session, options, _capture, _input, _clipboard, result.ViewOnly, audioCapture);
+            var runner = new HostSessionRunner(
+                session,
+                options,
+                _capture,
+                _input,
+                _clipboard,
+                result.ViewOnly,
+                audioCapture,
+                result.ControllerName,
+                RequestFileOfferAsync);
             runner.ChatMessageReceived += text => AddChatMessage(id, new HostChatMessage(true, text, DateTimeOffset.UtcNow));
             _runners[id] = runner;
             _sessions[id] = info;
@@ -1060,6 +1076,26 @@ public sealed class HostService : IAsyncDisposable
             RecordHistory("incoming", info.ControllerName, transport.Kind, info.AuthMode, outcome, duration);
             NotifyStateChanged();
         }
+    }
+
+    private async Task<bool> RequestFileOfferAsync(HostFileOfferPrompt prompt, CancellationToken cancellationToken)
+    {
+        var handler = FileOfferRequested;
+        if (handler is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            handler(prompt);
+        }
+        catch
+        {
+            return false;
+        }
+
+        return await prompt.WaitForDecisionAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<bool> ApproveAsync(AuthContext context, CancellationToken cancellationToken)

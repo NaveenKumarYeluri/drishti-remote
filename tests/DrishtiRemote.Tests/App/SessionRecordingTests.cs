@@ -626,4 +626,76 @@ public class RecordingsViewModelTests
         Assert.EndsWith(Path.Combine("DrishtiRemote", "Recordings"), directory, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(directory, new RecordingsViewModel().DirectoryPath);
     }
+
+    [Fact]
+    public void VisibleLimit_ShowsLatestAndKeepsOlderInFolder()
+    {
+        var root = NewTempDir("recordings-limit");
+        try
+        {
+            var start = new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.Zero);
+            for (var i = 0; i < 12; i++)
+            {
+                CreateRecordingFile(root, $"rec-{i:D2}.drishtirec", "PC", start.AddMinutes(i));
+            }
+
+            var vm = new RecordingsViewModel(root, visibleLimit: 5);
+            Assert.Equal(5, vm.VisibleLimit);
+            Assert.Equal(5, vm.Items.Count);
+            Assert.Equal(12, vm.TotalCount);
+            Assert.True(vm.IsTruncated);
+            Assert.Equal("rec-11.drishtirec", vm.Items[0].FileName);
+            Assert.Equal("rec-07.drishtirec", vm.Items[4].FileName);
+            Assert.Contains("latest 5 of 12", vm.SummaryText);
+            Assert.Equal(12, Directory.GetFiles(root, "*.drishtirec").Length);
+
+            vm.SetVisibleLimit(10);
+            Assert.Equal(10, vm.Items.Count);
+            Assert.Equal("rec-02.drishtirec", vm.Items[9].FileName);
+
+            vm.SetVisibleLimit(20);
+            Assert.Equal(12, vm.Items.Count);
+            Assert.False(vm.IsTruncated);
+            Assert.Equal("Showing 12 recordings.", vm.SummaryText);
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public void DeleteRecording_RemovesFileInsideFolderAndRejectsOutsidePaths()
+    {
+        var root = NewTempDir("recordings-delete");
+        var outsideRoot = NewTempDir("recordings-outside");
+        try
+        {
+            var keep = CreateRecordingFile(root, "keep.drishtirec", "PC", new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.Zero));
+            var remove = CreateRecordingFile(root, "remove.drishtirec", "PC", new DateTimeOffset(2026, 12, 21, 10, 0, 0, TimeSpan.Zero));
+            var outside = CreateRecordingFile(outsideRoot, "outside.drishtirec", "PC", new DateTimeOffset(2026, 12, 21, 10, 0, 0, TimeSpan.Zero));
+
+            var vm = new RecordingsViewModel(root);
+            Assert.Equal(2, vm.Items.Count);
+            Assert.True(vm.DeleteRecording(remove));
+            Assert.False(File.Exists(remove));
+            Assert.True(File.Exists(keep));
+            Assert.Single(vm.Items);
+            Assert.Equal("Recording deleted.", vm.StatusMessage);
+            Assert.False(vm.IsStatusError);
+
+            Assert.False(vm.DeleteRecording(outside));
+            Assert.True(File.Exists(outside));
+            Assert.True(vm.IsStatusError);
+            Assert.Equal("Could not delete the recording.", vm.StatusMessage);
+
+            Assert.False(vm.DeleteRecording(remove));
+            Assert.True(vm.IsStatusError);
+        }
+        finally
+        {
+            TryDelete(root);
+            TryDelete(outsideRoot);
+        }
+    }
 }

@@ -1,0 +1,57 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="DrishtiRemote.App.Views.Pages.RecordingsPage"
+             Foreground="{DynamicResource TextPrimaryBrush}">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="30,26,30,30" Spacing="18" MaxWidth="980">
+      <StackPanel Spacing="4">
+        <TextBlock Text="Recordings" Classes="h1" />
+        <TextBlock Text="Session recordings are saved locally as .drishtirec files. They capture the remote video stream only (not chat, clipboard, or files) and stay on this PC." Classes="subtitle" TextWrapping="Wrap" />
+      </StackPanel>
+
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <Border Classes="subtle">
+            <StackPanel Spacing="4">
+              <TextBlock Text="RECORDINGS FOLDER" Classes="label" />
+              <TextBlock Text="{Binding Settings.Recordings.DirectoryPath}" Classes="caption mono" TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+            <TextBlock Text="Show latest" Classes="muted" VerticalAlignment="Center" />
+            <NumericUpDown Grid.Column="1" Value="{Binding Settings.RecordingListLimit, Mode=TwoWay}"
+                           Minimum="1" Maximum="500" Increment="5" FormatString="0" Width="140" HorizontalAlignment="Left" />
+            <TextBlock Grid.Column="2" Text="recordings (1-500)" Classes="caption" VerticalAlignment="Center" />
+          </Grid>
+          <TextBlock Text="{Binding Settings.Recordings.SummaryText}" Classes="caption"
+                     IsVisible="{Binding Settings.Recordings.HasItems}" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Classes="ghost" Content="Refresh" Command="{Binding Settings.Recordings.RefreshCommand}" />
+            <Button Classes="secondary" Content="Open recordings folder" Click="OnOpenRecordingsFolderClick" />
+          </StackPanel>
+          <TextBlock Text="No recordings yet. Start a recording from the viewer toolbar while connected to a remote PC." Classes="caption"
+                     IsVisible="{Binding Settings.Recordings.IsEmpty}" TextWrapping="Wrap" />
+          <ItemsControl ItemsSource="{Binding Settings.Recordings.Items}" IsVisible="{Binding Settings.Recordings.HasItems}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Classes="subtle" Margin="0,0,0,8">
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding DetailText}" Classes="caption" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Classes="primary" Content="Play" Click="OnPlayRecordingClick" Tag="{Binding FilePath}" VerticalAlignment="Center" />
+                    <Button Grid.Column="2" Classes="dangerOutline" Content="Delete" Click="OnDeleteRecordingClick" Tag="{Binding FilePath}" VerticalAlignment="Center" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Text="{Binding Settings.Recordings.StatusMessage}" Classes="statusText"
+                     Classes.error="{Binding Settings.Recordings.IsStatusError}"
+                     IsVisible="{Binding Settings.Recordings.HasStatus}" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

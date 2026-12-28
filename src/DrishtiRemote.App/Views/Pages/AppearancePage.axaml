@@ -1,0 +1,39 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="DrishtiRemote.App.Views.Pages.AppearancePage"
+             Foreground="{DynamicResource TextPrimaryBrush}">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="30,26,30,30" Spacing="18" MaxWidth="980">
+      <StackPanel Spacing="4">
+        <TextBlock Text="Appearance &amp; startup" Classes="h1" />
+        <TextBlock Text="Choose how Drishti Remote looks and whether it launches when you sign in. Select Save settings to apply changes." Classes="subtitle" />
+      </StackPanel>
+
+      <Border Classes="card">
+        <StackPanel Spacing="16">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <StackPanel Spacing="2">
+              <TextBlock Text="Theme" FontWeight="SemiBold" />
+              <TextBlock Text="Choose a fixed dark or light look, or follow the Windows app theme." Classes="caption" />
+            </StackPanel>
+            <ComboBox Grid.Column="1" ItemsSource="{Binding Settings.Themes}" SelectedItem="{Binding Settings.SelectedTheme, Mode=TwoWay}" Width="160" VerticalAlignment="Center" />
+          </Grid>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <StackPanel Spacing="2">
+              <TextBlock Text="Start with Windows" FontWeight="SemiBold" />
+              <TextBlock Text="Launch Drishti Remote when you sign in to Windows (current user only, no admin required)." Classes="caption" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="1" IsChecked="{Binding Settings.StartWithWindows, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
+          </Grid>
+          <Border Classes="subtle">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16">
+              <Button Grid.Column="0" Classes="primary" Content="Save settings" Command="{Binding Settings.SaveCommand}" MinWidth="150" />
+              <TextBlock Grid.Column="1" Text="{Binding Settings.StatusMessage}" Classes="statusText"
+                         Classes.success="{Binding Settings.IsStatusSuccess}" Classes.error="{Binding Settings.IsStatusError}" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

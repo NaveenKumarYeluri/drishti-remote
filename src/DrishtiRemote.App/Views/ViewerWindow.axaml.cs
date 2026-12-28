@@ -105,6 +105,12 @@ public partial class ViewerWindow : Window
             return;
         }
 
+        if (!_viewModel.IsConnected)
+        {
+            // The overlay (including the reconnect code prompt) handles input locally.
+            return;
+        }
+
         if (_viewModel.IsViewOnly || key == Key.None)
         {
             return;
@@ -158,7 +164,7 @@ public partial class ViewerWindow : Window
 
     private void OnPreviewKeyUp(object? sender, KeyEventArgs e)
     {
-        if (_disposed || ChatInputBox.IsFocused)
+        if (_disposed || ChatInputBox.IsFocused || !_viewModel.IsConnected)
         {
             return;
         }
@@ -185,7 +191,7 @@ public partial class ViewerWindow : Window
 
     private void OnPreviewTextInput(object? sender, TextInputEventArgs e)
     {
-        if (_disposed || _viewModel.IsViewOnly || ChatInputBox.IsFocused || string.IsNullOrEmpty(e.Text))
+        if (_disposed || _viewModel.IsViewOnly || ChatInputBox.IsFocused || !_viewModel.IsConnected || string.IsNullOrEmpty(e.Text))
         {
             return;
         }
@@ -474,7 +480,8 @@ public partial class ViewerWindow : Window
         await _viewModel.SendFilesAsync(paths);
     }
 
-    private void OnAcceptFileOfferClick(object? sender, RoutedEventArgs e) => _viewModel.AcceptIncomingFileOffer();
+    private void OnAcceptFileOfferClick(object? sender, RoutedEventArgs e) =>
+        _viewModel.AcceptIncomingFileOffer(_viewModel.AutoAcceptIncomingFileForSession);
 
     private void OnDeclineFileOfferClick(object? sender, RoutedEventArgs e) => _viewModel.DeclineIncomingFileOffer();
 

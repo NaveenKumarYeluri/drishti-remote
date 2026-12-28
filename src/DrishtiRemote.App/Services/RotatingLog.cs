@@ -3,6 +3,9 @@ using System.Text;
 
 namespace DrishtiRemote.App.Services;
 
+/// <summary>Display metadata for one retained rotating log file.</summary>
+public sealed record LogFileEntry(string Path, string FileName, long SizeBytes, DateTimeOffset LastWriteUtc);
+
 /// <summary>
 /// A small, privacy-conscious rolling text log. Each line is a single timestamped UTF-8 entry;
 /// control characters are flattened so callers cannot inject extra lines. When the active file
@@ -93,6 +96,189 @@ public sealed class RotatingLogWriter
         {
             return GetLogFilesUnderLock();
         }
+    }
+
+    /// <summary>Retained log files with size and last-write metadata, sorted newest first.</summary>
+    public IReadOnlyList<LogFileEntry> GetLogFileEntries()
+    {
+        lock (_gate)
+        {
+            var entries = new List<LogFileEntry>();
+            foreach (var path in GetLogFilesUnderLock())
+            {
+                try
+                {
+                    var info = new FileInfo(path);
+                    if (info.Exists)
+                    {
+                        entries.Add(new LogFileEntry(
+                            info.FullName,
+                            info.Name,
+                            info.Length,
+                            new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero)));
+                    }
+                }
+                catch
+                {
+                    // The file may have just rolled away; skip it.
+                }
+            }
+
+            entries.Sort((left, right) => right.LastWriteUtc.CompareTo(left.LastWriteUtc));
+            return entries;
+        }
+    }
+
+    /// <summary>Deletes every retained log file. Returns the number of files removed.</summary>
+    public int DeleteAllLogs()
+    {
+        lock (_gate)
+        {
+            var removed = 0;
+            foreach (var path in GetLogFilesUnderLock())
+            {
+                try
+                {
+                    File.Delete(path);
+                    removed++;
+                }
+                catch
+                {
+                    // Best effort; the file may be locked by another reader.
+                }
+            }
+
+            return removed;
+        }
+    }
+
+    /// <summary>
+    /// Deletes rotated files older than <paramref name="days"/> and trims older lines from the
+    /// active log. Returns the number of files removed or trimmed.
+    /// </summary>
+    public int DeleteLogsOlderThan(int days, DateTimeOffset? nowUtc = null)
+    {
+        if (days <= 0)
+        {
+            return 0;
+        }
+
+        var cutoff = (nowUtc ?? DateTimeOffset.UtcNow).ToUniversalTime().AddDays(-days);
+        lock (_gate)
+        {
+            var changed = 0;
+            foreach (var path in GetLogFilesUnderLock())
+            {
+                try
+                {
+                    if (string.Equals(Path.GetFullPath(path), Path.GetFullPath(ActiveLogPath), StringComparison.OrdinalIgnoreCase))
+                    {
+                        var lines = ReadAllLinesShared(path);
+                        var kept = new List<string>(lines.Length);
+                        var removedLines = 0;
+                        foreach (var line in lines)
+                        {
+                            if (TryParseLineTimestampUtc(line, out var timestamp) && timestamp < cutoff)
+                            {
+                                removedLines++;
+                            }
+                            else
+                            {
+                                kept.Add(line);
+                            }
+                        }
+
+                        if (removedLines > 0)
+                        {
+                            changed++;
+                            if (kept.Count == 0)
+                            {
+                                File.Delete(path);
+                            }
+                            else
+                            {
+                                File.WriteAllText(path, string.Join(Environment.NewLine, kept) + Environment.NewLine, Utf8NoBom);
+                            }
+                        }
+                    }
+                    else if (File.GetLastWriteTimeUtc(path) < cutoff.UtcDateTime)
+                    {
+                        File.Delete(path);
+                        changed++;
+                    }
+                }
+                catch
+                {
+                    // Best effort; skip files that cannot be removed or rewritten right now.
+                }
+            }
+
+            return changed;
+        }
+    }
+
+    /// <summary>
+    /// Keeps the newest <paramref name="keepFiles"/> log files (including the active log) and
+    /// deletes older rotated files. Returns the number of files removed.
+    /// </summary>
+    public int KeepLatestLogs(int keepFiles)
+    {
+        var keep = Math.Clamp(keepFiles, 1, _maxFiles);
+        if (keep >= _maxFiles)
+        {
+            return 0;
+        }
+
+        lock (_gate)
+        {
+            var removed = 0;
+            for (var index = keep; index < _maxFiles; index++)
+            {
+                var path = RotatedPath(index);
+                try
+                {
+                    if (File.Exists(path))
+                    {
+                        File.Delete(path);
+                        removed++;
+                    }
+                }
+                catch
+                {
+                    // Best effort.
+                }
+            }
+
+            return removed;
+        }
+    }
+
+    private static string[] ReadAllLinesShared(string path)
+    {
+        try
+        {
+            return File.ReadAllLines(path, Encoding.UTF8);
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    private static bool TryParseLineTimestampUtc(string line, out DateTimeOffset timestampUtc)
+    {
+        timestampUtc = default;
+        if (line.Length < 26 || line[0] != '[' || line[25] != ']')
+        {
+            return false;
+        }
+
+        return DateTimeOffset.TryParseExact(
+            line.AsSpan(1, 24),
+            "yyyy-MM-dd'T'HH:mm:ss.fff'Z'",
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+            out timestampUtc);
     }
 
     /// <summary>Builds a single text report containing all retained log files.</summary>

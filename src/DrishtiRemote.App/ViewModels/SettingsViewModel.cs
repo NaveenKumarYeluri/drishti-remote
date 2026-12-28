@@ -25,6 +25,7 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _enableLanDiscovery = true;
     private bool _enableP2P = true;
     private bool _shareAudio;
+    private bool _autoAcceptFiles;
     private double _quality = 72;
     private double _maxFps = 18;
     private double _scalePercent = 100;
@@ -39,12 +40,15 @@ public sealed class SettingsViewModel : ObservableObject
     private string _logStatusMessage = string.Empty;
     private bool _isLogStatusSuccess;
     private bool _isLogStatusError;
+    private decimal _recordingListLimit = AppSettings.DefaultRecordingListLimit;
 
     public LocalRelayViewModel LocalRelay { get; }
 
     public UpdateViewModel Update { get; }
 
     public RecordingsViewModel Recordings { get; }
+
+    public LogsViewModel Logs { get; }
 
     public SettingsViewModel(
         Func<AppSettings> getSettings,
@@ -65,7 +69,8 @@ public sealed class SettingsViewModel : ObservableObject
             saveOnly,
             updateService ?? new UnavailableUpdateService(AppInfo.Version),
             requestAppExit);
-        Recordings = new RecordingsViewModel(recordingsDirectory);
+        Recordings = new RecordingsViewModel(recordingsDirectory, getSettings().RecordingListLimit);
+        Logs = new LogsViewModel();
 
         SaveCommand = new AsyncRelayCommand(
             SaveAsync,
@@ -190,6 +195,13 @@ public sealed class SettingsViewModel : ObservableObject
         set => SetProperty(ref _shareAudio, value);
     }
 
+    /// <summary>When off (default), regular controller-sent files ask before saving.</summary>
+    public bool AutoAcceptFiles
+    {
+        get => _autoAcceptFiles;
+        set => SetProperty(ref _autoAcceptFiles, value);
+    }
+
     public double Quality
     {
         get => _quality;
@@ -242,6 +254,32 @@ public sealed class SettingsViewModel : ObservableObject
     {
         get => _startWithWindows;
         set => SetProperty(ref _startWithWindows, value);
+    }
+
+    /// <summary>Number of recent recordings shown in the app; changing it saves immediately.</summary>
+    public decimal RecordingListLimit
+    {
+        get => _recordingListLimit;
+        set
+        {
+            var clamped = Math.Clamp(
+                (int)Math.Round(value),
+                AppSettings.MinRecordingListLimit,
+                AppSettings.MaxRecordingListLimit);
+            if (!SetProperty(ref _recordingListLimit, clamped))
+            {
+                return;
+            }
+
+            var settings = _getSettings();
+            if (settings.RecordingListLimit != clamped)
+            {
+                settings.RecordingListLimit = clamped;
+                _saveOnly();
+            }
+
+            Recordings.SetVisibleLimit(clamped);
+        }
     }
 
     public bool UnattendedEnabled
@@ -359,16 +397,30 @@ public sealed class SettingsViewModel : ObservableObject
         EnableLanDiscovery = s.EnableLanDiscovery;
         EnableP2P = s.EnableP2P;
         ShareAudio = s.ShareAudio;
+        AutoAcceptFiles = s.AutoAcceptFiles;
         Quality = s.DefaultJpegQuality;
         MaxFps = s.DefaultMaxFps;
         ScalePercent = Math.Round(s.DefaultScale * 100);
         SelectedTheme = s.Theme;
         StartWithWindows = s.StartWithWindows;
         _appliedStartWithWindows = s.StartWithWindows;
+        var limit = Math.Clamp(
+            s.RecordingListLimit,
+            AppSettings.MinRecordingListLimit,
+            AppSettings.MaxRecordingListLimit);
+        if (_recordingListLimit != limit)
+        {
+            _recordingListLimit = limit;
+            OnPropertyChanged(nameof(RecordingListLimit));
+        }
+
+        Logs.DeleteDays = Math.Clamp(s.LogDeleteDays, 1, 365);
+        Logs.KeepFiles = Math.Clamp(s.LogKeepFiles, 1, AppSettings.MaxLogKeepFiles);
         UnattendedEnabled = s.UnattendedEnabled && s.GetUnattendedVerifier() is not null;
         LocalRelay.Refresh();
         Update.ReloadFromSettings();
-        Recordings.Refresh();
+        Recordings.SetVisibleLimit(limit);
+        Logs.Refresh();
     }
 
     public void Dispose()
@@ -433,6 +485,7 @@ public sealed class SettingsViewModel : ObservableObject
         s.EnableLanDiscovery = EnableLanDiscovery;
         s.EnableP2P = EnableP2P;
         s.ShareAudio = ShareAudio;
+        s.AutoAcceptFiles = AutoAcceptFiles;
         s.RelayUrl = relayUrl;
         s.DirectPort = port;
         s.DefaultJpegQuality = Math.Clamp((int)Math.Round(Quality), 30, 95);
@@ -440,6 +493,12 @@ public sealed class SettingsViewModel : ObservableObject
         s.DefaultScale = Math.Clamp(Math.Round(ScalePercent), 25, 100) / 100.0;
         s.Theme = theme;
         s.StartWithWindows = StartWithWindows;
+        s.RecordingListLimit = Math.Clamp(
+            (int)Math.Round(RecordingListLimit),
+            AppSettings.MinRecordingListLimit,
+            AppSettings.MaxRecordingListLimit);
+        s.LogDeleteDays = Math.Clamp(Logs.DeleteDays, 1, 365);
+        s.LogKeepFiles = Math.Clamp(Logs.KeepFiles, 1, AppSettings.MaxLogKeepFiles);
 
         var warning = string.Empty;
         if (StartWithWindows != _appliedStartWithWindows)

@@ -1,0 +1,23 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="DrishtiRemote.App.Views.ConfirmDialog"
+        Title="Confirm"
+        Icon="avares://DrishtiRemote/Assets/drishti.ico"
+        Width="440"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        Background="{DynamicResource SurfaceBrush}">
+  <StackPanel Margin="24" Spacing="16">
+    <TextBlock x:Name="TitleText" Text="Are you sure?" FontSize="18" FontWeight="Bold" />
+    <TextBlock x:Name="MessageText" Classes="muted" FontSize="13" TextWrapping="Wrap" />
+    <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+      <Button Grid.Column="0" x:Name="CancelButton" Classes="secondary" Content="Cancel"
+              Click="OnCancelClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="14,10" />
+      <Button Grid.Column="1" x:Name="ConfirmButton" Classes="danger" Content="Delete"
+              Click="OnConfirmClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="14,10" />
+    </Grid>
+  </StackPanel>
+</Window>

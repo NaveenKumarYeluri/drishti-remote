@@ -33,6 +33,10 @@ public class SettingsTests : IDisposable
         Assert.True(settings.EnableLanDiscovery);
         Assert.True(settings.EnableP2P);
         Assert.False(settings.ShareAudio);
+        Assert.False(settings.AutoAcceptFiles);
+        Assert.Equal(AppSettings.DefaultRecordingListLimit, settings.RecordingListLimit);
+        Assert.Equal(7, settings.LogDeleteDays);
+        Assert.Equal(5, settings.LogKeepFiles);
         Assert.Equal(AppSettings.DefaultDirectPort, settings.DirectPort);
         Assert.False(settings.UnattendedEnabled);
         Assert.Equal("Dark", settings.Theme);
@@ -49,6 +53,10 @@ public class SettingsTests : IDisposable
         settings.DefaultJpegQuality = 60;
         settings.EnableP2P = false;
         settings.ShareAudio = true;
+        settings.AutoAcceptFiles = true;
+        settings.RecordingListLimit = 25;
+        settings.LogDeleteDays = 14;
+        settings.LogKeepFiles = 3;
         settings.AddHistory(new SessionHistoryEntry { PeerName = "Laptop", Direction = "incoming", Outcome = "completed" });
         settings.SavedDevices.Add(new SavedDevice { DeviceId = "987654321", Name = "Office PC" });
         settings.SetUnattendedPassword("super secret passphrase");
@@ -62,6 +70,10 @@ public class SettingsTests : IDisposable
         Assert.Equal(60, reloaded.DefaultJpegQuality);
         Assert.False(reloaded.EnableP2P);
         Assert.True(reloaded.ShareAudio);
+        Assert.True(reloaded.AutoAcceptFiles);
+        Assert.Equal(25, reloaded.RecordingListLimit);
+        Assert.Equal(14, reloaded.LogDeleteDays);
+        Assert.Equal(3, reloaded.LogKeepFiles);
         Assert.Single(reloaded.History);
         Assert.Equal("Laptop", reloaded.History[0].PeerName);
         Assert.Single(reloaded.SavedDevices);
@@ -127,6 +139,9 @@ public class SettingsTests : IDisposable
             UnattendedEnabled = true,
             UnattendedSalt = "!!!not base64!!!",
             UnattendedVerifier = "also bad",
+            RecordingListLimit = 0,
+            LogDeleteDays = 999,
+            LogKeepFiles = 0,
             History = null!,
             SavedDevices = null!,
         };
@@ -142,6 +157,9 @@ public class SettingsTests : IDisposable
         Assert.Equal(5, settings.DefaultMaxFps);
         Assert.Equal(1.0, settings.DefaultScale);
         Assert.Equal("Dark", settings.Theme);
+        Assert.Equal(AppSettings.MinRecordingListLimit, settings.RecordingListLimit);
+        Assert.Equal(365, settings.LogDeleteDays);
+        Assert.Equal(1, settings.LogKeepFiles);
         Assert.False(settings.UnattendedEnabled);
         Assert.Null(settings.UnattendedSalt);
         Assert.NotNull(settings.History);

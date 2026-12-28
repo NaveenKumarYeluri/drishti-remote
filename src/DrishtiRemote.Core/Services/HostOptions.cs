@@ -33,6 +33,9 @@ public sealed record HostOptions
 
     /// <summary>Whether the host shares its system audio output (opt-in; off by default).</summary>
     public bool ShareAudio { get; init; }
+
+    /// <summary>When true, regular controller-sent files are accepted without asking each time.</summary>
+    public bool AutoAcceptFiles { get; init; }
     public int DirectPort { get; init; } = AppSettings.DefaultDirectPort;
 
     /// <summary>Interface the direct TCP listener binds to. Defaults to all interfaces; tests use loopback.</summary>
@@ -65,6 +68,7 @@ public sealed record HostOptions
             EnableLanDiscovery = settings.EnableLanDiscovery,
             EnableP2P = settings.EnableP2P,
             ShareAudio = settings.ShareAudio,
+            AutoAcceptFiles = settings.AutoAcceptFiles,
             DirectPort = settings.DirectPort,
             UnattendedVerifier = settings.UnattendedEnabled ? settings.GetUnattendedVerifier() : null,
             DefaultJpegQuality = settings.DefaultJpegQuality,
@@ -157,6 +161,64 @@ public sealed class ConsentPrompt
     public void Allow() => _decision.TrySetResult(true);
 
     public void Deny() => _decision.TrySetResult(false);
+
+    internal async Task<bool> WaitForDecisionAsync(CancellationToken cancellationToken)
+    {
+        using var registration = cancellationToken.Register(
+            static state => ((TaskCompletionSource<bool>)state!).TrySetResult(false),
+            _decision);
+        return await _decision.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// A regular file offered by a controller and waiting for the host user to accept or decline.
+/// Clipboard copied-file batches bypass this prompt and sync automatically.
+/// </summary>
+public sealed class HostFileOfferPrompt
+{
+    private readonly TaskCompletionSource<bool> _decision = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal HostFileOfferPrompt(
+        string controllerName,
+        Guid transferId,
+        string fileName,
+        long fileSize,
+        long resumeOffset,
+        DateTimeOffset expiresAtUtc)
+    {
+        ControllerName = controllerName;
+        TransferId = transferId;
+        FileName = fileName;
+        FileSize = fileSize;
+        ResumeOffset = resumeOffset;
+        ExpiresAtUtc = expiresAtUtc;
+    }
+
+    public string ControllerName { get; }
+    public Guid TransferId { get; }
+    public string FileName { get; }
+    public long FileSize { get; }
+    public long ResumeOffset { get; }
+    public bool IsResume => ResumeOffset > 0;
+    public DateTimeOffset ExpiresAtUtc { get; }
+
+    /// <summary>Set by <see cref="Accept"/>; trusts this controller for the rest of the session.</summary>
+    public bool AutoAcceptForSession { get; private set; }
+
+    public Task<bool> Decision => _decision.Task;
+
+    public bool IsCompleted => _decision.Task.IsCompleted;
+
+    public void Accept(bool autoAcceptForSession = false)
+    {
+        AutoAcceptForSession = autoAcceptForSession;
+        _decision.TrySetResult(true);
+    }
+
+    public void Decline() => _decision.TrySetResult(false);
+
+    internal void Cancel() => _decision.TrySetResult(false);
 
     internal async Task<bool> WaitForDecisionAsync(CancellationToken cancellationToken)
     {

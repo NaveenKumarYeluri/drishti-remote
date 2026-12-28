@@ -71,4 +71,16 @@ public static class AppLog
             ?? throw new InvalidOperationException("Logging is not initialized.");
         writer.Export(destinationPath, AppInfo.Version);
     }
+
+    public static IReadOnlyList<LogFileEntry> GetLogFiles() =>
+        CurrentWriter().GetLogFileEntries();
+
+    public static int DeleteAllLogs() => CurrentWriter().DeleteAllLogs();
+
+    public static int DeleteLogsOlderThan(int days) => CurrentWriter().DeleteLogsOlderThan(days);
+
+    public static int KeepLatestLogs(int keepFiles) => CurrentWriter().KeepLatestLogs(keepFiles);
+
+    private static RotatingLogWriter CurrentWriter() =>
+        Volatile.Read(ref _writer) ?? new RotatingLogWriter(LogDirectory);
 }

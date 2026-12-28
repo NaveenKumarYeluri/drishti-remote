@@ -4,7 +4,9 @@ using Avalonia.Threading;
 using DrishtiRemote.App.Services;
 using DrishtiRemote.Core.Net;
 using DrishtiRemote.Core.Protocol;
+using DrishtiRemote.Core.Security;
 using DrishtiRemote.Core.Services;
+using DrishtiRemote.Core.Session;
 using DrishtiRemote.Core.Storage;
 using DrishtiRemote.Core.Transport;
 
@@ -12,7 +14,8 @@ namespace DrishtiRemote.App.ViewModels;
 
 public sealed class MainWindowViewModel : ObservableObject, IDisposable
 {
-    private static readonly string[] PageNames = ["Home", "Connect", "Sessions", "Settings", "About"];
+    private static readonly string[] PageNames =
+        ["Home", "Connect", "Sessions", "Settings", "Recordings", "Updates", "Logs", "Unattended", "Appearance", "About"];
 
     private readonly SettingsStore _store;
     private readonly AppSettings _settings;
@@ -81,12 +84,18 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             _localRelay,
             updates,
             requestAppExit);
+        RecordingsPage = new RecordingsPageViewModel(Settings);
+        UpdatesPage = new UpdatesPageViewModel(Settings);
+        LogsPage = new LogsPageViewModel(Settings);
+        UnattendedPage = new UnattendedPageViewModel(Settings);
+        AppearancePage = new AppearancePageViewModel(Settings);
         About = new AboutViewModel(version);
 
         _currentPage = Home;
 
         host.StateChanged += OnHostStateChanged;
         host.ConsentRequested += OnHostConsentRequested;
+        host.FileOfferRequested += OnHostFileOfferRequested;
         host.HistoryRecorded += OnHostHistoryRecorded;
         host.ChatMessageAdded += OnHostChatMessageAdded;
 
@@ -95,6 +104,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     /// <summary>Raised on the UI thread when an attended connection needs host approval.</summary>
     public event Action<ConsentPrompt>? ConsentRequested;
+
+    /// <summary>Raised on the UI thread when a controller offers a regular file and the host asks first.</summary>
+    public event Action<HostFileOfferPrompt>? HostFileOfferRequested;
 
     /// <summary>Raised on the UI thread when a controller session was established and a viewer should open.</summary>
     public event Action<ViewerViewModel>? ViewerRequested;
@@ -106,6 +118,11 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     public ConnectViewModel Connect { get; }
     public SessionsViewModel Sessions { get; }
     public SettingsViewModel Settings { get; }
+    public RecordingsPageViewModel RecordingsPage { get; }
+    public UpdatesPageViewModel UpdatesPage { get; }
+    public LogsPageViewModel LogsPage { get; }
+    public UnattendedPageViewModel UnattendedPage { get; }
+    public AppearancePageViewModel AppearancePage { get; }
     public AboutViewModel About { get; }
 
     public RelayCommand NavigateCommand { get; }
@@ -132,6 +149,11 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 "Connect" => Connect,
                 "Sessions" => Sessions,
                 "Settings" => Settings,
+                "Recordings" => RecordingsPage,
+                "Updates" => UpdatesPage,
+                "Logs" => LogsPage,
+                "Unattended" => UnattendedPage,
+                "Appearance" => AppearancePage,
                 "About" => About,
                 _ => Home,
             };
@@ -140,7 +162,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             {
                 Sessions.Refresh(_settings.History);
             }
-            else if (value == "Settings")
+            else if (value is "Settings" or "Recordings" or "Updates" or "Logs" or "Unattended" or "Appearance")
             {
                 Settings.LoadFromSettings();
             }
@@ -153,6 +175,11 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(IsConnectSelected));
             OnPropertyChanged(nameof(IsSessionsSelected));
             OnPropertyChanged(nameof(IsSettingsSelected));
+            OnPropertyChanged(nameof(IsRecordingsSelected));
+            OnPropertyChanged(nameof(IsUpdatesSelected));
+            OnPropertyChanged(nameof(IsLogsSelected));
+            OnPropertyChanged(nameof(IsUnattendedSelected));
+            OnPropertyChanged(nameof(IsAppearanceSelected));
             OnPropertyChanged(nameof(IsAboutSelected));
         }
     }
@@ -167,6 +194,11 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     public bool IsConnectSelected => SelectedPage == "Connect";
     public bool IsSessionsSelected => SelectedPage == "Sessions";
     public bool IsSettingsSelected => SelectedPage == "Settings";
+    public bool IsRecordingsSelected => SelectedPage == "Recordings";
+    public bool IsUpdatesSelected => SelectedPage == "Updates";
+    public bool IsLogsSelected => SelectedPage == "Logs";
+    public bool IsUnattendedSelected => SelectedPage == "Unattended";
+    public bool IsAppearanceSelected => SelectedPage == "Appearance";
     public bool IsAboutSelected => SelectedPage == "About";
 
     public bool HasActiveSession
@@ -261,6 +293,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         _disposed = true;
         _host.StateChanged -= OnHostStateChanged;
         _host.ConsentRequested -= OnHostConsentRequested;
+        _host.FileOfferRequested -= OnHostFileOfferRequested;
         _host.HistoryRecorded -= OnHostHistoryRecorded;
         _host.ChatMessageAdded -= OnHostChatMessageAdded;
         Settings.Dispose();
@@ -336,19 +369,45 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Reconnects to the most recent outgoing host using the in-memory request (no stored
-    /// secret). Returns null on success (a new viewer is opened), or an error message.
+    /// secret). When <paramref name="newSecret"/> is supplied after an authentication failure it
+    /// is used only for this attempt and kept in memory for the new session. Returns success or
+    /// an error with an authentication-failure flag.
     /// </summary>
-    private async Task<string?> ReconnectLastAsync()
+    private async Task<ReconnectAttemptResult> ReconnectLastAsync(string? newSecret = null)
     {
         var request = _lastOutgoingRequest;
         if (request is null)
         {
-            return "There is no recent session to reconnect.";
+            return ReconnectAttemptResult.Fail("There is no recent session to reconnect.");
         }
 
         if (_reconnecting)
         {
-            return "A reconnect attempt is already in progress.";
+            return ReconnectAttemptResult.Fail("A reconnect attempt is already in progress.");
+        }
+
+        var attempt = request;
+        if (!string.IsNullOrWhiteSpace(newSecret))
+        {
+            var secret = request.AuthMode == ControlTypes.AuthCode
+                ? OneTimeCode.Normalize(newSecret)
+                : newSecret.Trim();
+            attempt = new ControllerConnectRequest
+            {
+                Mode = request.Mode,
+                Target = request.Target,
+                Secret = secret,
+                AuthMode = request.AuthMode,
+                ControllerName = request.ControllerName,
+                ViewOnly = request.ViewOnly,
+                RelayUrl = request.RelayUrl,
+                DirectPort = request.DirectPort,
+                ConnectTimeout = request.ConnectTimeout,
+                ApprovalTimeout = request.ApprovalTimeout,
+                EnableP2P = request.EnableP2P,
+                P2PTimeout = request.P2PTimeout,
+                ReceivedFilesDirectory = request.ReceivedFilesDirectory,
+            };
         }
 
         _reconnecting = true;
@@ -357,16 +416,24 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         {
             AppLog.Info(
                 "Connect",
-                $"Reconnecting to {infoHostLabel(request)} via {(request.Mode == ConnectionMode.Direct ? "direct" : "relay")}.");
-            var result = await controller.ConnectAsync(request);
+                $"Reconnecting to {infoHostLabel(attempt)} via {(attempt.Mode == ConnectionMode.Direct ? "direct" : "relay")}.");
+            var result = await controller.ConnectAsync(attempt);
             if (!result.Success || result.Info is null)
             {
                 await controller.DisposeAsync();
-                return result.ErrorMessage ?? "The connection could not be established.";
+                var authFailed = result.ErrorCode == HandshakeErrors.AuthFailed;
+                return ReconnectAttemptResult.Fail(
+                    result.ErrorMessage ?? "The connection could not be established.",
+                    authenticationFailed: authFailed);
             }
 
-            OnControllerConnected(controller, result.Info, request);
-            return null;
+            if (!ReferenceEquals(attempt, request))
+            {
+                _lastOutgoingRequest = attempt;
+            }
+
+            OnControllerConnected(controller, result.Info, attempt);
+            return ReconnectAttemptResult.Ok;
         }
         catch (Exception ex)
         {
@@ -380,7 +447,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             }
 
             AppLog.Error("Connect", "Reconnect failed", ex);
-            return ex.Message;
+            return ReconnectAttemptResult.Fail(ex.Message);
         }
         finally
         {
@@ -461,6 +528,27 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     private void OnHostHistoryRecorded(SessionHistoryEntry entry) => RecordHistory(entry);
+
+    private void OnHostFileOfferRequested(HostFileOfferPrompt prompt)
+    {
+        if (_disposed)
+        {
+            prompt.Decline();
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            var handler = HostFileOfferRequested;
+            if (handler is null || _disposed)
+            {
+                prompt.Decline();
+                return;
+            }
+
+            handler(prompt);
+        });
+    }
 
     private void OnHostChatMessageAdded(Guid sessionId, HostChatMessage message)
     {
@@ -567,6 +655,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                left.EnableLanDiscovery == right.EnableLanDiscovery &&
                left.EnableP2P == right.EnableP2P &&
                left.ShareAudio == right.ShareAudio &&
+               left.AutoAcceptFiles == right.AutoAcceptFiles &&
                left.DirectPort == right.DirectPort &&
                left.DefaultJpegQuality == right.DefaultJpegQuality &&
                left.DefaultMaxFps == right.DefaultMaxFps &&

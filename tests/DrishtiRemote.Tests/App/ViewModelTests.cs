@@ -151,6 +151,10 @@ public class SettingsViewModelTests
         vm.EnableLanDiscovery = false;
         vm.EnableP2P = false;
         vm.ShareAudio = true;
+        vm.AutoAcceptFiles = true;
+        vm.RecordingListLimit = 25;
+        vm.Logs.DeleteDays = 14;
+        vm.Logs.KeepFiles = 3;
 
         await RunAsync(vm.SaveCommand);
 
@@ -169,6 +173,10 @@ public class SettingsViewModelTests
         Assert.False(settings.EnableLanDiscovery);
         Assert.False(settings.EnableP2P);
         Assert.True(settings.ShareAudio);
+        Assert.True(settings.AutoAcceptFiles);
+        Assert.Equal(25, settings.RecordingListLimit);
+        Assert.Equal(14, settings.LogDeleteDays);
+        Assert.Equal(3, settings.LogKeepFiles);
         Assert.Equal("95", vm.QualityLabel);
         Assert.Equal("5 fps", vm.MaxFpsLabel);
         Assert.Equal("25%", vm.ScaleLabel);
@@ -197,6 +205,26 @@ public class SettingsViewModelTests
         vm.LoadFromSettings();
 
         Assert.False(vm.EnableP2P);
+    }
+
+    [Fact]
+    public void LoadFromSettings_ReflectsAutoAcceptFilesAndRecordingLimit()
+    {
+        var (vm, settings, _, _) = Create();
+        Assert.False(vm.AutoAcceptFiles);
+        Assert.Equal(AppSettings.DefaultRecordingListLimit, vm.RecordingListLimit);
+
+        settings.AutoAcceptFiles = true;
+        settings.RecordingListLimit = 35;
+        settings.LogDeleteDays = 10;
+        settings.LogKeepFiles = 2;
+        vm.LoadFromSettings();
+
+        Assert.True(vm.AutoAcceptFiles);
+        Assert.Equal(35, vm.RecordingListLimit);
+        Assert.Equal(35, vm.Recordings.VisibleLimit);
+        Assert.Equal(10, vm.Logs.DeleteDays);
+        Assert.Equal(2, vm.Logs.KeepFiles);
     }
 
     [Fact]

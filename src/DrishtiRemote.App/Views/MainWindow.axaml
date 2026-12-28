@@ -23,6 +23,21 @@
     <DataTemplate DataType="vm:SettingsViewModel">
       <pages:SettingsPage />
     </DataTemplate>
+    <DataTemplate DataType="vm:RecordingsPageViewModel">
+      <pages:RecordingsPage />
+    </DataTemplate>
+    <DataTemplate DataType="vm:UpdatesPageViewModel">
+      <pages:UpdatesPage />
+    </DataTemplate>
+    <DataTemplate DataType="vm:LogsPageViewModel">
+      <pages:LogsPage />
+    </DataTemplate>
+    <DataTemplate DataType="vm:UnattendedPageViewModel">
+      <pages:UnattendedPage />
+    </DataTemplate>
+    <DataTemplate DataType="vm:AppearancePageViewModel">
+      <pages:AppearancePage />
+    </DataTemplate>
     <DataTemplate DataType="vm:AboutViewModel">
       <pages:AboutPage />
     </DataTemplate>
@@ -79,6 +94,41 @@
             <StackPanel Orientation="Horizontal" Spacing="12">
               <TextBlock Text="&#xE713;" Classes="glyph" FontSize="16" VerticalAlignment="Center" />
               <TextBlock Text="Settings" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Classes="nav" Classes.active="{Binding IsRecordingsSelected}"
+                  Command="{Binding NavigateCommand}" CommandParameter="Recordings">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <TextBlock Text="&#xE7C8;" Classes="glyph" FontSize="16" VerticalAlignment="Center" />
+              <TextBlock Text="Recordings" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Classes="nav" Classes.active="{Binding IsUpdatesSelected}"
+                  Command="{Binding NavigateCommand}" CommandParameter="Updates">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <TextBlock Text="&#xE896;" Classes="glyph" FontSize="16" VerticalAlignment="Center" />
+              <TextBlock Text="Updates" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Classes="nav" Classes.active="{Binding IsLogsSelected}"
+                  Command="{Binding NavigateCommand}" CommandParameter="Logs">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <TextBlock Text="&#xE8A5;" Classes="glyph" FontSize="16" VerticalAlignment="Center" />
+              <TextBlock Text="Logs" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Classes="nav" Classes.active="{Binding IsUnattendedSelected}"
+                  Command="{Binding NavigateCommand}" CommandParameter="Unattended">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <TextBlock Text="&#xE72E;" Classes="glyph" FontSize="16" VerticalAlignment="Center" />
+              <TextBlock Text="Unattended" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Classes="nav" Classes.active="{Binding IsAppearanceSelected}"
+                  Command="{Binding NavigateCommand}" CommandParameter="Appearance">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <TextBlock Text="&#xE790;" Classes="glyph" FontSize="16" VerticalAlignment="Center" />
+              <TextBlock Text="Appearance" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
           <Button Classes="nav" Classes.active="{Binding IsAboutSelected}"

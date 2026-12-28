@@ -239,6 +239,54 @@ public class RotatingLogWriterTests
             TempLogDirectory.Delete(root);
         }
     }
+
+    [Fact]
+    public void DeleteLogsOlderThan_KeepLatestAndDeleteAll_ManageRetainedFiles()
+    {
+        var dir = TempLogDirectory.Create();
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var now = new DateTimeOffset(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
+            var activePath = Path.Combine(dir, "drishti.log");
+            File.WriteAllLines(activePath,
+            [
+                "[2026-12-01T10:00:00.000Z] [INFO ] [Old] old line",
+                "[2026-12-28T10:00:00.000Z] [INFO ] [New] new line",
+            ]);
+            var newerRotated = Path.Combine(dir, "drishti.1.log");
+            File.WriteAllText(newerRotated, "[2026-12-27T10:00:00.000Z] [INFO ] [New] rotated\n");
+            File.SetLastWriteTimeUtc(newerRotated, now.AddDays(-1).UtcDateTime);
+            var olderRotated = Path.Combine(dir, "drishti.2.log");
+            File.WriteAllText(olderRotated, "[2026-12-01T10:00:00.000Z] [INFO ] [Old] rotated\n");
+            File.SetLastWriteTimeUtc(olderRotated, now.AddDays(-20).UtcDateTime);
+
+            var writer = new RotatingLogWriter(dir, maxFileBytes: 1024 * 1024, maxFiles: 4);
+            var entries = writer.GetLogFileEntries();
+            Assert.Equal(3, entries.Count);
+            Assert.Equal("drishti.log", entries[0].FileName);
+
+            Assert.Equal(2, writer.DeleteLogsOlderThan(7, now));
+            Assert.False(File.Exists(olderRotated));
+            Assert.True(File.Exists(newerRotated));
+            var activeContent = File.ReadAllText(activePath);
+            Assert.DoesNotContain("old line", activeContent);
+            Assert.Contains("new line", activeContent);
+
+            Assert.Equal(1, writer.KeepLatestLogs(1));
+            Assert.False(File.Exists(newerRotated));
+            Assert.True(File.Exists(activePath));
+            Assert.Equal(0, writer.KeepLatestLogs(1));
+
+            Assert.Equal(1, writer.DeleteAllLogs());
+            Assert.Empty(writer.GetLogFiles());
+            Assert.Equal(0, writer.DeleteAllLogs());
+        }
+        finally
+        {
+            TempLogDirectory.Delete(dir);
+        }
+    }
 }
 
 [Collection("AppLog")]
@@ -376,6 +424,58 @@ public class SettingsLogStatusTests
             vm.LoadFromSettings();
 
             Assert.Contains(nameof(SettingsViewModel.LogDirectory), changed);
+        }
+        finally
+        {
+            AppLog.Shutdown();
+            TempLogDirectory.Delete(dir);
+        }
+    }
+}
+
+[Collection("AppLog")]
+public class LogsViewModelTests
+{
+    [Fact]
+    public void RefreshDeleteOlderKeepLatestAndDeleteAll_UpdateRowsAndStatus()
+    {
+        TestUiDispatcher.WaitReady();
+        var dir = TempLogDirectory.Create();
+        try
+        {
+            AppLog.Initialize(dir, maxFileBytes: 1024 * 1024, maxFiles: 5);
+            AppLog.Info("Test", "active entry");
+            var now = DateTimeOffset.UtcNow;
+            var oldRotated = Path.Combine(dir, "drishti.2.log");
+            File.WriteAllText(oldRotated, "[2020-01-01T00:00:00.000Z] [INFO ] [Old] old\n");
+            File.SetLastWriteTimeUtc(oldRotated, now.AddDays(-20).UtcDateTime);
+            var recentRotated = Path.Combine(dir, "drishti.1.log");
+            File.WriteAllText(recentRotated, "[2026-12-27T00:00:00.000Z] [INFO ] [New] recent\n");
+            File.SetLastWriteTimeUtc(recentRotated, now.AddDays(-1).UtcDateTime);
+
+            var vm = new LogsViewModel();
+            Assert.Equal(3, vm.Files.Count);
+            Assert.Equal(3, vm.Files.Count);
+            Assert.Contains("3 log files", vm.SummaryText);
+
+            vm.DeleteDays = 7;
+            Assert.True(vm.DeleteOlder());
+            Assert.DoesNotContain(vm.Files, f => f.FileName == "drishti.2.log");
+            Assert.Contains("Deleted or trimmed logs older than 7 days", vm.StatusMessage);
+            Assert.True(vm.IsStatusSuccess);
+
+            vm.KeepFiles = 1;
+            Assert.True(vm.KeepLatest());
+            Assert.Single(vm.Files);
+            Assert.Equal("drishti.log", vm.Files[0].FileName);
+            Assert.Contains("kept the latest 1", vm.StatusMessage);
+
+            Assert.True(vm.DeleteAll());
+            Assert.Empty(vm.Files);
+            Assert.True(vm.IsEmpty);
+            Assert.Contains("Deleted 1 log file", vm.StatusMessage);
+            Assert.False(vm.DeleteFile(Path.Combine(dir, "missing.log")));
+            Assert.True(vm.IsStatusError);
         }
         finally
         {

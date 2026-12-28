@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Collections.Concurrent;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Threading.Channels;
@@ -17,6 +18,7 @@ internal sealed class HostSessionRunner
 {
     private const int MaxClipboardChars = 1024 * 1024;
     private const int MaxTextInputChars = 4096;
+    private static readonly TimeSpan IncomingFileOfferTimeout = TimeSpan.FromSeconds(60);
 
     private readonly SecureSession _session;
     private readonly IScreenCapture _capture;
@@ -24,12 +26,17 @@ internal sealed class HostSessionRunner
     private readonly IClipboardAccess _clipboard;
     private readonly IAudioCapture? _audioCapture;
     private readonly string _hostName;
+    private readonly string _controllerName;
     private readonly string _platform;
     private readonly string _version;
     private readonly bool _viewOnly;
+    private readonly Func<HostFileOfferPrompt, CancellationToken, Task<bool>>? _requestFileOffer;
+    private volatile bool _autoAcceptIncomingFiles;
     private bool _audioSupported;
     private readonly string _receiveDirectory;
-    private readonly Dictionary<Guid, IncomingFile> _incomingFiles = new();
+    private readonly ConcurrentDictionary<Guid, IncomingFile> _incomingFiles = new();
+    private readonly object _incomingOfferGate = new();
+    private PendingIncomingOffer? _pendingIncomingOffer;
     private readonly Dictionary<string, ClipboardFileBatch> _clipboardFileGroups = new();
     private readonly object _clipboardFileGroupsLock = new();
     private readonly SemaphoreSlim _clipboardFileSendGate = new(1, 1);
@@ -64,7 +71,9 @@ internal sealed class HostSessionRunner
         IInputSink input,
         IClipboardAccess clipboard,
         bool viewOnly = false,
-        IAudioCapture? audioCapture = null)
+        IAudioCapture? audioCapture = null,
+        string controllerName = "",
+        Func<HostFileOfferPrompt, CancellationToken, Task<bool>>? requestFileOffer = null)
     {
         _session = session;
         _capture = capture;
@@ -72,6 +81,9 @@ internal sealed class HostSessionRunner
         _clipboard = clipboard;
         _audioCapture = audioCapture;
         _viewOnly = viewOnly;
+        _controllerName = string.IsNullOrWhiteSpace(controllerName) ? "Controller" : controllerName.Trim();
+        _requestFileOffer = requestFileOffer;
+        _autoAcceptIncomingFiles = options.AutoAcceptFiles;
         _hostName = string.IsNullOrWhiteSpace(options.DisplayName) ? Environment.MachineName : options.DisplayName.Trim();
         _platform = options.Platform;
         _version = options.Version;
@@ -1475,7 +1487,7 @@ internal sealed class HostSessionRunner
             return;
         }
 
-        if (_incomingFiles.Count > 0)
+        if (HasIncomingTransfer())
         {
             await SendFileErrorAsync(transferId, "Another file transfer is already in progress on the host.", ct).ConfigureAwait(false);
             return;
@@ -1550,6 +1562,163 @@ internal sealed class HostSessionRunner
             }
         }
 
+        if (clipboardGroup is null && !_autoAcceptIncomingFiles && _requestFileOffer is not null)
+        {
+            long resumeOffset = 0;
+            if (resumeKey is not null)
+            {
+                try
+                {
+                    resumeOffset = FileTransferRules.InspectResumableOffset(_receiveDirectory, resumeKey, size);
+                }
+                catch
+                {
+                    resumeOffset = 0;
+                }
+            }
+
+            var prompt = new HostFileOfferPrompt(
+                _controllerName,
+                transferId,
+                safeName,
+                size,
+                resumeOffset,
+                DateTimeOffset.UtcNow + IncomingFileOfferTimeout);
+            var pending = new PendingIncomingOffer
+            {
+                Id = transferId,
+                SafeName = safeName,
+                Size = size,
+                ResumeKey = resumeKey,
+                ClipboardGroup = clipboardGroup,
+                ClipboardLast = clipboardLast,
+                Prompt = prompt,
+            };
+
+            var busy = false;
+            lock (_incomingOfferGate)
+            {
+                if (_pendingIncomingOffer is not null || _incomingFiles.Count > 0)
+                {
+                    busy = true;
+                }
+                else
+                {
+                    _pendingIncomingOffer = pending;
+                }
+            }
+
+            if (busy)
+            {
+                prompt.Cancel();
+                await SendFileErrorAsync(transferId, "Another file transfer is already in progress on the host.", ct).ConfigureAwait(false);
+                return;
+            }
+
+            _ = Task.Run(() => ResolveIncomingFileOfferAsync(pending, ct), CancellationToken.None);
+            return;
+        }
+
+        await AcceptIncomingFileAsync(transferId, safeName, size, resumeKey, clipboardGroup, clipboardLast, ct).ConfigureAwait(false);
+    }
+
+    private bool HasIncomingTransfer()
+    {
+        lock (_incomingOfferGate)
+        {
+            return _pendingIncomingOffer is not null || !_incomingFiles.IsEmpty;
+        }
+    }
+
+    private async Task ResolveIncomingFileOfferAsync(PendingIncomingOffer pending, CancellationToken ct)
+    {
+        var accepted = false;
+        var timedOut = false;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, pending.Cancellation.Token);
+        timeout.CancelAfter(IncomingFileOfferTimeout);
+        try
+        {
+            var handler = _requestFileOffer;
+            if (handler is not null)
+            {
+                accepted = await handler(pending.Prompt, timeout.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            timedOut = !ct.IsCancellationRequested && !pending.Cancellation.IsCancellationRequested;
+            accepted = false;
+        }
+        catch
+        {
+            accepted = false;
+        }
+
+        if (!pending.Prompt.IsCompleted)
+        {
+            pending.Prompt.Cancel();
+        }
+
+        try
+        {
+            if (accepted)
+            {
+                if (pending.Prompt.AutoAcceptForSession)
+                {
+                    _autoAcceptIncomingFiles = true;
+                }
+
+                await AcceptIncomingFileAsync(
+                    pending.Id,
+                    pending.SafeName,
+                    pending.Size,
+                    pending.ResumeKey,
+                    pending.ClipboardGroup,
+                    pending.ClipboardLast,
+                    ct).ConfigureAwait(false);
+            }
+            else if (!ct.IsCancellationRequested)
+            {
+                var message = timedOut
+                    ? "The file offer timed out."
+                    : pending.Prompt.IsCompleted && !pending.Cancellation.IsCancellationRequested
+                        ? "The file transfer was declined."
+                        : "The file transfer was canceled.";
+                if (!pending.Cancellation.IsCancellationRequested)
+                {
+                    await SendFileErrorAsync(pending.Id, message, ct).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Session ended while waiting for the decision or sending the reply.
+        }
+        catch
+        {
+            // Transport failures are observed by the receive loop.
+        }
+        finally
+        {
+            lock (_incomingOfferGate)
+            {
+                if (ReferenceEquals(_pendingIncomingOffer, pending))
+                {
+                    _pendingIncomingOffer = null;
+                }
+            }
+        }
+    }
+
+    private async Task AcceptIncomingFileAsync(
+        Guid transferId,
+        string safeName,
+        long size,
+        string? resumeKey,
+        string? clipboardGroup,
+        bool clipboardLast,
+        CancellationToken ct)
+    {
         IncomingFile incoming;
         try
         {
@@ -1669,7 +1838,7 @@ internal sealed class HostSessionRunner
             return;
         }
 
-        _incomingFiles.Remove(transferId);
+        _incomingFiles.TryRemove(transferId, out _);
 
         string[]? clipboardFiles = null;
         if (incoming.ClipboardGroup is not null && !string.IsNullOrEmpty(finalPath))
@@ -1708,8 +1877,36 @@ internal sealed class HostSessionRunner
 
     private void HandleFileCancel(ControlMessage message)
     {
-        if (Guid.TryParse(message.TransferId, out var transferId) &&
-            _incomingFiles.Remove(transferId, out var incoming))
+        if (!Guid.TryParse(message.TransferId, out var transferId))
+        {
+            return;
+        }
+
+        PendingIncomingOffer? pending = null;
+        lock (_incomingOfferGate)
+        {
+            if (_pendingIncomingOffer is { } current && current.Id == transferId)
+            {
+                pending = current;
+            }
+        }
+
+        if (pending is not null)
+        {
+            pending.Cancellation.Cancel();
+            pending.Prompt.Cancel();
+            lock (_incomingOfferGate)
+            {
+                if (ReferenceEquals(_pendingIncomingOffer, pending))
+                {
+                    _pendingIncomingOffer = null;
+                }
+            }
+
+            return;
+        }
+
+        if (_incomingFiles.TryRemove(transferId, out var incoming))
         {
             ClearIncomingClipboardGroup(incoming.ClipboardGroup);
             incoming.CancelAndPreserve();
@@ -1719,7 +1916,7 @@ internal sealed class HostSessionRunner
     private async Task FailIncomingAsync(IncomingFile incoming, string error, CancellationToken ct)
     {
         ClearIncomingClipboardGroup(incoming.ClipboardGroup);
-        if (_incomingFiles.Remove(incoming.Id))
+        if (_incomingFiles.TryRemove(incoming.Id, out _))
         {
             incoming.AbortAndDelete();
         }
@@ -1737,6 +1934,19 @@ internal sealed class HostSessionRunner
 
     private void CleanupIncomingFiles()
     {
+        PendingIncomingOffer? pending;
+        lock (_incomingOfferGate)
+        {
+            pending = _pendingIncomingOffer;
+            _pendingIncomingOffer = null;
+        }
+
+        if (pending is not null)
+        {
+            pending.Cancellation.Cancel();
+            pending.Prompt.Cancel();
+        }
+
         foreach (var incoming in _incomingFiles.Values)
         {
             incoming.CancelAndPreserve();
@@ -1766,6 +1976,18 @@ internal sealed class HostSessionRunner
     {
         public List<string> Paths { get; } = [];
         public long TotalBytes { get; set; }
+    }
+
+    private sealed class PendingIncomingOffer
+    {
+        public required Guid Id { get; init; }
+        public required string SafeName { get; init; }
+        public required long Size { get; init; }
+        public string? ResumeKey { get; init; }
+        public string? ClipboardGroup { get; init; }
+        public bool ClipboardLast { get; init; }
+        public required HostFileOfferPrompt Prompt { get; init; }
+        public CancellationTokenSource Cancellation { get; } = new();
     }
 
     private sealed class IncomingFile

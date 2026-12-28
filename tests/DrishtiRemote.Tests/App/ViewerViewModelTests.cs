@@ -55,7 +55,8 @@ public class ViewerViewModelTests
         FakeClipboard? clipboard = null,
         AppSettings? settings = null,
         string? recordingsDirectory = null,
-        FakeAudioPlayback? audioPlayback = null)
+        FakeAudioPlayback? audioPlayback = null,
+        Func<string?, Task<ReconnectAttemptResult>>? reconnectAction = null)
     {
         Assert.NotNull(controller.Info);
         return new ViewerViewModel(
@@ -65,7 +66,8 @@ public class ViewerViewModelTests
             recordHistory ?? (_ => { }),
             clipboard ?? new FakeClipboard(),
             recordingsDirectory,
-            audioPlayback);
+            audioPlayback,
+            reconnectAction);
     }
 
     [Fact]
@@ -971,6 +973,104 @@ public class ViewerViewModelTests
             Assert.Equal(payload, await File.ReadAllBytesAsync(Path.Combine(controllerReceive, "payload.bin")));
             Assert.Contains($"Receiving payload.bin{Ellipsis}", notices);
             Assert.Contains(notices, n => n.StartsWith($"Receiving payload.bin {MiddleDot} ", StringComparison.Ordinal));
+        }
+        finally
+        {
+            ViewModelTestHarness.TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task HostFileOffer_AutoAcceptForSessionSkipsPromptForSubsequentFiles()
+    {
+        TestUiDispatcher.WaitReady();
+
+        var root = ViewModelTestHarness.NewTempDir("viewer-offer-auto");
+        var hostReceive = Path.Combine(root, "host-received");
+        var controllerReceive = Path.Combine(root, "controller-received");
+        var source = Path.Combine(root, "source");
+        Directory.CreateDirectory(source);
+
+        try
+        {
+            var port = TestPorts.GetFreeTcpPort();
+            await using var host = await StartHostAsync(port, hostReceive, new FakeClipboard());
+            await using var controller = await ConnectDirectAsync(host, port, "Auto Viewer", controllerReceive);
+            var sessionId = await ViewModelTestHarness.WaitForSessionAsync(host, "Auto Viewer");
+            await using var viewer = CreateAttached(controller);
+            viewer.AutoAcceptIncomingFileForSession = true;
+
+            var firstPath = Path.Combine(source, "first.bin");
+            var secondPath = Path.Combine(source, "second.bin");
+            await File.WriteAllBytesAsync(firstPath, new byte[64_000]);
+            await File.WriteAllBytesAsync(secondPath, new byte[96_000]);
+
+            var first = await host.SendFileAsync(sessionId, firstPath);
+            Assert.True(first.Success, first.ErrorMessage);
+            Assert.False(viewer.HasIncomingFileOffer);
+
+            var second = await host.SendFileAsync(sessionId, secondPath);
+            Assert.True(second.Success, second.ErrorMessage);
+            Assert.False(viewer.HasIncomingFileOffer);
+            Assert.True(File.Exists(Path.Combine(controllerReceive, "first.bin")));
+            Assert.True(File.Exists(Path.Combine(controllerReceive, "second.bin")));
+        }
+        finally
+        {
+            ViewModelTestHarness.TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task Reconnect_AuthFailureAsksForCurrentSecretAndRetries()
+    {
+        TestUiDispatcher.WaitReady();
+
+        var root = ViewModelTestHarness.NewTempDir("viewer-reconnect-auth");
+        var hostReceive = Path.Combine(root, "host-received");
+        var controllerReceive = Path.Combine(root, "controller-received");
+        var secrets = new List<string?>();
+        var closes = 0;
+
+        try
+        {
+            var port = TestPorts.GetFreeTcpPort();
+            await using var host = await StartHostAsync(port, hostReceive, new FakeClipboard());
+            await using var controller = await ConnectDirectAsync(host, port, "Reconnect Viewer", controllerReceive);
+            await using var viewer = CreateAttached(
+                controller,
+                reconnectAction: secret =>
+                {
+                    secrets.Add(secret);
+                    return Task.FromResult(secrets.Count == 1
+                        ? ReconnectAttemptResult.Fail("Authentication failed.", authenticationFailed: true)
+                        : ReconnectAttemptResult.Ok);
+                });
+            viewer.CloseRequested += () => closes++;
+
+            await controller.DisconnectAsync();
+            await ViewModelTestHarness.WaitUntilAsync(
+                () => !viewer.IsConnected && viewer.ShowOverlay,
+                what: "viewer closed overlay");
+
+            await viewer.ReconnectAsync();
+            Assert.Single(secrets);
+            Assert.Null(secrets[0]);
+            Assert.True(viewer.HasReconnectSecretPrompt);
+            Assert.True(viewer.UsesReconnectCode);
+            Assert.False(viewer.IsReconnectSecretPassword);
+            Assert.Contains("authentication failed", viewer.OverlayMessage, StringComparison.OrdinalIgnoreCase);
+
+            // An empty secret keeps the prompt open without starting another connection attempt.
+            await viewer.ReconnectAsync();
+            Assert.Single(secrets);
+            Assert.Contains("Enter the current one-time code", viewer.OverlayMessage);
+
+            viewer.ReconnectSecretInput = "12345678";
+            await viewer.ReconnectAsync();
+            Assert.Equal(2, secrets.Count);
+            Assert.Equal("12345678", secrets[1]);
+            Assert.Equal(1, closes);
         }
         finally
         {

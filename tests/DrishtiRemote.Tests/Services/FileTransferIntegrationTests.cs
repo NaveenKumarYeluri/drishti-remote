@@ -32,6 +32,7 @@ public class FileTransferIntegrationTests
     {
         var host = new HostService(new FakeScreenCapture(), new FakeInputSink(), new FakeClipboard { Text = "host" });
         host.ConsentRequested += prompt => prompt.Allow();
+        host.FileOfferRequested += prompt => prompt.Accept();
         await host.StartAsync(options);
         await TestPorts.WaitUntilAsync(() => host.Status.DirectListening, what: "direct listener started");
         return host;
@@ -178,6 +179,70 @@ public class FileTransferIntegrationTests
                 what: "invalid resume key rejected");
 
             Assert.True(!Directory.Exists(receiveDir) || Directory.GetFiles(receiveDir).Length == 0);
+        }
+        finally
+        {
+            if (host is not null)
+            {
+                await host.DisposeAsync();
+            }
+
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task DirectSession_ControllerFileOfferPromptsAndCanTrustSession()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "drishti-file-test-" + Guid.NewGuid().ToString("N"));
+        var receiveDir = Path.Combine(root, "received");
+        var sourceDir = Path.Combine(root, "source");
+        Directory.CreateDirectory(sourceDir);
+        HostService? host = null;
+
+        try
+        {
+            var port = TestPorts.GetFreeTcpPort();
+            host = new HostService(new FakeScreenCapture(), new FakeInputSink(), new FakeClipboard());
+            host.ConsentRequested += prompt => prompt.Allow();
+            var promptCount = 0;
+            var nextPrompt = new TaskCompletionSource<HostFileOfferPrompt>(TaskCreationOptions.RunContinuationsAsynchronously);
+            host.FileOfferRequested += prompt =>
+            {
+                Interlocked.Increment(ref promptCount);
+                nextPrompt.TrySetResult(prompt);
+            };
+            await host.StartAsync(BaseOptions(port, receiveDir));
+            await TestPorts.WaitUntilAsync(() => host.Status.DirectListening, what: "direct listener started");
+            await using var controller = await ConnectAsync(host, port);
+
+            var sourcePath = Path.Combine(sourceDir, "report.bin");
+            await File.WriteAllBytesAsync(sourcePath, new byte[4096]);
+
+            var declinedTask = controller.SendFileAsync(sourcePath);
+            var firstPrompt = await nextPrompt.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("File Controller", firstPrompt.ControllerName);
+            Assert.Equal("report.bin", firstPrompt.FileName);
+            Assert.Equal(4096, firstPrompt.FileSize);
+            firstPrompt.Decline();
+            var declined = await declinedTask.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(declined.Success);
+            Assert.Contains("declined", declined.ErrorMessage ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+            Assert.False(Directory.Exists(receiveDir));
+
+            nextPrompt = new TaskCompletionSource<HostFileOfferPrompt>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var trustedTask = controller.SendFileAsync(sourcePath);
+            var secondPrompt = await nextPrompt.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            secondPrompt.Accept(autoAcceptForSession: true);
+            var trusted = await trustedTask.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(trusted.Success, trusted.ErrorMessage);
+            Assert.True(File.Exists(Path.Combine(receiveDir, "report.bin")));
+
+            // The trusted-session choice suppresses prompts for later regular files from this controller.
+            var auto = await controller.SendFileAsync(sourcePath).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(auto.Success, auto.ErrorMessage);
+            Assert.Equal("report (1).bin", auto.SavedFileName);
+            Assert.Equal(2, Volatile.Read(ref promptCount));
         }
         finally
         {

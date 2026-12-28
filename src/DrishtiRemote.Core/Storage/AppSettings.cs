@@ -46,6 +46,10 @@ public sealed class AppSettings
     public const int MaxUpdateCustomDays = 365;
     public const int DefaultUpdateCustomDays = 14;
     public const int MaxSkippedUpdateVersionLength = 64;
+    public const int DefaultRecordingListLimit = 10;
+    public const int MinRecordingListLimit = 1;
+    public const int MaxRecordingListLimit = 500;
+    public const int MaxLogKeepFiles = 5;
 
     public int SchemaVersion { get; set; } = 1;
     public string DeviceId { get; set; } = string.Empty;
@@ -61,6 +65,11 @@ public sealed class AppSettings
     public bool EnableP2P { get; set; } = true;
     /// <summary>Off by default: the host user opts in to sharing system audio output with controllers.</summary>
     public bool ShareAudio { get; set; }
+    /// <summary>
+    /// Off by default: regular files sent by controllers ask the host user before saving.
+    /// Clipboard copied-file batches always sync automatically.
+    /// </summary>
+    public bool AutoAcceptFiles { get; set; }
     public int DirectPort { get; set; } = DefaultDirectPort;
     public bool UnattendedEnabled { get; set; }
     public string? UnattendedSalt { get; set; }
@@ -70,6 +79,12 @@ public sealed class AppSettings
     public int DefaultMaxFps { get; set; } = 18;
     public double DefaultScale { get; set; } = 1.0;
     public bool StartWithWindows { get; set; }
+    /// <summary>Maximum number of recent recordings listed in the app; older files stay in the folder.</summary>
+    public int RecordingListLimit { get; set; } = DefaultRecordingListLimit;
+    /// <summary>Default age in days for the Logs page "delete older than" action.</summary>
+    public int LogDeleteDays { get; set; } = 7;
+    /// <summary>Default file count for the Logs page "keep latest" action.</summary>
+    public int LogKeepFiles { get; set; } = 5;
     /// <summary>Off by default: the user opts in to automatic update checks from Settings.</summary>
     public bool AutoCheckUpdates { get; set; }
     public string UpdateFrequency { get; set; } = UpdateFrequencyWeekly;
@@ -193,6 +208,9 @@ public sealed class AppSettings
         UpdateCustomDays = UpdateCustomDays is >= MinUpdateCustomDays and <= MaxUpdateCustomDays
             ? UpdateCustomDays
             : DefaultUpdateCustomDays;
+        RecordingListLimit = Math.Clamp(RecordingListLimit, MinRecordingListLimit, MaxRecordingListLimit);
+        LogDeleteDays = Math.Clamp(LogDeleteDays, 1, 365);
+        LogKeepFiles = Math.Clamp(LogKeepFiles, 1, MaxLogKeepFiles);
         LastUpdateCheckUtc = LastUpdateCheckUtc?.ToUniversalTime();
         var skippedUpdateVersion = (SkippedUpdateVersion ?? string.Empty).Trim();
         SkippedUpdateVersion = skippedUpdateVersion.Length == 0 || skippedUpdateVersion.Length > MaxSkippedUpdateVersionLength

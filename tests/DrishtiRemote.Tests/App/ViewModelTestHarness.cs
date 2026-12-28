@@ -96,6 +96,7 @@ internal static class ViewModelTestHarness
             clipboard ?? new FakeClipboard(),
             audioFactory);
         host.ConsentRequested += onConsent ?? (prompt => prompt.Allow());
+        host.FileOfferRequested += prompt => prompt.Accept();
         await host.StartAsync(options);
         await TestPorts.WaitUntilAsync(() => host.Status.DirectListening, what: "direct listener started");
         return host;

@@ -19,6 +19,15 @@ public sealed class DisplayChoice
 
 public sealed record StreamPreset(string Name, int Quality, int MaxFps, double Scale);
 
+/// <summary>Result of one viewer reconnect attempt, including whether authentication needs a new secret.</summary>
+public sealed record ReconnectAttemptResult(bool Success, string? ErrorMessage = null, bool AuthenticationFailed = false)
+{
+    public static ReconnectAttemptResult Ok { get; } = new(true);
+
+    public static ReconnectAttemptResult Fail(string message, bool authenticationFailed = false) =>
+        new(false, message, authenticationFailed);
+}
+
 /// <summary>
 /// Drives one viewer window: decodes incoming JPEG frames on a background thread, keeps
 /// latency/clipboard timers, and forwards mouse/keyboard/text input to the host.
@@ -44,7 +53,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private readonly IClipboardAccess _clipboard;
     private readonly string _recordingsDirectory;
     private readonly IAudioPlayback _audioPlayback;
-    private readonly Func<Task<string?>>? _reconnectAction;
+    private readonly Func<string?, Task<ReconnectAttemptResult>>? _reconnectAction;
     private readonly DateTimeOffset _startedAt = DateTimeOffset.UtcNow;
 
     private readonly DispatcherTimer _statsTimer;
@@ -86,6 +95,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private bool _initializing = true;
     private bool _isConnected = true;
     private bool _isReconnecting;
+    private bool _needsReconnectSecret;
+    private string _reconnectSecretInput = string.Empty;
     private bool _showOverlay;
     private string _overlayTitle = string.Empty;
     private string _overlayMessage = string.Empty;
@@ -105,6 +116,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private List<string>? _lastFailedFileSendPaths;
     private HostFileOffer? _incomingFileOffer;
     private string _incomingFileOfferText = string.Empty;
+    private volatile bool _autoAcceptHostFileOffers;
     private bool _isChatOpen;
     private string _chatInput = string.Empty;
     private string _chatStatusText = string.Empty;
@@ -115,7 +127,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         ControllerSessionInfo info,
         AppSettings settings,
         Action<SessionHistoryEntry> recordHistory,
-        Func<Task<string?>>? reconnectAction = null)
+        Func<string?, Task<ReconnectAttemptResult>>? reconnectAction = null)
         : this(controller, info, settings, recordHistory, SystemClipboard, reconnectAction: reconnectAction)
     {
     }
@@ -128,7 +140,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         IClipboardAccess clipboard,
         string? recordingsDirectory = null,
         IAudioPlayback? audioPlayback = null,
-        Func<Task<string?>>? reconnectAction = null)
+        Func<string?, Task<ReconnectAttemptResult>>? reconnectAction = null)
     {
         _controller = controller;
         _info = info;
@@ -287,6 +299,23 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     public bool IsReconnecting => _isReconnecting;
 
     public string ReconnectButtonText => _isReconnecting ? "Reconnecting…" : "Reconnect";
+
+    /// <summary>True after a reconnect fails authentication; the overlay asks for the current code or password.</summary>
+    public bool HasReconnectSecretPrompt => _needsReconnectSecret;
+
+    public bool UsesReconnectCode => _needsReconnectSecret && _info.AuthMode != ControlTypes.AuthPassword;
+
+    public bool IsReconnectSecretPassword => _needsReconnectSecret && _info.AuthMode == ControlTypes.AuthPassword;
+
+    public string ReconnectSecretPromptText => _info.AuthMode == ControlTypes.AuthPassword
+        ? "Enter the current unattended password to reconnect."
+        : "Enter the current one-time code to reconnect. The previous code changes after a session.";
+
+    public string ReconnectSecretInput
+    {
+        get => _reconnectSecretInput;
+        set => SetProperty(ref _reconnectSecretInput, value ?? string.Empty);
+    }
 
     public bool SupportsFileTransfer => _info.SupportsFileTransfer;
 
@@ -472,6 +501,22 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     public bool HasIncomingFileOffer => _incomingFileOffer is not null;
 
     public string IncomingFileOfferText => _incomingFileOfferText;
+
+    /// <summary>When checked, future regular host file offers in this session are accepted automatically.</summary>
+    public bool AutoAcceptIncomingFileForSession
+    {
+        get => _autoAcceptHostFileOffers;
+        set
+        {
+            if (_autoAcceptHostFileOffers == value)
+            {
+                return;
+            }
+
+            _autoAcceptHostFileOffers = value;
+            OnPropertyChanged();
+        }
+    }
 
     /// <summary>Starts timers and sends the initial stream/clipboard/ping requests. Call on the UI thread.</summary>
     public void Start()
@@ -673,8 +718,9 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>
     /// Attempts to reconnect to the same host using the in-memory connection request (no stored
-    /// password/code). Invokes <see cref="CloseRequested"/> after a new viewer is opened; on
-    /// failure the overlay message explains why the reconnect did not succeed.
+    /// password/code). If authentication fails, the overlay asks for the current one-time code or
+    /// unattended password and retries with that in-memory secret only. Invokes
+    /// <see cref="CloseRequested"/> after a new viewer is opened; on failure the overlay explains why.
     /// </summary>
     public async Task ReconnectAsync()
     {
@@ -683,18 +729,35 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
+        string? suppliedSecret = null;
+        if (_needsReconnectSecret)
+        {
+            suppliedSecret = (ReconnectSecretInput ?? string.Empty).Trim();
+            if (suppliedSecret.Length == 0)
+            {
+                OverlayMessage = _info.AuthMode == ControlTypes.AuthPassword
+                    ? "Enter the current unattended password to reconnect."
+                    : "Enter the current one-time code to reconnect.";
+                return;
+            }
+        }
+
         _isReconnecting = true;
         OnPropertyChanged(nameof(IsReconnecting));
         OnPropertyChanged(nameof(CanReconnect));
         OnPropertyChanged(nameof(ReconnectButtonText));
-        string? error;
+        ReconnectAttemptResult result;
         try
         {
-            error = await _reconnectAction();
+            result = await _reconnectAction(suppliedSecret);
+            if (result is null)
+            {
+                result = ReconnectAttemptResult.Ok;
+            }
         }
         catch (Exception ex)
         {
-            error = ex.Message;
+            result = ReconnectAttemptResult.Fail(ex.Message);
         }
 
         if (Volatile.Read(ref _disposed) != 0)
@@ -706,13 +769,29 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         OnPropertyChanged(nameof(IsReconnecting));
         OnPropertyChanged(nameof(CanReconnect));
         OnPropertyChanged(nameof(ReconnectButtonText));
-        if (error is null)
+        if (result.Success)
         {
             CloseRequested?.Invoke();
         }
+        else if (result.AuthenticationFailed)
+        {
+            if (!_needsReconnectSecret)
+            {
+                _needsReconnectSecret = true;
+                OnPropertyChanged(nameof(HasReconnectSecretPrompt));
+                OnPropertyChanged(nameof(UsesReconnectCode));
+                OnPropertyChanged(nameof(IsReconnectSecretPassword));
+                OnPropertyChanged(nameof(ReconnectSecretPromptText));
+            }
+
+            ReconnectSecretInput = string.Empty;
+            OverlayMessage = _info.AuthMode == ControlTypes.AuthPassword
+                ? "Reconnect failed: authentication failed. Enter the current unattended password."
+                : "Reconnect failed: authentication failed. Enter the current one-time code.";
+        }
         else
         {
-            OverlayMessage = $"Reconnect failed: {error}";
+            OverlayMessage = $"Reconnect failed: {result.ErrorMessage ?? "The connection could not be established."}";
         }
     }
 
@@ -959,7 +1038,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     }
 
     /// <summary>Accepts the host's pending file offer and starts receiving it.</summary>
-    public void AcceptIncomingFileOffer()
+    public void AcceptIncomingFileOffer(bool autoAcceptForSession = false)
     {
         var offer = _incomingFileOffer;
         if (offer is null)
@@ -971,6 +1050,11 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         {
             DeclineIncomingFileOffer();
             return;
+        }
+
+        if (autoAcceptForSession)
+        {
+            AutoAcceptIncomingFileForSession = true;
         }
 
         ClearIncomingFileOffer();
@@ -1738,9 +1822,27 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
+        if (_autoAcceptHostFileOffers)
+        {
+            offer.Accept();
+            return;
+        }
+
         Dispatcher.UIThread.Post(() =>
         {
-            if (Volatile.Read(ref _disposed) != 0 || IsViewOnly || !IsConnected || _incomingFileOffer is not null)
+            if (Volatile.Read(ref _disposed) != 0 || IsViewOnly || !IsConnected)
+            {
+                offer.Decline();
+                return;
+            }
+
+            if (_autoAcceptHostFileOffers)
+            {
+                offer.Accept();
+                return;
+            }
+
+            if (_incomingFileOffer is not null)
             {
                 offer.Decline();
                 return;
@@ -1832,6 +1934,22 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             OnPropertyChanged(nameof(IsReconnecting));
             OnPropertyChanged(nameof(CanReconnect));
             OnPropertyChanged(nameof(ReconnectButtonText));
+            if (_needsReconnectSecret)
+            {
+                _needsReconnectSecret = false;
+                OnPropertyChanged(nameof(HasReconnectSecretPrompt));
+                OnPropertyChanged(nameof(UsesReconnectCode));
+                OnPropertyChanged(nameof(IsReconnectSecretPassword));
+                OnPropertyChanged(nameof(ReconnectSecretPromptText));
+            }
+
+            ReconnectSecretInput = string.Empty;
+            if (_autoAcceptHostFileOffers)
+            {
+                _autoAcceptHostFileOffers = false;
+                OnPropertyChanged(nameof(AutoAcceptIncomingFileForSession));
+            }
+
             IsConnected = false;
             _isFileSendPaused = false;
             OnPropertyChanged(nameof(IsFileSendPaused));

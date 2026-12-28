@@ -1,0 +1,45 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="DrishtiRemote.App.Views.Pages.UnattendedPage"
+             Foreground="{DynamicResource TextPrimaryBrush}">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="30,26,30,30" Spacing="18" MaxWidth="980">
+      <StackPanel Spacing="4">
+        <TextBlock Text="Unattended access" Classes="h1" />
+        <TextBlock Text="Allow connecting with a saved password instead of a one-time code and approval." Classes="subtitle" />
+      </StackPanel>
+
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <Border Classes="subtle">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+              <Border Classes="chip" Classes.online="{Binding Settings.UnattendedEnabled}" VerticalAlignment="Top">
+                <TextBlock Text="Unattended" />
+              </Border>
+              <TextBlock Grid.Column="1" Text="{Binding Settings.UnattendedStatusText}" Classes="muted" FontSize="13" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+
+          <Border Classes="errorBox">
+            <TextBlock Text="Only enable this on a PC you keep physically secure. Anyone with the password can control it without you present. The password itself is never stored - only a salted SRP verifier." />
+          </Border>
+
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+            <TextBox Grid.Column="0" Text="{Binding Settings.NewPassword, Mode=TwoWay}" PasswordChar="&#x25CF;"
+                     PlaceholderText="New password (at least 8 characters)" />
+            <TextBox Grid.Column="1" Text="{Binding Settings.ConfirmPassword, Mode=TwoWay}" PasswordChar="&#x25CF;"
+                     PlaceholderText="Confirm password" />
+          </Grid>
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Classes="primary" Content="Enable / change password" Command="{Binding Settings.SetPasswordCommand}" />
+            <Button Classes="dangerOutline" Content="Disable unattended access" Command="{Binding Settings.RemovePasswordCommand}"
+                    IsVisible="{Binding Settings.UnattendedEnabled}" />
+          </StackPanel>
+          <TextBlock Text="{Binding Settings.StatusMessage}" Classes="statusText"
+                     Classes.success="{Binding Settings.IsStatusSuccess}" Classes.error="{Binding Settings.IsStatusError}"
+                     IsVisible="{Binding Settings.HasStatus}" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

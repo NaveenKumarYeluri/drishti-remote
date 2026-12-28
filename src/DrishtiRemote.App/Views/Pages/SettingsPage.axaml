@@ -7,7 +7,7 @@
 
       <StackPanel Spacing="4">
         <TextBlock Text="Settings" Classes="h1" />
-        <TextBlock Text="Hosting, security, and streaming defaults. Changes apply when you select Save settings." Classes="subtitle" />
+        <TextBlock Text="Device, hosting, and streaming defaults. Changes apply when you select Save settings." Classes="subtitle" />
       </StackPanel>
 
       <!-- This device -->
@@ -111,6 +111,14 @@
             </StackPanel>
             <ToggleSwitch Grid.Column="1" IsChecked="{Binding ShareAudio, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
           </Grid>
+
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <StackPanel Spacing="2">
+              <TextBlock Text="Auto-accept files from controllers" FontWeight="SemiBold" />
+              <TextBlock Text="When off, each regular file sent by a controller asks Receive/Decline. Clipboard copied-file batches always sync automatically without a prompt." Classes="caption" TextWrapping="Wrap" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="1" IsChecked="{Binding AutoAcceptFiles, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
+          </Grid>
         </StackPanel>
       </Border>
 
@@ -175,214 +183,6 @@
             <Slider Grid.Column="1" Minimum="25" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" Value="{Binding ScalePercent, Mode=TwoWay}" />
             <TextBlock Grid.Column="2" Text="{Binding ScaleLabel}" Classes="mono" VerticalAlignment="Center" HorizontalAlignment="Right" />
           </Grid>
-        </StackPanel>
-      </Border>
-
-      <!-- Unattended access -->
-      <Border Classes="card">
-        <StackPanel Spacing="14">
-          <StackPanel Spacing="2">
-            <TextBlock Text="Unattended access" Classes="h2" />
-            <TextBlock Text="Allow connecting with a saved password instead of a one-time code and approval." Classes="caption" />
-          </StackPanel>
-
-          <Border Classes="subtle">
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-              <Border Classes="chip" Classes.online="{Binding UnattendedEnabled}" VerticalAlignment="Top">
-                <TextBlock Text="Unattended" />
-              </Border>
-              <TextBlock Grid.Column="1" Text="{Binding UnattendedStatusText}" Classes="muted" FontSize="13" VerticalAlignment="Center" />
-            </Grid>
-          </Border>
-
-          <Border Classes="errorBox">
-            <TextBlock Text="Only enable this on a PC you keep physically secure. Anyone with the password can control it without you present. The password itself is never stored — only a salted SRP verifier." />
-          </Border>
-
-          <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
-            <TextBox Grid.Column="0" Text="{Binding NewPassword, Mode=TwoWay}" PasswordChar="&#x25CF;"
-                     PlaceholderText="New password (at least 8 characters)" />
-            <TextBox Grid.Column="1" Text="{Binding ConfirmPassword, Mode=TwoWay}" PasswordChar="&#x25CF;"
-                     PlaceholderText="Confirm password" />
-          </Grid>
-          <StackPanel Orientation="Horizontal" Spacing="10">
-            <Button Classes="primary" Content="Enable / change password" Command="{Binding SetPasswordCommand}" />
-            <Button Classes="dangerOutline" Content="Disable unattended access" Command="{Binding RemovePasswordCommand}"
-                    IsVisible="{Binding UnattendedEnabled}" />
-          </StackPanel>
-        </StackPanel>
-      </Border>
-
-      <!-- Appearance & startup -->
-      <Border Classes="card">
-        <StackPanel Spacing="16">
-          <TextBlock Text="Appearance &amp; startup" Classes="h2" />
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-            <StackPanel Spacing="2">
-              <TextBlock Text="Theme" FontWeight="SemiBold" />
-              <TextBlock Text="Choose a fixed dark or light look, or follow the Windows app theme." Classes="caption" />
-            </StackPanel>
-            <ComboBox Grid.Column="1" ItemsSource="{Binding Themes}" SelectedItem="{Binding SelectedTheme, Mode=TwoWay}" Width="160" VerticalAlignment="Center" />
-          </Grid>
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-            <StackPanel Spacing="2">
-              <TextBlock Text="Start with Windows" FontWeight="SemiBold" />
-              <TextBlock Text="Launch Drishti Remote when you sign in to Windows (current user only, no admin required)." Classes="caption" />
-            </StackPanel>
-            <ToggleSwitch Grid.Column="1" IsChecked="{Binding StartWithWindows, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
-          </Grid>
-        </StackPanel>
-      </Border>
-
-      <!-- Updates -->
-      <Border Classes="card">
-        <StackPanel Spacing="14">
-          <StackPanel Spacing="2">
-            <TextBlock Text="Updates" Classes="h2" />
-            <TextBlock Text="Check GitHub Releases for a newer Windows version. Updates install over the current version and keep your settings, saved devices, and history. Automatic checks are off until you turn them on; Check now always works." Classes="caption" TextWrapping="Wrap" />
-          </StackPanel>
-
-          <Border Classes="subtle">
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-              <Border Classes="chip" VerticalAlignment="Center">
-                <TextBlock Text="{Binding Update.CurrentVersionText}" />
-              </Border>
-              <TextBlock Grid.Column="1" Text="{Binding Update.LastCheckedText}" Classes="caption" VerticalAlignment="Center" />
-            </Grid>
-          </Border>
-
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-            <StackPanel Spacing="2">
-              <TextBlock Text="Check for updates automatically" FontWeight="SemiBold" />
-              <TextBlock Text="When enabled, Drishti Remote checks GitHub Releases periodically and shows any new version here. You always choose when to download and restart." Classes="caption" TextWrapping="Wrap" />
-            </StackPanel>
-            <ToggleSwitch Grid.Column="1" IsChecked="{Binding Update.AutoCheckUpdates, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
-          </Grid>
-
-          <Grid ColumnDefinitions="170,*" ColumnSpacing="16" IsEnabled="{Binding Update.AutoCheckUpdates}">
-            <TextBlock Text="Check frequency" Classes="muted" VerticalAlignment="Center" />
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
-              <ComboBox ItemsSource="{Binding Update.Frequencies}" SelectedItem="{Binding Update.SelectedFrequency, Mode=TwoWay}" Width="170" />
-              <NumericUpDown Value="{Binding Update.CustomDays, Mode=TwoWay}" Minimum="1" Maximum="365" Increment="1" FormatString="0" Width="120"
-                             IsVisible="{Binding Update.IsCustomFrequency}" />
-              <TextBlock Text="days between checks" Classes="caption" VerticalAlignment="Center" IsVisible="{Binding Update.IsCustomFrequency}" />
-            </StackPanel>
-          </Grid>
-
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-            <StackPanel Spacing="2">
-              <TextBlock Text="Beta channel (pre-releases)" FontWeight="SemiBold" />
-              <TextBlock Text="Offer preview and release-candidate builds in addition to stable versions." Classes="caption" TextWrapping="Wrap" />
-            </StackPanel>
-            <ToggleSwitch Grid.Column="1" IsChecked="{Binding Update.IncludePrereleaseUpdates, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
-          </Grid>
-
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-            <StackPanel Spacing="2">
-              <TextBlock Text="Download updates automatically" FontWeight="SemiBold" />
-              <TextBlock Text="After a check finds an update, download and verify it in the background. You still choose when to restart and install." Classes="caption" TextWrapping="Wrap" />
-            </StackPanel>
-            <ToggleSwitch Grid.Column="1" IsChecked="{Binding Update.AutoDownloadUpdates, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
-          </Grid>
-
-          <StackPanel Orientation="Horizontal" Spacing="10">
-            <Button Classes="primary" Content="Check now" Command="{Binding Update.CheckNowCommand}"
-                    ToolTip.Tip="Check GitHub Releases for a newer version" />
-          </StackPanel>
-
-          <TextBlock Text="{Binding Update.StatusText}" Classes="statusText"
-                     Classes.success="{Binding Update.IsStatusSuccess}" Classes.error="{Binding Update.IsStatusError}"
-                     IsVisible="{Binding Update.HasStatus}" TextWrapping="Wrap" />
-
-          <Border Classes="subtle" IsVisible="{Binding Update.HasAvailableUpdate}">
-            <StackPanel Spacing="10">
-              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                <TextBlock Text="{Binding Update.AvailableTitle}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Text="{Binding Update.AvailableSizeText}" Classes="caption" VerticalAlignment="Center" />
-              </Grid>
-              <TextBlock Text="{Binding Update.AvailablePublishedText}" Classes="caption" IsVisible="{Binding Update.HasAvailablePublishedText}" />
-              <ScrollViewer MaxHeight="160" IsVisible="{Binding Update.HasAvailableNotes}" VerticalScrollBarVisibility="Auto">
-                <TextBlock Text="{Binding Update.AvailableNotes}" Classes="caption" TextWrapping="Wrap" />
-              </ScrollViewer>
-              <ProgressBar Minimum="0" Maximum="100" Value="{Binding Update.DownloadProgressPercent}" Height="6" IsVisible="{Binding Update.IsDownloading}" />
-              <TextBlock Text="{Binding Update.DownloadProgressText}" Classes="caption mono" IsVisible="{Binding Update.IsDownloading}" />
-              <StackPanel Orientation="Horizontal" Spacing="10">
-                <Button Classes="primary" Content="Download" Command="{Binding Update.DownloadUpdateCommand}"
-                        IsVisible="{Binding Update.CanDownloadUpdate}"
-                        ToolTip.Tip="Download the update, verify its SHA-256 checksum, and prepare it for installation" />
-                <Button Classes="secondary" Content="Cancel download" Command="{Binding Update.CancelDownloadCommand}"
-                        IsVisible="{Binding Update.IsDownloading}" />
-                <Button Classes="primary" Content="Restart and install" Command="{Binding Update.RestartAndInstallCommand}"
-                        IsVisible="{Binding Update.HasStagedUpdate}"
-                        ToolTip.Tip="Restart Drishti Remote to apply the downloaded update" />
-                <Button Classes="ghost" Content="Skip this version" Command="{Binding Update.SkipVersionCommand}"
-                        IsVisible="{Binding Update.CanSkipVersion}" />
-              </StackPanel>
-            </StackPanel>
-          </Border>
-        </StackPanel>
-      </Border>
-
-      <!-- Recordings -->
-      <Border Classes="card">
-        <StackPanel Spacing="14">
-          <StackPanel Spacing="2">
-            <TextBlock Text="Recordings" Classes="h2" />
-            <TextBlock Text="Session recordings are saved locally as .drishtirec files. They capture the remote video stream only (not chat, clipboard, or files) and stay on this PC." Classes="caption" TextWrapping="Wrap" />
-          </StackPanel>
-          <Border Classes="subtle">
-            <StackPanel Spacing="4">
-              <TextBlock Text="RECORDINGS FOLDER" Classes="label" />
-              <TextBlock Text="{Binding Recordings.DirectoryPath}" Classes="caption mono" TextWrapping="Wrap" />
-            </StackPanel>
-          </Border>
-          <StackPanel Orientation="Horizontal" Spacing="10">
-            <Button Classes="ghost" Content="Refresh" Command="{Binding Recordings.RefreshCommand}" />
-            <Button Classes="secondary" Content="Open recordings folder" Click="OnOpenRecordingsFolderClick" />
-          </StackPanel>
-          <TextBlock Text="No recordings yet. Start a recording from the viewer toolbar while connected to a remote PC." Classes="caption" IsVisible="{Binding Recordings.IsEmpty}" TextWrapping="Wrap" />
-          <ItemsControl ItemsSource="{Binding Recordings.Items}" IsVisible="{Binding Recordings.HasItems}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate>
-                <Border Classes="subtle" Margin="0,0,0,8">
-                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                    <StackPanel Spacing="2" VerticalAlignment="Center">
-                      <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                      <TextBlock Text="{Binding DetailText}" Classes="caption" />
-                    </StackPanel>
-                    <Button Grid.Column="1" Classes="primary" Content="Play" Click="OnPlayRecordingClick" Tag="{Binding FilePath}" VerticalAlignment="Center" />
-                  </Grid>
-                </Border>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-          <TextBlock Text="{Binding Recordings.StatusMessage}" Classes="statusText"
-                     Classes.error="{Binding Recordings.IsStatusError}"
-                     IsVisible="{Binding Recordings.HasStatus}" TextWrapping="Wrap" />
-        </StackPanel>
-      </Border>
-
-      <!-- Diagnostics & logs -->
-      <Border Classes="card">
-        <StackPanel Spacing="14">
-          <StackPanel Spacing="2">
-            <TextBlock Text="Diagnostics &amp; logs" Classes="h2" />
-            <TextBlock Text="Connection events and errors are written to a rotating log (up to 5 files, 512 KB each). Passwords, one-time codes, clipboard text, and screen contents are never written." Classes="caption" />
-          </StackPanel>
-          <Border Classes="subtle">
-            <StackPanel Spacing="4">
-              <TextBlock Text="LOG FOLDER" Classes="label" />
-              <TextBlock Text="{Binding LogDirectory}" Classes="caption mono" TextWrapping="Wrap" />
-            </StackPanel>
-          </Border>
-          <StackPanel Orientation="Horizontal" Spacing="10">
-            <Button Classes="secondary" Content="Export logs" Click="OnExportLogsClick"
-                    ToolTip.Tip="Save a text report of the retained logs to share for troubleshooting" />
-            <Button Classes="secondary" Content="Open logs folder" Click="OnOpenLogsFolderClick" />
-          </StackPanel>
-          <TextBlock Text="{Binding LogStatusMessage}" Classes="statusText"
-                     Classes.success="{Binding IsLogStatusSuccess}" Classes.error="{Binding IsLogStatusError}"
-                     IsVisible="{Binding HasLogStatus}" />
         </StackPanel>
       </Border>
 

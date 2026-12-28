@@ -9,9 +9,11 @@ public partial class MainWindow : Window
 {
     private readonly MainWindowViewModel _viewModel;
     private readonly Queue<ConsentPrompt> _consentQueue = new();
+    private readonly Queue<HostFileOfferPrompt> _fileOfferQueue = new();
     private readonly Dictionary<Guid, HostChatWindow> _chatWindows = new();
     private readonly HashSet<ViewerWindow> _viewerWindows = new();
     private bool _showingConsent;
+    private bool _showingFileOffer;
 
     public MainWindow(MainWindowViewModel viewModel)
     {
@@ -21,6 +23,7 @@ public partial class MainWindow : Window
         WindowSizing.FitToWorkingArea(this);
 
         _viewModel.ConsentRequested += OnConsentRequested;
+        _viewModel.HostFileOfferRequested += OnHostFileOfferRequested;
         _viewModel.ViewerRequested += OnViewerRequested;
         _viewModel.HostChatRequested += OnHostChatRequested;
     }
@@ -62,6 +65,43 @@ public partial class MainWindow : Window
         finally
         {
             _showingConsent = false;
+        }
+    }
+
+    private void OnHostFileOfferRequested(HostFileOfferPrompt prompt)
+    {
+        _fileOfferQueue.Enqueue(prompt);
+        if (!_showingFileOffer)
+        {
+            WindowAttention.Request(this);
+            _ = ShowQueuedFileOffersAsync();
+        }
+    }
+
+    private async Task ShowQueuedFileOffersAsync()
+    {
+        _showingFileOffer = true;
+        try
+        {
+            while (_fileOfferQueue.Count > 0)
+            {
+                var prompt = _fileOfferQueue.Dequeue();
+                if (prompt.IsCompleted)
+                {
+                    continue;
+                }
+
+                var dialog = new FileOfferDialog(prompt);
+                await dialog.ShowDialog(this);
+                if (!prompt.IsCompleted)
+                {
+                    prompt.Decline();
+                }
+            }
+        }
+        finally
+        {
+            _showingFileOffer = false;
         }
     }
 
