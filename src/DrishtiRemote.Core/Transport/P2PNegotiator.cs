@@ -59,15 +59,22 @@ internal static class P2PNegotiator
 
         var totalMs = (int)Math.Clamp(timeout.TotalMilliseconds, 150, 15000);
         var messages = Channel.CreateUnbounded<P2PMessage>();
-        var pending = new ConcurrentQueue<TransportFrame>();
-        using var relayReaderCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var fallbackFrames = Channel.CreateUnbounded<TransportFrame>(new UnboundedChannelOptions
+        {
+            SingleReader = true,
+            SingleWriter = true,
+            AllowSynchronousContinuations = false,
+        });
+        var negotiationEnded = 0;
+        var relayReaderCts = new CancellationTokenSource();
+        var relayReaderToken = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, relayReaderCts.Token);
         var relayReader = Task.Run(async () =>
         {
             try
             {
-                while (!relayReaderCts.IsCancellationRequested)
+                while (!relayReaderToken.IsCancellationRequested)
                 {
-                    var frame = await relay.ReceiveAsync(relayReaderCts.Token).ConfigureAwait(false);
+                    var frame = await relay.ReceiveAsync(relayReaderToken.Token).ConfigureAwait(false);
                     if (frame is null)
                     {
                         break;
@@ -75,13 +82,18 @@ internal static class P2PNegotiator
 
                     if (frame is TransportFrame.Text text && TryParseRelayMessage(text.Value, out var message))
                     {
-                        messages.Writer.TryWrite(message);
+                        if (Volatile.Read(ref negotiationEnded) == 0)
+                        {
+                            messages.Writer.TryWrite(message);
+                        }
                     }
                     else
                     {
-                        // Preserve application frames consumed during negotiation (for example a handshake
-                        // message sent immediately after an abort) so fallback can replay them in order.
-                        pending.Enqueue(frame);
+                        // Preserve application frames consumed while reading negotiation messages so
+                        // the fallback transport replays them in order. Keep the single reader alive
+                        // until the wrapped fallback transport is closed to avoid racing/canceling a
+                        // concurrent socket read and losing an early handshake frame.
+                        fallbackFrames.Writer.TryWrite(frame);
                     }
                 }
             }
@@ -92,6 +104,7 @@ internal static class P2PNegotiator
             finally
             {
                 messages.Writer.TryComplete();
+                fallbackFrames.Writer.TryComplete();
             }
         });
 
@@ -112,24 +125,32 @@ internal static class P2PNegotiator
             result = new P2PNegotiationResult(false, relay);
         }
 
-        relayReaderCts.Cancel();
-        try
-        {
-            await relayReader.WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
-        }
-        catch
-        {
-            // ignored
-        }
-
+        Volatile.Write(ref negotiationEnded, 1);
         if (result.Upgraded)
         {
+            relayReaderCts.Cancel();
+            try
+            {
+                await relayReader.WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
+            }
+            catch
+            {
+                // ignored
+            }
+
+            relayReaderCts.Dispose();
+            relayReaderToken.Dispose();
             return result;
         }
 
-        return pending.IsEmpty
-            ? new P2PNegotiationResult(false, relay)
-            : new P2PNegotiationResult(false, new ReplayTransport(relay, pending));
+        return new P2PNegotiationResult(
+            false,
+            new PumpedReplayTransport(
+                relay,
+                fallbackFrames.Reader,
+                relayReaderCts,
+                relayReaderToken,
+                relayReader));
     }
 
     private static async Task<P2PNegotiationResult> NegotiateCoreAsync(
@@ -1093,30 +1114,100 @@ internal static class P2PNegotiator
 
 internal sealed record P2PNegotiationResult(bool Upgraded, ITransport Transport);
 
-/// <summary>Replays frames consumed during P2P negotiation back to the session before delegating.</summary>
-internal sealed class ReplayTransport : ITransport
+/// <summary>
+/// Fallback relay transport that keeps a single background reader on the underlying relay until
+/// close/dispose. Application frames consumed during P2P negotiation (and any arriving before the
+/// session starts reading) are delivered first, in order; late P2P control messages are dropped.
+/// </summary>
+internal sealed class PumpedReplayTransport : ITransport
 {
     private readonly ITransport _inner;
-    private readonly ConcurrentQueue<TransportFrame> _pending;
+    private readonly ChannelReader<TransportFrame> _frames;
+    private readonly CancellationTokenSource _readerCts;
+    private readonly CancellationTokenSource _linkedCts;
+    private readonly Task _reader;
+    private int _closed;
 
-    public ReplayTransport(ITransport inner, ConcurrentQueue<TransportFrame> pending)
+    public PumpedReplayTransport(
+        ITransport inner,
+        ChannelReader<TransportFrame> frames,
+        CancellationTokenSource readerCts,
+        CancellationTokenSource linkedCts,
+        Task reader)
     {
         _inner = inner;
-        _pending = pending;
+        _frames = frames;
+        _readerCts = readerCts;
+        _linkedCts = linkedCts;
+        _reader = reader;
     }
 
     public TransportKind Kind => _inner.Kind;
 
-    public Task SendTextAsync(string text, CancellationToken cancellationToken = default) => _inner.SendTextAsync(text, cancellationToken);
+    public Task SendTextAsync(string text, CancellationToken cancellationToken = default) =>
+        _inner.SendTextAsync(text, cancellationToken);
 
-    public Task SendBinaryAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default) => _inner.SendBinaryAsync(data, cancellationToken);
+    public Task SendBinaryAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default) =>
+        _inner.SendBinaryAsync(data, cancellationToken);
 
-    public async Task<TransportFrame?> ReceiveAsync(CancellationToken cancellationToken = default) =>
-        _pending.TryDequeue(out var queued)
-            ? queued
-            : await _inner.ReceiveAsync(cancellationToken).ConfigureAwait(false);
+    public async Task<TransportFrame?> ReceiveAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            while (await _frames.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (_frames.TryRead(out var frame))
+                {
+                    return frame;
+                }
+            }
 
-    public Task CloseAsync() => _inner.CloseAsync();
+            return null;
+        }
+        catch (ChannelClosedException)
+        {
+            return null;
+        }
+    }
 
-    public ValueTask DisposeAsync() => _inner.DisposeAsync();
+    public async Task CloseAsync()
+    {
+        if (Interlocked.Exchange(ref _closed, 1) != 0)
+        {
+            return;
+        }
+
+        StopReader();
+        await _inner.CloseAsync().ConfigureAwait(false);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Interlocked.Exchange(ref _closed, 1);
+        StopReader();
+        try
+        {
+            await _reader.WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
+        }
+        catch
+        {
+            // ignored
+        }
+
+        _readerCts.Dispose();
+        _linkedCts.Dispose();
+        await _inner.DisposeAsync().ConfigureAwait(false);
+    }
+
+    private void StopReader()
+    {
+        try
+        {
+            _readerCts.Cancel();
+        }
+        catch
+        {
+            // ignored
+        }
+    }
 }
