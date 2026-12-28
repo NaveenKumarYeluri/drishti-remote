@@ -889,7 +889,8 @@ public sealed class ControllerService : IAsyncDisposable
 
                 using (var acceptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                 {
-                    acceptCts.CancelAfter(TimeSpan.FromSeconds(30));
+                    // Hosts may prompt the user for up to 60 s before accepting an offer.
+                    acceptCts.CancelAfter(TimeSpan.FromSeconds(75));
                     bool accepted;
                     try
                     {

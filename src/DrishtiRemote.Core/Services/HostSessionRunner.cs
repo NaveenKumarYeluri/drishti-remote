@@ -568,7 +568,8 @@ internal sealed class HostSessionRunner
 
                 using (var acceptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                 {
-                    acceptCts.CancelAfter(TimeSpan.FromSeconds(30));
+                    // Controllers may prompt the user for up to 60 s before accepting an offer.
+                    acceptCts.CancelAfter(TimeSpan.FromSeconds(75));
                     bool accepted;
                     try
                     {
