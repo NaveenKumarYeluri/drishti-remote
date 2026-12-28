@@ -159,6 +159,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
         controller.VideoFrameReceived += OnFrame;
         controller.ControlReceived += OnControl;
+        controller.DisplaysChanged += OnDisplaysChanged;
         controller.ClipboardReceived += OnClipboard;
         controller.ClipboardImageReceived += OnClipboardImage;
         controller.ClipboardFilesReceived += OnClipboardFiles;
@@ -1392,6 +1393,47 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    private void OnDisplaysChanged(IReadOnlyList<DisplayInfo> displays)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            var selectedIndex = _selectedDisplay?.Index ?? 0;
+            var nextChoices = new List<DisplayChoice>(displays.Count);
+            for (var i = 0; i < displays.Count; i++)
+            {
+                var display = displays[i];
+                var name = display.Primary ? "Primary display" : $"Display {i + 1}";
+                nextChoices.Add(new DisplayChoice
+                {
+                    Index = display.Index,
+                    Label = $"{name} \u00B7 {display.Width}\u00D7{display.Height}",
+                });
+            }
+
+            if (nextChoices.Count == 0)
+            {
+                nextChoices.Add(new DisplayChoice { Index = 0, Label = "Primary display" });
+            }
+
+            _initializing = true;
+            Displays.Clear();
+            foreach (var choice in nextChoices)
+            {
+                Displays.Add(choice);
+            }
+
+            _selectedDisplay = nextChoices.FirstOrDefault(c => c.Index == selectedIndex) ?? nextChoices[0];
+            OnPropertyChanged(nameof(SelectedDisplay));
+            OnPropertyChanged(nameof(HasMultipleDisplays));
+            _initializing = false;
+        });
+    }
+
     private void OnControl(ControlMessage message)
     {
         switch (message.Type)
@@ -1686,6 +1728,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
         _controller.VideoFrameReceived -= OnFrame;
         _controller.ControlReceived -= OnControl;
+        _controller.DisplaysChanged -= OnDisplaysChanged;
         _controller.ClipboardReceived -= OnClipboard;
         _controller.ClipboardImageReceived -= OnClipboardImage;
         _controller.ClipboardFilesReceived -= OnClipboardFiles;

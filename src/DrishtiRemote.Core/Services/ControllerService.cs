@@ -128,6 +128,9 @@ public sealed class ControllerService : IAsyncDisposable
     /// <summary>Raised on the receive loop for each decoded video frame.</summary>
     public event Action<VideoFramePacket>? VideoFrameReceived;
 
+    /// <summary>Raised on the receive loop when the host sends updated display geometry.</summary>
+    public event Action<IReadOnlyList<DisplayInfo>>? DisplaysChanged;
+
     /// <summary>Raised on the receive loop for pong, notice, error, and other host control messages.</summary>
     public event Action<ControlMessage>? ControlReceived;
 
@@ -348,17 +351,7 @@ public sealed class ControllerService : IAsyncDisposable
                     }
                 }
 
-                var displays = sessionInfo.Displays?.Where(d => d.Width > 0 && d.Height > 0).ToList() ?? [];
-                if (displays.Count == 0)
-                {
-                    displays.Add(new DisplayInfo { Index = 0, Name = "DISPLAY1", Width = 1920, Height = 1080, Primary = true });
-                }
-
-                displays = displays.OrderByDescending(d => d.Primary).ThenBy(d => d.X).ThenBy(d => d.Y).ToList();
-                for (var i = 0; i < displays.Count; i++)
-                {
-                    displays[i].Index = i;
-                }
+                var displays = NormalizeDisplays(sessionInfo.Displays);
 
                 var fallbackName = request.Mode == ConnectionMode.Relay ? target : target;
                 // Treat view-only as a controller-side safety guarantee too: this keeps input and
@@ -427,6 +420,59 @@ public sealed class ControllerService : IAsyncDisposable
 
     private static string ErrorCodeFromHost(ControlMessage message) =>
         !string.IsNullOrWhiteSpace(message.Reason) ? message.Reason! : ControllerErrors.ProtocolError;
+
+    private static List<DisplayInfo> NormalizeDisplays(IReadOnlyList<DisplayInfo>? raw)
+    {
+        var displays = raw
+            ?.Where(d => d.Width > 0 && d.Height > 0)
+            .Select(d => new DisplayInfo
+            {
+                Index = d.Index,
+                Name = d.Name,
+                X = d.X,
+                Y = d.Y,
+                Width = d.Width,
+                Height = d.Height,
+                Primary = d.Primary,
+            })
+            .ToList() ?? [];
+        if (displays.Count == 0)
+        {
+            displays.Add(new DisplayInfo { Index = 0, Name = "DISPLAY1", Width = 1920, Height = 1080, Primary = true });
+        }
+
+        var ordered = displays
+            .OrderByDescending(d => d.Primary)
+            .ThenBy(d => d.X)
+            .ThenBy(d => d.Y)
+            .ToList();
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            ordered[i].Index = i;
+        }
+
+        return ordered;
+    }
+
+    private void HandleSessionInfoUpdate(ControlMessage message)
+    {
+        var current = Info;
+        if (current is null)
+        {
+            return;
+        }
+
+        var displays = NormalizeDisplays(message.Displays);
+        Info = current with { Displays = displays };
+        try
+        {
+            DisplaysChanged?.Invoke(displays);
+        }
+        catch
+        {
+            // Subscriber failures must not break the receive loop.
+        }
+    }
 
     private async Task PumpAsync(SecureSession session, CancellationToken ct)
     {
@@ -520,6 +566,10 @@ public sealed class ControllerService : IAsyncDisposable
                                         RaiseChat(new ChatMessage(chatText, DateTimeOffset.UtcNow));
                                     }
 
+                                    break;
+
+                                case ControlTypes.SessionInfo:
+                                    HandleSessionInfoUpdate(control.Message);
                                     break;
                             }
                         }

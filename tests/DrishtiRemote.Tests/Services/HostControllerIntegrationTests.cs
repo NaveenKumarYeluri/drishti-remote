@@ -205,6 +205,45 @@ public class HostControllerIntegrationTests
     }
 
     [Fact]
+    public async Task DisplayLayoutChanges_ReannounceSessionInfoAndResizeFrames()
+    {
+        var port = TestPorts.GetFreeTcpPort();
+        var (host, capture, _, _, _, _, _) = await StartHostAsync(BaseOptions(port));
+        await using var _host = host;
+
+        await using var controller = new ControllerService();
+        var displaysUpdated = new TaskCompletionSource<IReadOnlyList<DisplayInfo>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        controller.DisplaysChanged += displays => displaysUpdated.TrySetResult(displays);
+        var frames = new ConcurrentQueue<VideoFramePacket>();
+        controller.VideoFrameReceived += frame => frames.Enqueue(frame);
+
+        var result = await controller.ConnectAsync(new ControllerConnectRequest
+        {
+            Mode = ConnectionMode.Direct,
+            Target = $"127.0.0.1:{port}",
+            Secret = host.CurrentCode,
+            AuthMode = ControlTypes.AuthCode,
+            ControllerName = "Display Controller",
+        });
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Equal(320, result.Info!.Displays[0].Width);
+
+        capture.Displays =
+        [
+            new DisplayInfo { Index = 0, Name = "DISPLAY1", X = 0, Y = 0, Width = 640, Height = 360, Primary = true },
+        ];
+
+        var updated = await displaysUpdated.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        Assert.Equal(640, updated[0].Width);
+        Assert.Equal(360, updated[0].Height);
+        Assert.Equal(640, controller.Info!.Displays[0].Width);
+        await TestPorts.WaitUntilAsync(
+            () => frames.Any(frame => frame.Width == 640 && frame.Height == 360),
+            what: "capture uses the updated display size");
+    }
+
+    [Fact]
     public async Task WrongCode_IsRejectedWithoutPrompt()
     {
         var port = TestPorts.GetFreeTcpPort();

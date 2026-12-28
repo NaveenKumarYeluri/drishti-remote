@@ -179,6 +179,43 @@ public class ViewerViewModelTests
     }
 
     [Fact]
+    public async Task DisplaysChanged_RefreshesChoicesAndPreservesSelectedIndex()
+    {
+        TestUiDispatcher.WaitReady();
+
+        var port = TestPorts.GetFreeTcpPort();
+        var capture = new FakeScreenCapture
+        {
+            Displays =
+            [
+                new DisplayInfo { Index = 0, Name = "DISPLAY1", X = 0, Y = 0, Width = 320, Height = 180, Primary = true },
+                new DisplayInfo { Index = 1, Name = "DISPLAY2", X = 320, Y = 0, Width = 640, Height = 360, Primary = false },
+            ],
+        };
+        await using var host = await StartHostAsync(port, capture: capture, clipboard: new FakeClipboard());
+        await using var controller = await ConnectDirectAsync(host, port, "Dynamic Display Viewer");
+        await using var viewer = CreateAttached(controller);
+
+        Assert.Equal(2, viewer.Displays.Count);
+        viewer.SelectedDisplay = viewer.Displays[1];
+
+        capture.Displays =
+        [
+            new DisplayInfo { Index = 0, Name = "DISPLAY1", X = 0, Y = 0, Width = 800, Height = 600, Primary = true },
+            new DisplayInfo { Index = 1, Name = "DISPLAY2", X = 800, Y = 0, Width = 1024, Height = 768, Primary = false },
+        ];
+
+        await WaitUntilAsync(
+            () => viewer.Displays.Count == 2 &&
+                viewer.Displays[0].Label == $"Primary display {MiddleDot} 800{Multiply}600" &&
+                viewer.Displays[1].Label == $"Display 2 {MiddleDot} 1024{Multiply}768",
+            8_000,
+            "viewer refreshed display choices");
+        Assert.Equal(1, viewer.SelectedDisplay?.Index);
+        Assert.Equal($"Display 2 {MiddleDot} 1024{Multiply}768", viewer.SelectedDisplay?.Label);
+    }
+
+    [Fact]
     public async Task Input_ForwardsMouseKeyboardAndTextWithMoveCoalescing()
     {
         TestUiDispatcher.WaitReady();

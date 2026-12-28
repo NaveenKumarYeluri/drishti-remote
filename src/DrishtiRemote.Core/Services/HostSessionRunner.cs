@@ -43,7 +43,7 @@ internal sealed class HostSessionRunner
     // it knows the display layout (and never drops an unchanged first frame).
     private readonly TaskCompletionSource _infoSent = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    private readonly IReadOnlyList<DisplayInfo> _displays;
+    private IReadOnlyList<DisplayInfo> _displays;
     private int _selectedDisplay;
     private int _quality;
     private int _maxFps;
@@ -866,6 +866,12 @@ internal sealed class HostSessionRunner
 
     private async Task SendSessionInfoAsync(CancellationToken ct)
     {
+        List<DisplayInfo> displays;
+        lock (_streamGate)
+        {
+            displays = _displays.ToList();
+        }
+
         await _session.SendControlAsync(new ControlMessage
         {
             Type = ControlTypes.SessionInfo,
@@ -877,9 +883,84 @@ internal sealed class HostSessionRunner
             SupportsClipboard = !_viewOnly,
             SupportsFileTransfer = !_viewOnly,
             SupportsAudio = _audioSupported,
-            Displays = _displays.ToList(),
+            Displays = displays,
         }, ct).ConfigureAwait(false);
         _infoSent.TrySetResult();
+    }
+
+    private static bool DisplaysEqual(IReadOnlyList<DisplayInfo> first, IReadOnlyList<DisplayInfo> second)
+    {
+        if (first.Count != second.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < first.Count; i++)
+        {
+            var a = first[i];
+            var b = second[i];
+            if (a.Index != b.Index ||
+                a.Name != b.Name ||
+                a.X != b.X ||
+                a.Y != b.Y ||
+                a.Width != b.Width ||
+                a.Height != b.Height ||
+                a.Primary != b.Primary)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private async Task RefreshDisplaysIfChangedAsync(CancellationToken ct)
+    {
+        IReadOnlyList<DisplayInfo> latest;
+        try
+        {
+            latest = _capture.GetDisplays();
+        }
+        catch
+        {
+            return;
+        }
+
+        if (latest.Count == 0)
+        {
+            return;
+        }
+
+        var changed = false;
+        lock (_streamGate)
+        {
+            if (!DisplaysEqual(_displays, latest))
+            {
+                var selectedIndex = _selectedDisplay;
+                _displays = latest;
+                _selectedDisplay = Math.Clamp(selectedIndex, 0, _displays.Count - 1);
+                _streamRevision++;
+                changed = true;
+            }
+        }
+
+        if (!changed)
+        {
+            return;
+        }
+
+        try
+        {
+            await SendSessionInfoAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            // A failed layout update should not end the session.
+        }
     }
 
     private async Task AudioLoopAsync(ChannelReader<byte[]> reader, CancellationToken ct)
@@ -972,9 +1053,17 @@ internal sealed class HostSessionRunner
             long lastHash = 0;
             var hasLastHash = false;
             var lastRevision = -1L;
+            var lastDisplayRefreshMs = Environment.TickCount64;
 
             while (!ct.IsCancellationRequested)
             {
+                var nowMs = Environment.TickCount64;
+                if (nowMs - lastDisplayRefreshMs >= 2_000)
+                {
+                    lastDisplayRefreshMs = nowMs;
+                    await RefreshDisplaysIfChangedAsync(ct).ConfigureAwait(false);
+                }
+
                 DisplayInfo? display;
                 int quality;
                 int maxFps;
