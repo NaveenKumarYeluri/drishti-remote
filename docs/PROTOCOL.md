@@ -250,7 +250,7 @@ Host → controller:
 
 | `type` | Fields | Meaning |
 |---|---|---|
-| `session_info` | `hostName`, `platform`, `version`, `displays[]`, `supportsClipboard`, `supportsFileTransfer`, `supportsAudio`, `viewOnly`, `protocolVersion` | Session metadata; video starts after this; `supportsAudio` is omitted/false unless the host enabled system-audio sharing and capture started |
+| `session_info` | `hostName`, `platform`, `version`, `displays[]`, `supportsClipboard`, `supportsFileTransfer`, `supportsAudio`, `viewOnly`, `protocolVersion` | Session metadata; video starts after this; may be re-sent during a session with an updated `displays` list when the display layout/rotation changes (controllers replace their display list live); `supportsAudio` is omitted/false unless the host enabled system-audio sharing and capture started |
 | `accepted` | `viewOnly` | Approval succeeded (sent before `session_info`) |
 | `rejected` | `reason` | Approval denied/timed out (`rejected`, `approval_timeout`) |
 | `pong` | `id`, `hostTimeMs` | Latency response |
@@ -304,7 +304,7 @@ Chat messages travel as `chat { chatText }` control messages (packet kind 2) in 
 2. On accept, the controller either opens the matching staged partial under `<receive folder>\.drishti-partials\<hash>.part` at its stored length or creates a new partial, and replies `host_file_accept` with its candidate name and `resumeOffset` = staged byte count. On decline, timeout, or save failure it replies `host_file_reject` or `host_file_error`.
 3. The host seeks to `resumeOffset` and streams packet-kind-4 chunks sequentially, sending `host_file_complete`. The controller verifies offset order and byte count, flushes/closes the partial, moves it to a unique final name in `Downloads\DrishtiRemote` (allocated at completion), replies `host_file_done` with that final name, and raises `HostFileCompleted` (including `Resumed`; progress is raised via `HostFileProgress` with `Resumed` at the start). Protocol/write errors reply `host_file_error` and delete the staged partial; host cancellation sends `host_file_cancel`, which preserves a non-empty resumable partial for the next attempt; session teardown preserves it too. Legacy senders without `resumeKey` use the old direct-to-final-file behavior and delete partials on cancel/error/disconnect. Staged partials older than 14 days are pruned.
 
-`session_info.displays[]` entries: `{ index, name, x, y, width, height, primary }`.
+`session_info.displays[]` entries: `{ index, name, x, y, width, height, primary }`. Hosts re-send `session_info` (same session, same capabilities) with a refreshed `displays` list when the display layout or rotation changes; Windows hosts poll display enumeration about every 2 s, Android hosts watch display rotation/size changes. Controllers update their display list in place while preserving the selected display index when still valid; no new handshake is needed.
 
 ## Timing and failure behavior
 

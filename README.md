@@ -10,7 +10,7 @@
 
 ## Features
 
-- **Remote screen viewing and control** — mouse, wheel, keyboard shortcuts, Unicode text, multi-monitor selection, fullscreen viewer.
+- **Remote screen viewing and control** — mouse, wheel, keyboard shortcuts, Unicode text, multi-monitor selection with live display-layout refresh (hosts re-announce `session_info` when monitors change; Android hosts also handle rotation and configurable 1280/1920/2560 capture caps), fullscreen viewer.
 - **View-only sessions** — turn on **View only** on the Connect page to watch the remote screen without mouse/keyboard control, clipboard sync, or file transfer. The host ignores input and file requests for that session, the consent dialog says the request is view only, and the viewer shows a `VIEW ONLY` badge.
 - **Hybrid connectivity**
   - **LAN discovery** — nearby Drishti Remote PCs appear automatically on the This PC page.
