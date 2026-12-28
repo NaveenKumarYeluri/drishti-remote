@@ -195,6 +195,48 @@ public static class EndpointParser
         return results;
     }
 
+    /// <summary>Returns local IPv6 addresses (global unicast and unique-local) usable by LAN/direct peers.</summary>
+    public static IReadOnlyList<string> GetLocalIPv6Addresses()
+    {
+        var results = new List<string>();
+        try
+        {
+            foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up ||
+                    nic.NetworkInterfaceType is System.Net.NetworkInformation.NetworkInterfaceType.Loopback
+                        or System.Net.NetworkInformation.NetworkInterfaceType.Tunnel)
+                {
+                    continue;
+                }
+
+                foreach (var unicast in nic.GetIPProperties().UnicastAddresses)
+                {
+                    var address = unicast.Address;
+                    if (address.AddressFamily == AddressFamily.InterNetworkV6 &&
+                        !IPAddress.IsLoopback(address) &&
+                        !address.Equals(IPAddress.IPv6Any) &&
+                        !address.IsIPv6Multicast &&
+                        !address.IsIPv6LinkLocal &&
+                        !address.IsIPv6SiteLocal)
+                    {
+                        var text = address.ToString();
+                        if (!results.Contains(text))
+                        {
+                            results.Add(text);
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // ignored
+        }
+
+        return results;
+    }
+
     /// <summary>
     /// Formats local IPv4 addresses as "ip:port" direct-connect endpoints for display.
     /// Invalid, loopback, and link-local addresses are dropped; private LAN ranges come first.

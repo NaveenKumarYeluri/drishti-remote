@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Json;
 using DrishtiRemote.Core.Protocol;
+using DrishtiRemote.Server;
 using DrishtiRemote.Tests.Server;
 
 namespace DrishtiRemote.Tests.Server;
@@ -45,6 +46,66 @@ public class UdpReflectionAndP2PSignalingTests
         Assert.Equal(fixture.UdpPort, info!.UdpPort);
         var health = await http.GetFromJsonAsync<Dictionary<string, JsonElement>>($"{fixture.HttpUrl}/healthz");
         Assert.Equal(fixture.UdpPort, health!["udpPort"].GetInt32());
+    }
+
+    [Fact]
+    public async Task Reflector_DualStackReportsObservedIPv6AndIPv4Endpoints()
+    {
+        using var reflector = new RelayUdpReflector(IPAddress.Any, 0);
+        if (!reflector.SupportsIPv6)
+        {
+            return;
+        }
+
+        Assert.True(reflector.SupportsIPv4);
+        Assert.True(reflector.SupportsIPv6);
+
+        using var ipv6 = new Socket(AddressFamily.InterNetworkV6, SocketType.Dgram, ProtocolType.Udp);
+        ipv6.DualMode = false;
+        ipv6.Bind(new IPEndPoint(IPAddress.IPv6Loopback, 0));
+        var ipv6Local = (IPEndPoint)ipv6.LocalEndPoint!;
+        var nonce6 = new byte[UdpReflection.NonceSize];
+        new Random(17).NextBytes(nonce6);
+        var server6 = new IPEndPoint(IPAddress.IPv6Loopback, reflector.Port);
+        await ipv6.SendToAsync(UdpReflection.BuildRequest(nonce6), SocketFlags.None, server6);
+
+        var buffer = new byte[512];
+        using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3)))
+        {
+            while (true)
+            {
+                EndPoint remote = new IPEndPoint(IPAddress.IPv6Any, 0);
+                var received = await ipv6.ReceiveFromAsync(buffer, SocketFlags.None, remote, cts.Token);
+                if (UdpReflection.TryParseResponse(buffer.AsSpan(0, received.ReceivedBytes), nonce6, out var observed))
+                {
+                    Assert.NotNull(observed);
+                    Assert.Equal(IPAddress.IPv6Loopback, observed!.Address);
+                    Assert.Equal(ipv6Local.Port, observed.Port);
+                    break;
+                }
+            }
+        }
+
+        using var ipv4 = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var ipv4Local = (IPEndPoint)ipv4.Client.LocalEndPoint!;
+        var nonce4 = new byte[UdpReflection.NonceSize];
+        new Random(19).NextBytes(nonce4);
+        var server4 = new IPEndPoint(IPAddress.Loopback, reflector.Port);
+        await ipv4.SendAsync(UdpReflection.BuildRequest(nonce4), server4);
+        using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3)))
+        {
+            while (true)
+            {
+                var received = await ipv4.ReceiveAsync(cts.Token);
+                if (UdpReflection.TryParseResponse(received.Buffer, nonce4, out var observed))
+                {
+                    Assert.NotNull(observed);
+                    Assert.Equal(IPAddress.Loopback, observed!.Address);
+                    Assert.Equal(ipv4Local.Port, observed.Port);
+                    break;
+                }
+            }
+        }
     }
 
     [Fact]

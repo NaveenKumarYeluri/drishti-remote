@@ -22,6 +22,32 @@ internal interface IUdpDatagramSocket : IDisposable
     ValueTask<SocketReceiveFromResult> ReceiveFromAsync(Memory<byte> buffer, CancellationToken cancellationToken);
 }
 
+internal static class UdpSocketConfig
+{
+    private const int SioUdpConnReset = unchecked((int)0x9800000C);
+
+    /// <summary>
+    /// On Windows, an ICMP port-unreachable from an earlier probe can surface as WSAECONNRESET
+    /// on a later receive. Disable that behavior so one stray probe cannot tear down a live socket.
+    /// </summary>
+    public static void DisableConnectionReset(Socket socket)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            socket.IOControl(SioUdpConnReset, new byte[4], null);
+        }
+        catch
+        {
+            // Best effort; receive loops also ignore transient connection-reset errors.
+        }
+    }
+}
+
 internal sealed class SocketDatagramSocket : IUdpDatagramSocket
 {
     private readonly Socket _socket;
@@ -29,6 +55,7 @@ internal sealed class SocketDatagramSocket : IUdpDatagramSocket
     public SocketDatagramSocket(Socket socket)
     {
         _socket = socket ?? throw new ArgumentNullException(nameof(socket));
+        UdpSocketConfig.DisableConnectionReset(_socket);
     }
 
     public ValueTask<int> SendToAsync(ReadOnlyMemory<byte> data, EndPoint remoteEndPoint, CancellationToken cancellationToken) =>
@@ -36,7 +63,9 @@ internal sealed class SocketDatagramSocket : IUdpDatagramSocket
 
     public ValueTask<SocketReceiveFromResult> ReceiveFromAsync(Memory<byte> buffer, CancellationToken cancellationToken)
     {
-        EndPoint remote = new IPEndPoint(IPAddress.Any, 0);
+        EndPoint remote = _socket.AddressFamily == AddressFamily.InterNetworkV6
+            ? new IPEndPoint(IPAddress.IPv6Any, 0)
+            : new IPEndPoint(IPAddress.Any, 0);
         return _socket.ReceiveFromAsync(buffer, SocketFlags.None, remote, cancellationToken);
     }
 
@@ -270,6 +299,11 @@ public sealed class UdpTransport : ITransport
 
                     // No valid packets from the peer for the whole idle window.
                     break;
+                }
+                catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
+                {
+                    // A stray ICMP port-unreachable from an earlier probe must not close the session.
+                    continue;
                 }
                 catch (Exception ex) when (ex is SocketException or ObjectDisposedException or IOException)
                 {

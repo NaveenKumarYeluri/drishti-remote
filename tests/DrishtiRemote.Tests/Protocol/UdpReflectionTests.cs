@@ -36,6 +36,18 @@ public class UdpReflectionTests
     }
 
     [Fact]
+    public void Response_RoundTripsIPv6ObservedEndpoint()
+    {
+        var nonce = new byte[UdpReflection.NonceSize];
+        new Random(7).NextBytes(nonce);
+        var address = IPAddress.Parse("2001:db8::9");
+        var response = UdpReflection.BuildResponse(nonce, address, 51234);
+        Assert.Equal(UdpReflection.IPv6ResponseSize, response.Length);
+        Assert.True(UdpReflection.TryParseResponse(response, nonce, out var endpoint));
+        Assert.Equal(new IPEndPoint(address, 51234), endpoint);
+    }
+
+    [Fact]
     public void MalformedOrWrongNonce_IsRejected()
     {
         var nonce = new byte[UdpReflection.NonceSize];
@@ -48,6 +60,11 @@ public class UdpReflectionTests
         wrongNonce[0] = 1;
         Assert.False(UdpReflection.TryParseResponse(response, wrongNonce, out _));
         Assert.False(UdpReflection.TryParseResponse(response[..^1], nonce, out _));
+
+        var ipv6 = UdpReflection.BuildResponse(nonce, IPAddress.IPv6Loopback, 4321);
+        Assert.False(UdpReflection.TryParseResponse(ipv6, wrongNonce, out _));
+        Assert.False(UdpReflection.TryParseResponse(ipv6[..^1], nonce, out _));
+        Assert.False(UdpReflection.TryParseResponse(ipv6[..4].Concat(new byte[UdpReflection.ResponseSize - 4]).ToArray(), nonce, out _));
     }
 
     [Fact]
@@ -56,6 +73,6 @@ public class UdpReflectionTests
         Assert.Throws<ArgumentException>(() => UdpReflection.BuildRequest(new byte[15]));
         Assert.Throws<ArgumentException>(() => UdpReflection.BuildResponse(new byte[15], IPAddress.Loopback, 1000));
         Assert.Throws<ArgumentOutOfRangeException>(() => UdpReflection.BuildResponse(new byte[16], IPAddress.Loopback, 0));
-        Assert.Throws<ArgumentException>(() => UdpReflection.BuildResponse(new byte[16], IPAddress.IPv6Loopback, 1000));
+        Assert.Throws<ArgumentException>(() => UdpReflection.BuildResponse(new byte[16], IPAddress.IPv6Any, 1000));
     }
 }

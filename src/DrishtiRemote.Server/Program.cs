@@ -30,7 +30,9 @@ if (udpPort is > 0 and <= 65535)
         var hub = app.Services.GetRequiredService<RelayHub>();
         hub.UdpReflectorPort = udpReflector.Port;
         app.Lifetime.ApplicationStopping.Register(() => udpReflector.Dispose());
-        Console.WriteLine($"UDP reflection listening on 0.0.0.0:{udpReflector.Port} (P2P hole punching)");
+        Console.WriteLine(
+            $"UDP reflection listening on {FormatBind(udpReflector)}:{udpReflector.Port} " +
+            $"(IPv4={(udpReflector.SupportsIPv4 ? "yes" : "no")}, IPv6={(udpReflector.SupportsIPv6 ? "yes" : "no")}; P2P hole punching)");
     }
     catch (Exception ex)
     {
@@ -40,6 +42,16 @@ if (udpPort is > 0 and <= 65535)
 
 app.MapRelayEndpoints(Environment.GetEnvironmentVariable(RelayServerEndpoints.ControlTokenEnvironmentVariable));
 app.Run();
+
+static string FormatBind(RelayUdpReflector reflector)
+{
+    if (reflector.SupportsIPv4 && reflector.SupportsIPv6)
+    {
+        return "[::]";
+    }
+
+    return reflector.SupportsIPv6 ? "[::]" : "0.0.0.0";
+}
 
 static int? ResolveUdpPort(string urls, string? overridePort)
 {
