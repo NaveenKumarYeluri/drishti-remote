@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using DrishtiRemote.App.Services;
 using DrishtiRemote.App.ViewModels;
 using DrishtiRemote.Core.Protocol;
+using DrishtiRemote.Core.Security;
 
 namespace DrishtiRemote.App.Views;
 
@@ -18,6 +19,7 @@ public partial class ViewerWindow : Window
     private readonly HashSet<Key> _pressedKeys = new();
     private WindowState _stateBeforeFullscreen = WindowState.Normal;
     private bool _disposed;
+    private bool _formattingReconnectCode;
 
     public ViewerWindow(ViewerViewModel viewModel)
     {
@@ -279,8 +281,16 @@ public partial class ViewerWindow : Window
 
     private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (_disposed || _viewModel.IsViewOnly || !_viewModel.IsVideoVisible)
+        if (_disposed)
         {
+            return;
+        }
+
+        _viewModel.HideSidePanelIfUnpinned();
+
+        if (_viewModel.IsViewOnly || !_viewModel.IsVideoVisible)
+        {
+            Surface.Focus();
             return;
         }
 
@@ -428,6 +438,8 @@ public partial class ViewerWindow : Window
 
     private void OnTogglePauseFileSendClick(object? sender, RoutedEventArgs e) => _viewModel.ToggleFileSendPause();
 
+    private void OnDismissFileSendClick(object? sender, RoutedEventArgs e) => _viewModel.DismissFileSend();
+
     private async void OnRetryFileSendClick(object? sender, RoutedEventArgs e)
     {
         try
@@ -510,6 +522,36 @@ public partial class ViewerWindow : Window
         }
     }
 
+    private void OnToggleFilesClick(object? sender, RoutedEventArgs e)
+    {
+        _viewModel.ToggleFilesPanel();
+        if (!_viewModel.IsSidePanelVisible)
+        {
+            Surface.Focus();
+        }
+    }
+
+    private void OnShowChatTabClick(object? sender, RoutedEventArgs e)
+    {
+        _viewModel.OpenChatPanel();
+        ChatInputBox.Focus();
+        ScrollChatToEnd();
+    }
+
+    private void OnShowFilesTabClick(object? sender, RoutedEventArgs e)
+    {
+        _viewModel.OpenFilesPanel();
+        Surface.Focus();
+    }
+
+    private void OnToggleSidePanelPinClick(object? sender, RoutedEventArgs e) => _viewModel.ToggleSidePanelPin();
+
+    private void OnCloseSidePanelClick(object? sender, RoutedEventArgs e)
+    {
+        _viewModel.CloseSidePanel();
+        Surface.Focus();
+    }
+
     private void OnCloseChatClick(object? sender, RoutedEventArgs e)
     {
         _viewModel.CloseChat();
@@ -546,7 +588,38 @@ public partial class ViewerWindow : Window
 
     private void OnFullscreenClick(object? sender, RoutedEventArgs e) => ToggleFullscreen();
 
-    private async void OnReconnectClick(object? sender, RoutedEventArgs e)
+    private void OnReconnectCodeTextChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (_formattingReconnectCode || sender is not TextBox box || !_viewModel.UsesReconnectCode)
+        {
+            return;
+        }
+
+        var text = box.Text ?? string.Empty;
+        var formatted = OneTimeCode.FormatInput(text);
+        if (string.Equals(formatted, text, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _formattingReconnectCode = true;
+        try
+        {
+            box.Text = formatted;
+            box.CaretIndex = formatted.Length;
+        }
+        finally
+        {
+            _formattingReconnectCode = false;
+        }
+    }
+
+    private void OnReconnectClick(object? sender, RoutedEventArgs e)
+    {
+        _ = ReconnectSafelyAsync();
+    }
+
+    private async Task ReconnectSafelyAsync()
     {
         try
         {

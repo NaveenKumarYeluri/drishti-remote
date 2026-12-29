@@ -21,6 +21,22 @@ public partial class HomePage : UserControl
         }
     }
 
+    private void OnCancelFileSendClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is HomeViewModel viewModel)
+        {
+            viewModel.CancelFileSend();
+        }
+    }
+
+    private void OnDismissFileSendClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is HomeViewModel viewModel)
+        {
+            viewModel.DismissFileSend();
+        }
+    }
+
     private async void OnRetryFileSendClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not HomeViewModel viewModel)

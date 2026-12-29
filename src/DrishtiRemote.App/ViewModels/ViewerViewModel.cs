@@ -4,6 +4,7 @@ using Avalonia.Threading;
 using DrishtiRemote.App.Services;
 using DrishtiRemote.Core.Platform;
 using DrishtiRemote.Core.Protocol;
+using DrishtiRemote.Core.Security;
 using DrishtiRemote.Core.Services;
 using DrishtiRemote.Core.Storage;
 using DrishtiRemote.Core.Transport;
@@ -15,6 +16,22 @@ public sealed class DisplayChoice
 {
     public int Index { get; init; }
     public string Label { get; init; } = string.Empty;
+}
+
+/// <summary>One file sent or received in this viewer session, shown in the right-side history pane.</summary>
+public sealed class FileTransferHistoryItem
+{
+    public required string Direction { get; init; }
+    public required string FileName { get; init; }
+    public required string Status { get; init; }
+    public string Detail { get; init; } = string.Empty;
+    public DateTimeOffset TimestampUtc { get; init; } = DateTimeOffset.UtcNow;
+
+    public string Headline => $"{Direction} {FileName}";
+    public string TimeText => TimestampUtc.ToLocalTime().ToString("HH:mm");
+    public string DetailText => string.IsNullOrWhiteSpace(Detail)
+        ? $"{Status} \u00B7 {TimeText}"
+        : $"{Status} \u00B7 {Detail} \u00B7 {TimeText}";
 }
 
 public sealed record StreamPreset(string Name, int Quality, int MaxFps, double Scale);
@@ -117,6 +134,17 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private HostFileOffer? _incomingFileOffer;
     private string _incomingFileOfferText = string.Empty;
     private volatile bool _autoAcceptHostFileOffers;
+    private bool _isFilePanelOpen;
+    private bool _isSidePanelPinned;
+    private bool _hasOutgoingFileProgress;
+    private double _outgoingFileProgressPercent;
+    private string _outgoingFileProgressText = string.Empty;
+    private bool _hasIncomingFileProgress;
+    private double _incomingFileProgressPercent;
+    private string _incomingFileProgressText = string.Empty;
+    private string _incomingHostFileDisplayName = string.Empty;
+    private long _incomingHostFileTotalBytes;
+    private bool _incomingHostFileWasResumed;
     private bool _isChatOpen;
     private string _chatInput = string.Empty;
     private string _chatStatusText = string.Empty;
@@ -314,7 +342,13 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     public string ReconnectSecretInput
     {
         get => _reconnectSecretInput;
-        set => SetProperty(ref _reconnectSecretInput, value ?? string.Empty);
+        set
+        {
+            var normalized = _info.AuthMode == ControlTypes.AuthPassword
+                ? (value ?? string.Empty)
+                : OneTimeCode.FormatInput(value);
+            SetProperty(ref _reconnectSecretInput, normalized);
+        }
     }
 
     public bool SupportsFileTransfer => _info.SupportsFileTransfer;
@@ -330,6 +364,9 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     public bool IsFileSendPaused => _isFileSendPaused;
 
     public string PauseFileSendButtonText => _isFileSendPaused ? "Resume send" : "Pause send";
+
+    public bool CanDismissFileSend =>
+        !_isSendingFile && _lastFailedFileSendPaths is { Count: > 0 };
 
     public bool CanRetryFileSend =>
         IsConnected && SupportsFileTransfer && !IsViewOnly && !_isSendingFile &&
@@ -400,6 +437,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             {
                 OnPropertyChanged(nameof(IsToolbarVisible));
                 OnPropertyChanged(nameof(IsChatPanelVisible));
+                OnPropertyChanged(nameof(IsFilePanelVisible));
+                OnPropertyChanged(nameof(IsSidePanelVisible));
                 if (IsChatPanelVisible)
                 {
                     ClearChatUnread();
@@ -423,7 +462,16 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         {
             if (SetProperty(ref _isChatOpen, value))
             {
+                if (value && _isFilePanelOpen)
+                {
+                    _isFilePanelOpen = false;
+                    OnPropertyChanged(nameof(IsFilePanelOpen));
+                    OnPropertyChanged(nameof(IsFilePanelVisible));
+                }
+
                 OnPropertyChanged(nameof(IsChatPanelVisible));
+                OnPropertyChanged(nameof(IsSidePanelVisible));
+                OnPropertyChanged(nameof(SidePanelTitle));
                 if (IsChatPanelVisible)
                 {
                     ClearChatUnread();
@@ -433,6 +481,75 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     }
 
     public bool IsChatPanelVisible => _isChatOpen && !IsFullscreen;
+
+    /// <summary>True while the right-side Files &amp; shared-files history tab is selected.</summary>
+    public bool IsFilePanelOpen
+    {
+        get => _isFilePanelOpen;
+        private set
+        {
+            if (SetProperty(ref _isFilePanelOpen, value))
+            {
+                if (value && _isChatOpen)
+                {
+                    _isChatOpen = false;
+                    OnPropertyChanged(nameof(IsChatOpen));
+                    OnPropertyChanged(nameof(IsChatPanelVisible));
+                }
+
+                OnPropertyChanged(nameof(IsFilePanelVisible));
+                OnPropertyChanged(nameof(IsSidePanelVisible));
+                OnPropertyChanged(nameof(SidePanelTitle));
+            }
+        }
+    }
+
+    public bool IsFilePanelVisible => _isFilePanelOpen && !IsFullscreen;
+
+    public bool IsSidePanelVisible => (_isChatOpen || _isFilePanelOpen) && !IsFullscreen;
+
+    /// <summary>When pinned, the right-side pane stays open while interacting with the remote screen.</summary>
+    public bool IsSidePanelPinned
+    {
+        get => _isSidePanelPinned;
+        set
+        {
+            if (SetProperty(ref _isSidePanelPinned, value))
+            {
+                OnPropertyChanged(nameof(SidePanelPinText));
+            }
+        }
+    }
+
+    public string SidePanelPinText => _isSidePanelPinned ? "Unpin" : "Pin";
+
+    public string SidePanelTitle => IsFilePanelOpen ? "Files & shared history" : ChatTitle;
+
+    public string FilesButtonText => FileHistory.Count > 0 ? $"Files ({FileHistory.Count})" : "Files";
+
+    public ObservableCollection<FileTransferHistoryItem> FileHistory { get; } = [];
+
+    public bool HasFileHistory => FileHistory.Count > 0;
+
+    public bool NoFileHistory => FileHistory.Count == 0;
+
+    public bool HasOutgoingFileProgress => _hasOutgoingFileProgress;
+
+    public double OutgoingFileProgressPercent => _outgoingFileProgressPercent;
+
+    public string OutgoingFileProgressPercentText => $"{_outgoingFileProgressPercent:0}%";
+
+    public string OutgoingFileProgressText => _outgoingFileProgressText;
+
+    public bool HasIncomingFileProgress => _hasIncomingFileProgress;
+
+    public double IncomingFileProgressPercent => _incomingFileProgressPercent;
+
+    public string IncomingFileProgressPercentText => $"{_incomingFileProgressPercent:0}%";
+
+    public string IncomingFileProgressText => _incomingFileProgressText;
+
+    public bool HasAnyFileProgress => _hasOutgoingFileProgress || _hasIncomingFileProgress;
 
     public bool HasChatLines => ChatLines.Count > 0;
 
@@ -611,7 +728,33 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
     public void ToggleChat() => IsChatOpen = !IsChatOpen;
 
+    public void ToggleFilesPanel() => IsFilePanelOpen = !IsFilePanelOpen;
+
+    public void OpenChatPanel() => IsChatOpen = true;
+
+    public void OpenFilesPanel() => IsFilePanelOpen = true;
+
     public void CloseChat() => IsChatOpen = false;
+
+    public void CloseSidePanel()
+    {
+        IsChatOpen = false;
+        IsFilePanelOpen = false;
+    }
+
+    public void ToggleSidePanelPin() => IsSidePanelPinned = !IsSidePanelPinned;
+
+    /// <summary>Hides an unpinned side pane when focus moves to the remote screen. Returns true if it closed.</summary>
+    public bool HideSidePanelIfUnpinned()
+    {
+        if (IsSidePanelPinned || (!_isChatOpen && !_isFilePanelOpen))
+        {
+            return false;
+        }
+
+        CloseSidePanel();
+        return true;
+    }
 
     /// <summary>Validates and sends the draft chat message over the encrypted control channel.</summary>
     public async Task SendChatAsync()
@@ -818,6 +961,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         _fileSendTotal = localPaths.Count;
         _currentFileSendIndex = 0;
         _noticeTimer.Stop();
+        OpenFilesPanel();
         OnPropertyChanged(nameof(IsSendingFile));
         OnPropertyChanged(nameof(CanSendFile));
         OnPropertyChanged(nameof(CanCancelFileSend));
@@ -825,6 +969,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         OnPropertyChanged(nameof(IsFileSendPaused));
         OnPropertyChanged(nameof(PauseFileSendButtonText));
         OnPropertyChanged(nameof(CanRetryFileSend));
+        OnPropertyChanged(nameof(CanDismissFileSend));
+        ClearOutgoingFileProgress();
 
         using var cts = new CancellationTokenSource();
         _fileSendCts = cts;
@@ -852,8 +998,9 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
                 var displayName = Path.GetFileName(localPath);
                 var ordinal = i + 1;
                 NoticeText = localPaths.Count == 1
-                    ? $"Sending {displayName}…"
-                    : $"Sending {displayName} ({ordinal}/{localPaths.Count})…";
+                    ? $"Sending {displayName}\u2026"
+                    : $"Sending {displayName} ({ordinal}/{localPaths.Count})\u2026";
+                SetOutgoingFileProgress(0, NoticeText);
 
                 var fileIndex = i;
                 var progress = new Progress<FileTransferProgress>(p => Dispatcher.UIThread.Post(() =>
@@ -866,7 +1013,13 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
                             if (!_isFileSendPaused)
                             {
                                 var verb = p.Resumed ? "Resuming" : "Sending";
-                                NoticeText = FormatFileProgress(verb, p.FileName, p, ordinal, localPaths.Count);
+                                var text = FormatFileProgress(verb, p.FileName, p, ordinal, localPaths.Count);
+                                NoticeText = text;
+                                SetOutgoingFileProgress(p.Percent, text);
+                            }
+                            else
+                            {
+                                SetOutgoingFileProgress(p.Percent, NoticeText);
                             }
                         }
                     }
@@ -877,6 +1030,17 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
                 {
                     return;
                 }
+
+                var savedOrLocalName = result.Success && !string.IsNullOrWhiteSpace(result.SavedFileName)
+                    ? result.SavedFileName!
+                    : displayName;
+                AddFileHistory(
+                    direction: "Sent",
+                    fileName: savedOrLocalName,
+                    status: result.Success
+                        ? (result.Resumed ? "Sent (resumed)" : "Sent")
+                        : (IsCanceledMessage(result.ErrorMessage) ? "Canceled" : "Failed"),
+                    detail: result.Success ? $"To {HostName}" : result.ErrorMessage ?? "Not sent");
 
                 if (result.Success)
                 {
@@ -957,6 +1121,8 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             OnPropertyChanged(nameof(IsFileSendPaused));
             OnPropertyChanged(nameof(PauseFileSendButtonText));
             OnPropertyChanged(nameof(CanRetryFileSend));
+            OnPropertyChanged(nameof(CanDismissFileSend));
+            ClearOutgoingFileProgress();
         }
 
         // Apply the final notice after clearing the sending state so any queued progress
@@ -997,19 +1163,39 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             {
                 _noticeTimer.Stop();
                 var verb = paused ? "Paused" : progress.Resumed ? "Resuming" : "Sending";
-                NoticeText = FormatFileProgress(
+                var text = FormatFileProgress(
                     verb,
                     progress.FileName,
                     progress,
                     Math.Max(1, _currentFileSendIndex + 1),
                     Math.Max(1, _fileSendTotal));
+                NoticeText = text;
+                SetOutgoingFileProgress(progress.Percent, text);
             }
             else if (paused)
             {
                 _noticeTimer.Stop();
                 NoticeText = "File send paused.";
+                SetOutgoingFileProgress(0, NoticeText);
             }
         }
+    }
+
+    /// <summary>Dismisses the Retry send action and clears its canceled/failed notice.</summary>
+    public void DismissFileSend()
+    {
+        if (_isSendingFile)
+        {
+            return;
+        }
+
+        _lastFailedFileSendPaths = null;
+        _lastFileSendProgress = null;
+        _noticeTimer.Stop();
+        NoticeText = string.Empty;
+        ClearOutgoingFileProgress();
+        OnPropertyChanged(nameof(CanRetryFileSend));
+        OnPropertyChanged(nameof(CanDismissFileSend));
     }
 
     /// <summary>Retries the files that failed or were not sent in the previous attempt.</summary>
@@ -1059,8 +1245,13 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
         ClearIncomingFileOffer();
         _noticeTimer.Stop();
+        _incomingHostFileDisplayName = offer.FileName;
+        _incomingHostFileTotalBytes = offer.FileSize;
+        _incomingHostFileWasResumed = offer.IsResume;
+        var receivingText = $"Receiving {offer.FileName}…";
+        NoticeText = receivingText;
+        SetIncomingFileProgress(0, receivingText);
         offer.Accept();
-        NoticeText = $"Receiving {offer.FileName}…";
     }
 
     /// <summary>Declines the host's pending file offer.</summary>
@@ -1073,7 +1264,13 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         }
 
         ClearIncomingFileOffer();
+        ClearIncomingFileProgress();
         offer.Decline();
+        AddFileHistory(
+            direction: "Received",
+            fileName: offer.FileName,
+            status: "Declined",
+            detail: "Offer declined");
         ShowTransientNotice("File transfer declined.");
     }
 
@@ -1417,6 +1614,101 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
                 // ignored
             }
         }
+    }
+
+    private void AddFileHistory(string direction, string fileName, string status, string detail)
+    {
+        var safeName = string.IsNullOrWhiteSpace(fileName) ? "file" : fileName;
+        FileHistory.Insert(0, new FileTransferHistoryItem
+        {
+            Direction = direction,
+            FileName = safeName,
+            Status = status,
+            Detail = string.IsNullOrWhiteSpace(detail) ? string.Empty : detail,
+        });
+        while (FileHistory.Count > 100)
+        {
+            FileHistory.RemoveAt(FileHistory.Count - 1);
+        }
+
+        OnPropertyChanged(nameof(HasFileHistory));
+        OnPropertyChanged(nameof(NoFileHistory));
+        OnPropertyChanged(nameof(FilesButtonText));
+    }
+
+    private static bool IsCanceledMessage(string? message) =>
+        !string.IsNullOrWhiteSpace(message) &&
+        message.Contains("cancel", StringComparison.OrdinalIgnoreCase);
+
+    private void SetOutgoingFileProgress(double percent, string text)
+    {
+        _hasOutgoingFileProgress = true;
+        _outgoingFileProgressPercent = Math.Clamp(percent, 0, 100);
+        _outgoingFileProgressText = text ?? string.Empty;
+        OnPropertyChanged(nameof(HasOutgoingFileProgress));
+        OnPropertyChanged(nameof(OutgoingFileProgressPercent));
+        OnPropertyChanged(nameof(OutgoingFileProgressPercentText));
+        OnPropertyChanged(nameof(OutgoingFileProgressText));
+        OnPropertyChanged(nameof(HasAnyFileProgress));
+    }
+
+    private void ClearOutgoingFileProgress()
+    {
+        if (!_hasOutgoingFileProgress &&
+            _outgoingFileProgressPercent == 0 &&
+            _outgoingFileProgressText.Length == 0)
+        {
+            return;
+        }
+
+        _hasOutgoingFileProgress = false;
+        _outgoingFileProgressPercent = 0;
+        _outgoingFileProgressText = string.Empty;
+        OnPropertyChanged(nameof(HasOutgoingFileProgress));
+        OnPropertyChanged(nameof(OutgoingFileProgressPercent));
+        OnPropertyChanged(nameof(OutgoingFileProgressPercentText));
+        OnPropertyChanged(nameof(OutgoingFileProgressText));
+        OnPropertyChanged(nameof(HasAnyFileProgress));
+    }
+
+    private void SetIncomingFileProgress(double percent, string text)
+    {
+        _hasIncomingFileProgress = true;
+        _incomingFileProgressPercent = Math.Clamp(percent, 0, 100);
+        _incomingFileProgressText = text ?? string.Empty;
+        OnPropertyChanged(nameof(HasIncomingFileProgress));
+        OnPropertyChanged(nameof(IncomingFileProgressPercent));
+        OnPropertyChanged(nameof(IncomingFileProgressPercentText));
+        OnPropertyChanged(nameof(IncomingFileProgressText));
+        OnPropertyChanged(nameof(HasAnyFileProgress));
+    }
+
+    private void ClearIncomingFileProgress()
+    {
+        _incomingHostFileDisplayName = string.Empty;
+        _incomingHostFileTotalBytes = 0;
+        _incomingHostFileWasResumed = false;
+        if (!_hasIncomingFileProgress &&
+            _incomingFileProgressPercent == 0 &&
+            _incomingFileProgressText.Length == 0)
+        {
+            return;
+        }
+
+        _hasIncomingFileProgress = false;
+        _incomingFileProgressPercent = 0;
+        _incomingFileProgressText = string.Empty;
+        OnPropertyChanged(nameof(HasIncomingFileProgress));
+        OnPropertyChanged(nameof(IncomingFileProgressPercent));
+        OnPropertyChanged(nameof(IncomingFileProgressPercentText));
+        OnPropertyChanged(nameof(IncomingFileProgressText));
+        OnPropertyChanged(nameof(HasAnyFileProgress));
+    }
+
+    private void ClearAllFileProgress()
+    {
+        ClearOutgoingFileProgress();
+        ClearIncomingFileProgress();
     }
 
     private void ShowTransientNotice(string text)
@@ -1848,11 +2140,14 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
                 return;
             }
 
+            ClearIncomingFileProgress();
             _incomingFileOffer = offer;
+            _incomingHostFileDisplayName = offer.FileName;
             var resumeText = offer.IsResume && offer.FileSize > 0
                 ? $" · resume at {(double)offer.ResumeOffset / offer.FileSize * 100:0}%"
                 : string.Empty;
             _incomingFileOfferText = $"{offer.FileName} · {SessionDiagnostics.FormatBytes(offer.FileSize)}{resumeText}";
+            OpenFilesPanel();
             OnPropertyChanged(nameof(IncomingFileOfferText));
             OnPropertyChanged(nameof(HasIncomingFileOffer));
 
@@ -1879,9 +2174,14 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             }
 
             _noticeTimer.Stop();
+            _incomingHostFileDisplayName = progress.FileName;
+            _incomingHostFileTotalBytes = progress.TotalBytes;
+            _incomingHostFileWasResumed = progress.Resumed;
             var verb = progress.Resumed ? "Resuming" : "Receiving";
-            NoticeText = $"{verb} {progress.FileName} · {progress.Percent:0}% · " +
+            var text = $"{verb} {progress.FileName} · {progress.Percent:0}% · " +
                 $"{SessionDiagnostics.FormatBytes(progress.BytesTransferred)} / {SessionDiagnostics.FormatBytes(progress.TotalBytes)}";
+            NoticeText = text;
+            SetIncomingFileProgress(progress.Percent, text);
         });
     }
 
@@ -1894,16 +2194,48 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
                 return;
             }
 
+            var displayName = result.Success && !string.IsNullOrWhiteSpace(result.SavedFileName)
+                ? result.SavedFileName!
+                : _incomingHostFileDisplayName;
+            var wasResumed = result.Resumed || _incomingHostFileWasResumed;
             ClearIncomingFileOffer();
+            ClearIncomingFileProgress();
             if (result.Success)
             {
-                var resumedText = result.Resumed ? " (resumed)" : string.Empty;
+                var resumedText = wasResumed ? " (resumed)" : string.Empty;
+                AddFileHistory(
+                    direction: "Received",
+                    fileName: displayName,
+                    status: wasResumed ? "Received (resumed)" : "Received",
+                    detail: $"From {HostName}");
                 ShowTransientNotice(string.IsNullOrWhiteSpace(result.SavedFileName)
                     ? $"File received{resumedText}."
                     : $"File received{resumedText}: {result.SavedFileName}");
             }
+            else if (IsCanceledMessage(result.ErrorMessage))
+            {
+                if (!string.IsNullOrWhiteSpace(displayName))
+                {
+                    AddFileHistory(
+                        direction: "Received",
+                        fileName: displayName,
+                        status: "Canceled",
+                        detail: "Transfer canceled");
+                }
+
+                ShowTransientNotice("File transfer canceled.");
+            }
             else
             {
+                if (!string.IsNullOrWhiteSpace(displayName))
+                {
+                    AddFileHistory(
+                        direction: "Received",
+                        fileName: displayName,
+                        status: "Failed",
+                        detail: result.ErrorMessage ?? "Not received");
+                }
+
                 ShowTransientNotice($"File not received: {result.ErrorMessage}");
             }
         });
@@ -1955,10 +2287,20 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             OnPropertyChanged(nameof(IsFileSendPaused));
             OnPropertyChanged(nameof(PauseFileSendButtonText));
             OnPropertyChanged(nameof(CanPauseFileSend));
+            var hadFileProgress = HasAnyFileProgress;
             _ = StopRecordingAsync();
             StopAudioPlayback();
             StopTimers();
             ClearIncomingFileOffer();
+            ClearAllFileProgress();
+            if (hadFileProgress)
+            {
+                NoticeText = string.Empty;
+            }
+
+            _lastFailedFileSendPaths = null;
+            OnPropertyChanged(nameof(CanRetryFileSend));
+            OnPropertyChanged(nameof(CanDismissFileSend));
             (OverlayTitle, OverlayMessage) = reason switch
             {
                 "disconnected" => ("Session ended", "You disconnected from the remote PC."),
@@ -2043,6 +2385,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         pendingOffer?.Decline();
 
         _fileSendCts?.Cancel();
+        ClearAllFileProgress();
         await StopRecordingAsync();
         StopAudioPlayback();
         try

@@ -16,69 +16,48 @@
             BorderThickness="0,0,0,1"
             Padding="14,9"
             IsVisible="{Binding IsToolbarVisible}">
-      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
-        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-          <Border Width="34" Height="34" CornerRadius="10" Background="{DynamicResource AccentSoftBrush}">
-            <TextBlock Text="&#xE7F4;" Classes="glyph" FontSize="15" Foreground="{DynamicResource AccentTextBrush}"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-          </Border>
-          <StackPanel VerticalAlignment="Center" Spacing="0">
-            <TextBlock Text="{Binding HeaderTitle}" FontWeight="SemiBold" FontSize="14" MaxWidth="240" TextTrimming="CharacterEllipsis" />
-            <TextBlock Text="{Binding HeaderSubtitle}" Classes="caption" />
+      <StackPanel Spacing="8">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+          <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+            <Border Width="34" Height="34" CornerRadius="10" Background="{DynamicResource AccentSoftBrush}">
+              <TextBlock Text="&#xE7F4;" Classes="glyph" FontSize="15" Foreground="{DynamicResource AccentTextBrush}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <StackPanel VerticalAlignment="Center" Spacing="0">
+              <TextBlock Text="{Binding HeaderTitle}" FontWeight="SemiBold" FontSize="14" MaxWidth="240" TextTrimming="CharacterEllipsis" />
+              <TextBlock Text="{Binding HeaderSubtitle}" Classes="caption" />
+            </StackPanel>
           </StackPanel>
-        </StackPanel>
 
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Center">
-          <ComboBox ItemsSource="{Binding Displays}" SelectedItem="{Binding SelectedDisplay, Mode=TwoWay}"
-                    Width="200" IsVisible="{Binding HasMultipleDisplays}">
-            <ComboBox.ItemTemplate>
-              <DataTemplate>
-                <TextBlock Text="{Binding Label}" />
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
-          <ComboBox ItemsSource="{Binding PresetNames}" SelectedItem="{Binding SelectedPreset, Mode=TwoWay}"
-                    PlaceholderText="Stream quality" Width="158" />
-          <Button Classes="secondary" Click="OnCopyDiagnosticsClick" Padding="10,6"
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <ComboBox ItemsSource="{Binding Displays}" SelectedItem="{Binding SelectedDisplay, Mode=TwoWay}"
+                      Width="200" IsVisible="{Binding HasMultipleDisplays}">
+              <ComboBox.ItemTemplate>
+                <DataTemplate>
+                  <TextBlock Text="{Binding Label}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <ComboBox ItemsSource="{Binding PresetNames}" SelectedItem="{Binding SelectedPreset, Mode=TwoWay}"
+                      PlaceholderText="Stream quality" Width="158" />
+          </StackPanel>
+
+          <Button Grid.Column="2" Classes="secondary" Click="OnCopyDiagnosticsClick" Padding="10,6"
                   VerticalAlignment="Center"
                   ToolTip.Tip="Copy connection diagnostics to the clipboard (quality is based on round-trip ping)">
             <TextBlock Text="{Binding StatsText}" Classes="mono" FontSize="11.5" VerticalAlignment="Center" />
           </Button>
-        </StackPanel>
+        </Grid>
 
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-          <Button Classes="secondary" Command="{Binding ToggleRecordingCommand}"
+        <WrapPanel Orientation="Horizontal">
+          <Button Classes="secondary" Margin="0,0,8,6" Command="{Binding ToggleRecordingCommand}"
                   ToolTip.Tip="Record the remote screen locally to a .drishtirec file (saved in Videos\DrishtiRemote\Recordings)">
             <StackPanel Orientation="Horizontal" Spacing="7">
               <TextBlock Text="&#xE7C8;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
               <TextBlock Text="{Binding RecordingButtonText}" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
-          <Button Classes="secondary" Click="OnTogglePauseFileSendClick"
-                  IsVisible="{Binding CanPauseFileSend}"
-                  ToolTip.Tip="Pause or resume the current file send">
-            <StackPanel Orientation="Horizontal" Spacing="7">
-              <TextBlock Text="&#xE769;" Classes="glyph" FontSize="12" VerticalAlignment="Center" />
-              <TextBlock Text="{Binding PauseFileSendButtonText}" VerticalAlignment="Center" />
-            </StackPanel>
-          </Button>
-          <Button Classes="secondary" Click="OnCancelFileSendClick"
-                  IsVisible="{Binding IsSendingFile}"
-                  ToolTip.Tip="Cancel the current file send">
-            <StackPanel Orientation="Horizontal" Spacing="7">
-              <TextBlock Text="&#xE711;" Classes="glyph" FontSize="12" VerticalAlignment="Center" />
-              <TextBlock Text="Cancel send" VerticalAlignment="Center" />
-            </StackPanel>
-          </Button>
-          <Button Classes="secondary" Click="OnRetryFileSendClick"
-                  IsVisible="{Binding CanRetryFileSend}"
-                  ToolTip.Tip="Retry the file(s) that failed or were not sent">
-            <StackPanel Orientation="Horizontal" Spacing="7">
-              <TextBlock Text="&#xE72C;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
-              <TextBlock Text="Retry send" VerticalAlignment="Center" />
-            </StackPanel>
-          </Button>
-          <Button Classes="secondary" Click="OnSendFileClick"
+          <Button Classes="secondary" Margin="0,0,8,6" Click="OnSendFileClick"
                   IsVisible="{Binding CanSendFile}"
                   ToolTip.Tip="Send one or more files to the remote PC">
             <StackPanel Orientation="Horizontal" Spacing="7">
@@ -86,14 +65,21 @@
               <TextBlock Text="Send file" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
-          <Button Classes="secondary" Click="OnToggleChatClick"
+          <Button Classes="secondary" Margin="0,0,8,6" Click="OnToggleChatClick"
                   ToolTip.Tip="Open the encrypted in-session chat">
             <StackPanel Orientation="Horizontal" Spacing="7">
               <TextBlock Text="&#xE8BD;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
               <TextBlock Text="{Binding ChatButtonText}" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
-          <Button Classes="secondary" Command="{Binding ToggleAudioMuteCommand}"
+          <Button Classes="secondary" Margin="0,0,8,6" Click="OnToggleFilesClick"
+                  ToolTip.Tip="Open file transfers and shared-file history">
+            <StackPanel Orientation="Horizontal" Spacing="7">
+              <TextBlock Text="&#xE8B7;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding FilesButtonText}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Classes="secondary" Margin="0,0,8,6" Command="{Binding ToggleAudioMuteCommand}"
                   IsVisible="{Binding IsAudioSupported}"
                   ToolTip.Tip="{Binding AudioButtonToolTip}">
             <StackPanel Orientation="Horizontal" Spacing="7">
@@ -101,20 +87,41 @@
               <TextBlock Text="{Binding AudioButtonText}" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
-          <Button Classes="secondary" Click="OnFullscreenClick" ToolTip.Tip="F11">
+          <Button Classes="secondary" Margin="0,0,8,6" Click="OnFullscreenClick" ToolTip.Tip="F11">
             <StackPanel Orientation="Horizontal" Spacing="7">
               <TextBlock Text="&#xE740;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
               <TextBlock Text="Fullscreen" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
-          <Button Classes="dangerOutline" Click="OnDisconnectClick">
+          <Button Classes="dangerOutline" Margin="0,0,8,6" Click="OnDisconnectClick">
             <StackPanel Orientation="Horizontal" Spacing="7">
               <TextBlock Text="&#xE711;" Classes="glyph" FontSize="12" VerticalAlignment="Center" />
               <TextBlock Text="Disconnect" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
-        </StackPanel>
-      </Grid>
+        </WrapPanel>
+
+        <!-- Compact transfer progress remains visible even when the side pane is hidden -->
+        <Border Background="{DynamicResource AppBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
+                BorderThickness="1" CornerRadius="8" Padding="10,7" IsVisible="{Binding HasAnyFileProgress}">
+          <StackPanel Spacing="5">
+            <StackPanel Spacing="3" IsVisible="{Binding HasOutgoingFileProgress}">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                <TextBlock Text="{Binding OutgoingFileProgressText}" Classes="caption" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="1" Text="{Binding OutgoingFileProgressPercentText}" Classes="caption" />
+              </Grid>
+              <ProgressBar Minimum="0" Maximum="100" Value="{Binding OutgoingFileProgressPercent}" Height="6" />
+            </StackPanel>
+            <StackPanel Spacing="3" IsVisible="{Binding HasIncomingFileProgress}">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                <TextBlock Text="{Binding IncomingFileProgressText}" Classes="caption" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="1" Text="{Binding IncomingFileProgressPercentText}" Classes="caption" />
+              </Grid>
+              <ProgressBar Minimum="0" Maximum="100" Value="{Binding IncomingFileProgressPercent}" Height="6" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </StackPanel>
     </Border>
 
     <!-- Fullscreen hint -->
@@ -156,8 +163,10 @@
                         IsVisible="{Binding HasReconnectSecretPrompt}">
               <TextBlock Text="{Binding ReconnectSecretPromptText}" Classes="caption"
                          TextAlignment="Center" TextWrapping="Wrap" />
-              <TextBox Text="{Binding ReconnectSecretInput, Mode=TwoWay}"
+              <TextBox x:Name="ReconnectCodeBox"
+                       Text="{Binding ReconnectSecretInput, Mode=TwoWay}"
                        IsVisible="{Binding UsesReconnectCode}"
+                       TextChanged="OnReconnectCodeTextChanged"
                        PlaceholderText="Current one-time code" MaxLength="9"
                        HorizontalContentAlignment="Center" />
               <TextBox Text="{Binding ReconnectSecretInput, Mode=TwoWay}"
@@ -206,73 +215,150 @@
       </Grid>
     </Border>
 
-    <!-- In-session chat panel -->
-    <Border Grid.Row="1" Grid.Column="1" Width="320"
+    <!-- Collapsible right-side pane: chat, active file transfer, and shared-file history -->
+    <Border Grid.Row="1" Grid.Column="1" Width="340"
             Background="{DynamicResource SurfaceBrush}"
             BorderBrush="{DynamicResource CardBorderBrush}"
             BorderThickness="1,0,0,0"
-            IsVisible="{Binding IsChatPanelVisible}">
-      <Grid RowDefinitions="Auto,*,Auto,Auto">
+            IsVisible="{Binding IsSidePanelVisible}">
+      <Grid RowDefinitions="Auto,Auto,*">
         <Border Grid.Row="0" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,0,1" Padding="14,10">
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
             <StackPanel Spacing="1" VerticalAlignment="Center">
-              <TextBlock Text="{Binding ChatTitle}" FontWeight="SemiBold" FontSize="13.5" />
-              <TextBlock Text="End-to-end encrypted. Not saved." Classes="caption" />
+              <TextBlock Text="{Binding SidePanelTitle}" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis" />
+              <TextBlock Text="End-to-end encrypted session pane" Classes="caption" />
             </StackPanel>
-            <Button Grid.Column="1" Classes="ghost" Padding="8" Click="OnCloseChatClick"
-                    ToolTip.Tip="Close chat" VerticalAlignment="Center">
+            <Button Grid.Column="1" Classes="ghost" Padding="8" Click="OnToggleSidePanelPinClick"
+                    Content="{Binding SidePanelPinText}"
+                    ToolTip.Tip="Pin the pane open or let it auto-hide when you click the remote screen"
+                    VerticalAlignment="Center" />
+            <Button Grid.Column="2" Classes="ghost" Padding="8" Click="OnCloseSidePanelClick"
+                    ToolTip.Tip="Hide this pane" VerticalAlignment="Center">
               <TextBlock Text="&#xE711;" Classes="glyph" FontSize="12" />
             </Button>
           </Grid>
         </Border>
 
-        <Border Grid.Row="1" Background="{DynamicResource AppBackgroundBrush}">
-          <Grid>
-            <TextBlock Text="No messages yet. Say hello or share a quick note."
-                       Classes="caption" HorizontalAlignment="Center" VerticalAlignment="Center"
-                       TextAlignment="Center" Margin="20" MaxWidth="230"
-                       IsVisible="{Binding NoChatLines}" />
-            <ScrollViewer x:Name="ChatScroll" VerticalScrollBarVisibility="Auto" Padding="10,10">
-              <ItemsControl ItemsSource="{Binding ChatLines}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate>
-                    <Border Classes="chatBubble" Classes.mine="{Binding IsOutgoing}" Margin="0,0,0,8">
-                      <StackPanel Spacing="2">
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                          <TextBlock Text="{Binding Author}" Classes="chatAuthor" />
-                          <TextBlock Grid.Column="1" Text="{Binding TimeText}" Classes="chatAuthor" FontWeight="Normal" />
-                        </Grid>
-                        <TextBlock Text="{Binding Text}" Classes="chatText" />
-                      </StackPanel>
-                    </Border>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </ScrollViewer>
-          </Grid>
-        </Border>
-
-        <Border Grid.Row="2" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,1,0,0" Padding="10">
-          <StackPanel Spacing="6">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-              <TextBox x:Name="ChatInputBox"
-                       Text="{Binding ChatInput, Mode=TwoWay}"
-                       IsEnabled="{Binding IsConnected}"
-                       PlaceholderText="Type a message..."
-                       AcceptsReturn="False"
-                       KeyDown="OnChatInputKeyDown" />
-              <Button Grid.Column="1" Classes="primary" Content="Send" Command="{Binding SendChatCommand}"
-                      VerticalAlignment="Stretch" Padding="14,8" />
-            </Grid>
-            <TextBlock Text="{Binding ChatStatusText}" Classes="caption"
-                       Foreground="{DynamicResource DangerTextBrush}"
-                       IsVisible="{Binding HasChatStatus}" />
+        <Border Grid.Row="1" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,0,1" Padding="10,8">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <Button Classes="secondary" Content="{Binding ChatButtonText}" Click="OnShowChatTabClick" />
+            <Button Classes="secondary" Content="{Binding FilesButtonText}" Click="OnShowFilesTabClick" />
           </StackPanel>
         </Border>
 
-        <Border Grid.Row="3" Padding="10,0,10,10">
-          <TextBlock Text="Press Enter to send. Chat stays available in view-only sessions." Classes="caption" />
-        </Border>
+        <Grid Grid.Row="2">
+          <!-- Chat tab -->
+          <Grid RowDefinitions="*,Auto,Auto" IsVisible="{Binding IsChatPanelVisible}">
+            <Border Grid.Row="0" Background="{DynamicResource AppBackgroundBrush}">
+              <Grid>
+                <TextBlock Text="No messages yet. Say hello or share a quick note."
+                           Classes="caption" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           TextAlignment="Center" Margin="20" MaxWidth="230"
+                           IsVisible="{Binding NoChatLines}" />
+                <ScrollViewer x:Name="ChatScroll" VerticalScrollBarVisibility="Auto" Padding="10,10">
+                  <ItemsControl ItemsSource="{Binding ChatLines}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Border Classes="chatBubble" Classes.mine="{Binding IsOutgoing}" Margin="0,0,0,8">
+                          <StackPanel Spacing="2">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                              <TextBlock Text="{Binding Author}" Classes="chatAuthor" />
+                              <TextBlock Grid.Column="1" Text="{Binding TimeText}" Classes="chatAuthor" FontWeight="Normal" />
+                            </Grid>
+                            <TextBlock Text="{Binding Text}" Classes="chatText" />
+                          </StackPanel>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Grid>
+            </Border>
+
+            <Border Grid.Row="1" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,1,0,0" Padding="10">
+              <StackPanel Spacing="6">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                  <TextBox x:Name="ChatInputBox"
+                           Text="{Binding ChatInput, Mode=TwoWay}"
+                           IsEnabled="{Binding IsConnected}"
+                           PlaceholderText="Type a message..."
+                           AcceptsReturn="False"
+                           KeyDown="OnChatInputKeyDown" />
+                  <Button Grid.Column="1" Classes="primary" Content="Send" Command="{Binding SendChatCommand}"
+                          VerticalAlignment="Stretch" Padding="14,8" />
+                </Grid>
+                <TextBlock Text="{Binding ChatStatusText}" Classes="caption"
+                           Foreground="{DynamicResource DangerTextBrush}"
+                           IsVisible="{Binding HasChatStatus}" />
+              </StackPanel>
+            </Border>
+
+            <Border Grid.Row="2" Padding="10,0,10,10">
+              <TextBlock Text="Press Enter to send. Chat stays available in view-only sessions." Classes="caption" />
+            </Border>
+          </Grid>
+
+          <!-- Files tab: active transfers + shared-file history -->
+          <Grid RowDefinitions="Auto,Auto,*" IsVisible="{Binding IsFilePanelVisible}">
+            <Border Grid.Row="0" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,0,1" Padding="12">
+              <StackPanel Spacing="8">
+                <TextBlock Text="FILE TRANSFER" Classes="label" />
+                <TextBlock Text="Send files with the toolbar or drag them onto the remote screen." Classes="caption" TextWrapping="Wrap" />
+                <StackPanel Spacing="3" IsVisible="{Binding HasOutgoingFileProgress}">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <TextBlock Text="{Binding OutgoingFileProgressText}" Classes="caption" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="1" Text="{Binding OutgoingFileProgressPercentText}" Classes="caption" />
+                  </Grid>
+                  <ProgressBar Minimum="0" Maximum="100" Value="{Binding OutgoingFileProgressPercent}" Height="8" />
+                </StackPanel>
+                <StackPanel Spacing="3" IsVisible="{Binding HasIncomingFileProgress}">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <TextBlock Text="{Binding IncomingFileProgressText}" Classes="caption" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="1" Text="{Binding IncomingFileProgressPercentText}" Classes="caption" />
+                  </Grid>
+                  <ProgressBar Minimum="0" Maximum="100" Value="{Binding IncomingFileProgressPercent}" Height="8" />
+                </StackPanel>
+                <WrapPanel Orientation="Horizontal">
+                  <Button Classes="secondary" Margin="0,0,6,6" Click="OnSendFileClick"
+                          IsVisible="{Binding CanSendFile}" Content="Send file" />
+                  <Button Classes="secondary" Margin="0,0,6,6" Click="OnTogglePauseFileSendClick"
+                          IsVisible="{Binding CanPauseFileSend}" Content="{Binding PauseFileSendButtonText}" />
+                  <Button Classes="secondary" Margin="0,0,6,6" Click="OnCancelFileSendClick"
+                          IsVisible="{Binding IsSendingFile}" Content="Cancel send" />
+                  <Button Classes="primary" Margin="0,0,6,6" Click="OnRetryFileSendClick"
+                          IsVisible="{Binding CanRetryFileSend}" Content="Retry send" />
+                  <Button Classes="secondary" Margin="0,0,6,6" Click="OnDismissFileSendClick"
+                          IsVisible="{Binding CanDismissFileSend}" Content="Dismiss" />
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+
+            <TextBlock Grid.Row="1" Text="SHARED FILE HISTORY" Classes="label" Margin="12,12,12,6" />
+            <Grid Grid.Row="2" Background="{DynamicResource AppBackgroundBrush}">
+              <TextBlock Text="No files shared in this session yet."
+                         Classes="caption" HorizontalAlignment="Center" VerticalAlignment="Center"
+                         TextAlignment="Center" Margin="20" MaxWidth="230"
+                         IsVisible="{Binding NoFileHistory}" />
+              <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10,4,10,10">
+                <ItemsControl ItemsSource="{Binding FileHistory}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Border Classes="subtle" Margin="0,0,0,8" Padding="10,8">
+                        <StackPanel Spacing="2">
+                          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <TextBlock Text="{Binding Headline}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="1" Text="{Binding TimeText}" Classes="caption" />
+                          </Grid>
+                          <TextBlock Text="{Binding DetailText}" Classes="caption" TextWrapping="Wrap" />
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Grid>
+          </Grid>
+        </Grid>
       </Grid>
     </Border>
   </Grid>

@@ -818,6 +818,7 @@ public class ViewerViewModelTests
 
             var sendTask = viewer.SendFilesAsync([big]);
             Assert.True(viewer.IsSendingFile);
+            Assert.True(viewer.IsFilePanelOpen);
             Assert.False(viewer.CanSendFile);
             Assert.True(viewer.CanCancelFileSend);
             viewer.CancelFileSend();
@@ -826,7 +827,19 @@ public class ViewerViewModelTests
             Assert.False(viewer.IsSendingFile);
             Assert.True(viewer.CanSendFile);
             Assert.False(viewer.CanCancelFileSend);
+            Assert.True(viewer.CanRetryFileSend);
+            Assert.True(viewer.CanDismissFileSend);
+            Assert.False(viewer.HasOutgoingFileProgress);
+            Assert.False(viewer.HasAnyFileProgress);
+            Assert.Contains(viewer.FileHistory, h => h.Direction == "Sent" && h.FileName == "big.bin" && h.Status == "Canceled");
+            Assert.Equal("Files (1)", viewer.FilesButtonText);
             Assert.False(File.Exists(Path.Combine(hostReceive, "big.bin")));
+
+            viewer.DismissFileSend();
+            Assert.False(viewer.CanRetryFileSend);
+            Assert.False(viewer.CanDismissFileSend);
+            Assert.Equal(string.Empty, viewer.NoticeText);
+            Assert.False(viewer.HasNotice);
 
             var first = Path.Combine(source, "first.txt");
             await File.WriteAllTextAsync(first, "first");
@@ -964,12 +977,18 @@ public class ViewerViewModelTests
             viewer.AcceptIncomingFileOffer();
             Assert.False(viewer.HasIncomingFileOffer);
             Assert.Equal($"Receiving payload.bin{Ellipsis}", viewer.NoticeText);
+            Assert.True(viewer.HasIncomingFileProgress);
+            Assert.True(viewer.HasAnyFileProgress);
+            Assert.Equal(0, viewer.IncomingFileProgressPercent);
 
             var result = await sendTask;
             Assert.True(result.Success, result.ErrorMessage);
             await ViewModelTestHarness.WaitUntilAsync(
                 () => viewer.NoticeText == "File received: payload.bin",
                 what: "file received notice");
+            Assert.False(viewer.HasIncomingFileProgress);
+            Assert.False(viewer.HasAnyFileProgress);
+            Assert.Contains(viewer.FileHistory, h => h.Direction == "Received" && h.FileName == "payload.bin" && h.Status == "Received");
             Assert.Equal(payload, await File.ReadAllBytesAsync(Path.Combine(controllerReceive, "payload.bin")));
             Assert.Contains($"Receiving payload.bin{Ellipsis}", notices);
             Assert.Contains(notices, n => n.StartsWith($"Receiving payload.bin {MiddleDot} ", StringComparison.Ordinal));
@@ -1067,9 +1086,10 @@ public class ViewerViewModelTests
             Assert.Contains("Enter the current one-time code", viewer.OverlayMessage);
 
             viewer.ReconnectSecretInput = "12345678";
+            Assert.Equal("1234-5678", viewer.ReconnectSecretInput);
             await viewer.ReconnectAsync();
             Assert.Equal(2, secrets.Count);
-            Assert.Equal("12345678", secrets[1]);
+            Assert.Equal("1234-5678", secrets[1]);
             Assert.Equal(1, closes);
         }
         finally
@@ -1170,6 +1190,8 @@ public class ViewerViewModelTests
             await ViewModelTestHarness.WaitUntilAsync(
                 () => viewer.NoticeText == "File received (resumed): resume.bin",
                 what: "resumed file received notice");
+            Assert.False(viewer.HasIncomingFileProgress);
+            Assert.Contains(viewer.FileHistory, h => h.FileName == "resume.bin" && h.Status == "Received (resumed)");
             Assert.Contains(notices, n => n.StartsWith($"Resuming resume.bin {MiddleDot} ", StringComparison.Ordinal));
             Assert.Equal(payload, await File.ReadAllBytesAsync(Path.Combine(controllerReceive, "resume.bin")));
             Assert.False(File.Exists(partialPath));
@@ -2006,6 +2028,190 @@ public class ViewerViewModelTests
         await WaitUntilAsync(() => viewer.ShowOverlay, what: "viewer overlay after disconnect");
         await WaitUntilAsync(() => playback.StopCalls >= 1, what: "audio playback stopped on close");
         Assert.False(playback.IsRunning);
+    }
+
+    [Fact]
+    public async Task HostFileCancel_WhileOfferPendingClearsOfferAndAllowsNextSend()
+    {
+        TestUiDispatcher.WaitReady();
+
+        var root = ViewModelTestHarness.NewTempDir("viewer-host-cancel-offer");
+        var hostReceive = Path.Combine(root, "host-received");
+        var controllerReceive = Path.Combine(root, "controller-received");
+        var source = Path.Combine(root, "source");
+        Directory.CreateDirectory(source);
+
+        try
+        {
+            var port = TestPorts.GetFreeTcpPort();
+            await using var host = await StartHostAsync(port, hostReceive, new FakeClipboard());
+            await using var controller = await ConnectDirectAsync(host, port, "Cancel Offer Viewer", controllerReceive);
+            var sessionId = await ViewModelTestHarness.WaitForSessionAsync(host, "Cancel Offer Viewer");
+            await using var viewer = CreateAttached(controller);
+
+            var firstPath = Path.Combine(source, "pending.bin");
+            await File.WriteAllBytesAsync(firstPath, new byte[64_000]);
+
+            using var cts = new CancellationTokenSource();
+            var sendTask = host.SendFileAsync(sessionId, firstPath, null, cts.Token);
+            await ViewModelTestHarness.WaitUntilAsync(() => viewer.HasIncomingFileOffer, what: "offer prompt shown");
+            cts.Cancel();
+            var result = await sendTask;
+            Assert.False(result.Success);
+            Assert.Contains("cancel", result.ErrorMessage ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+            await ViewModelTestHarness.WaitUntilAsync(
+                () => !viewer.HasIncomingFileOffer && viewer.NoticeText == "File transfer canceled.",
+                what: "pending offer canceled and cleared");
+            Assert.False(viewer.HasIncomingFileProgress);
+            Assert.False(viewer.HasAnyFileProgress);
+            Assert.False(viewer.CanRetryFileSend);
+            Assert.Contains(viewer.FileHistory, h => h.Direction == "Received" && h.FileName == "pending.bin" && h.Status == "Canceled");
+
+            // A canceled pending offer must not keep the receiver busy.
+            viewer.AutoAcceptIncomingFileForSession = true;
+            var secondPath = Path.Combine(source, "second.bin");
+            await File.WriteAllBytesAsync(secondPath, new byte[96_000]);
+            var second = await host.SendFileAsync(sessionId, secondPath);
+            Assert.True(second.Success, second.ErrorMessage);
+            Assert.True(File.Exists(Path.Combine(controllerReceive, "second.bin")));
+        }
+        finally
+        {
+            ViewModelTestHarness.TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task HostFileCancel_DuringTransferClearsProgressAndAllowsNextSend()
+    {
+        TestUiDispatcher.WaitReady();
+
+        var root = ViewModelTestHarness.NewTempDir("viewer-host-cancel-active");
+        var hostReceive = Path.Combine(root, "host-received");
+        var controllerReceive = Path.Combine(root, "controller-received");
+        var source = Path.Combine(root, "source");
+        Directory.CreateDirectory(source);
+
+        try
+        {
+            var port = TestPorts.GetFreeTcpPort();
+            await using var host = await StartHostAsync(port, hostReceive, new FakeClipboard());
+            await using var controller = await ConnectDirectAsync(host, port, "Cancel Active Viewer", controllerReceive);
+            var sessionId = await ViewModelTestHarness.WaitForSessionAsync(host, "Cancel Active Viewer");
+            await using var viewer = CreateAttached(controller);
+
+            var bigPath = Path.Combine(source, "active.bin");
+            var payload = new byte[16 * 1024 * 1024];
+            new Random(55).NextBytes(payload);
+            await File.WriteAllBytesAsync(bigPath, payload);
+
+            using var cts = new CancellationTokenSource();
+            controller.HostFileProgress += _ => cts.Cancel();
+            var sendTask = host.SendFileAsync(sessionId, bigPath, null, cts.Token);
+            await ViewModelTestHarness.WaitUntilAsync(() => viewer.HasIncomingFileOffer, what: "offer prompt shown");
+            viewer.AcceptIncomingFileOffer();
+            var result = await sendTask;
+            Assert.False(result.Success);
+            Assert.Contains("cancel", result.ErrorMessage ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+            await ViewModelTestHarness.WaitUntilAsync(
+                () => viewer.NoticeText == "File transfer canceled." && !viewer.HasIncomingFileProgress,
+                what: "active transfer canceled and progress cleared");
+            Assert.False(viewer.HasAnyFileProgress);
+            Assert.False(viewer.HasIncomingFileOffer);
+            Assert.Contains(viewer.FileHistory, h => h.FileName == "active.bin" && h.Status == "Canceled");
+
+            viewer.AutoAcceptIncomingFileForSession = true;
+            var nextPath = Path.Combine(source, "next.bin");
+            await File.WriteAllBytesAsync(nextPath, new byte[128_000]);
+            var next = await host.SendFileAsync(sessionId, nextPath);
+            Assert.True(next.Success, next.ErrorMessage);
+            Assert.True(File.Exists(Path.Combine(controllerReceive, "next.bin")));
+        }
+        finally
+        {
+            ViewModelTestHarness.TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task ReconnectSecretInput_FormatsCodeAndPreservesPassword()
+    {
+        TestUiDispatcher.WaitReady();
+
+        var codeInfo = new ControllerSessionInfo
+        {
+            HostName = "Code PC",
+            AuthMode = ControlTypes.AuthCode,
+            Displays = [new DisplayInfo { Index = 0, Name = "DISPLAY1", Width = 800, Height = 600, Primary = true }],
+        };
+        await using (var codeViewer = new ViewerViewModel(new ControllerService(), codeInfo, NewSettings(), _ => { }, new FakeClipboard()))
+        {
+            codeViewer.ReconnectSecretInput = "abcd2345";
+            Assert.Equal("ABCD-2345", codeViewer.ReconnectSecretInput);
+            codeViewer.ReconnectSecretInput = "ab cd-2345!";
+            Assert.Equal("ABCD-2345", codeViewer.ReconnectSecretInput);
+        }
+
+        var passwordInfo = new ControllerSessionInfo
+        {
+            HostName = "Password PC",
+            AuthMode = ControlTypes.AuthPassword,
+            Displays = [new DisplayInfo { Index = 0, Name = "DISPLAY1", Width = 800, Height = 600, Primary = true }],
+        };
+        await using (var passwordViewer = new ViewerViewModel(new ControllerService(), passwordInfo, NewSettings(), _ => { }, new FakeClipboard()))
+        {
+            passwordViewer.ReconnectSecretInput = "  MiXeD pass  ";
+            Assert.Equal("  MiXeD pass  ", passwordViewer.ReconnectSecretInput);
+        }
+    }
+
+    [Fact]
+    public async Task SidePanel_TabsPinFullscreenAndAutoHide()
+    {
+        TestUiDispatcher.WaitReady();
+
+        var info = new ControllerSessionInfo
+        {
+            HostName = "Side PC",
+            Displays = [new DisplayInfo { Index = 0, Name = "DISPLAY1", Width = 800, Height = 600, Primary = true }],
+        };
+        await using var viewer = new ViewerViewModel(new ControllerService(), info, NewSettings(), _ => { }, new FakeClipboard());
+
+        Assert.False(viewer.IsSidePanelVisible);
+        Assert.False(viewer.IsSidePanelPinned);
+        Assert.Equal("Pin", viewer.SidePanelPinText);
+
+        viewer.OpenChatPanel();
+        Assert.True(viewer.IsChatOpen);
+        Assert.True(viewer.IsChatPanelVisible);
+        Assert.True(viewer.IsSidePanelVisible);
+        Assert.Equal("Chat with Side PC", viewer.SidePanelTitle);
+
+        viewer.OpenFilesPanel();
+        Assert.True(viewer.IsFilePanelOpen);
+        Assert.False(viewer.IsChatOpen);
+        Assert.True(viewer.IsFilePanelVisible);
+        Assert.Equal("Files & shared history", viewer.SidePanelTitle);
+        Assert.True(viewer.HideSidePanelIfUnpinned());
+        Assert.False(viewer.IsSidePanelVisible);
+
+        viewer.OpenChatPanel();
+        viewer.ToggleSidePanelPin();
+        Assert.True(viewer.IsSidePanelPinned);
+        Assert.Equal("Unpin", viewer.SidePanelPinText);
+        Assert.False(viewer.HideSidePanelIfUnpinned());
+        Assert.True(viewer.IsChatOpen);
+
+        viewer.IsFullscreen = true;
+        Assert.False(viewer.IsSidePanelVisible);
+        Assert.False(viewer.IsChatPanelVisible);
+        viewer.IsFullscreen = false;
+        Assert.True(viewer.IsSidePanelVisible);
+
+        viewer.CloseSidePanel();
+        Assert.False(viewer.IsSidePanelVisible);
     }
 
     private static void InvokeOnAudio(ViewerViewModel viewer, byte[] pcm)

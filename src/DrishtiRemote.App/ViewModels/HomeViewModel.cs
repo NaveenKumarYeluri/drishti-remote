@@ -54,6 +54,10 @@ public sealed class HomeViewModel : ObservableObject
     private FileTransferProgress? _lastFileSendProgress;
     private List<string>? _retryFilePaths;
     private Guid _retrySessionId;
+    private CancellationTokenSource? _fileSendCts;
+    private bool _hasFileSendProgress;
+    private double _fileSendProgressPercent;
+    private string _fileSendProgressText = string.Empty;
     private int _directPort = AppSettings.DefaultDirectPort;
     private int _addressRefreshTicks;
 
@@ -295,7 +299,9 @@ public sealed class HomeViewModel : ObservableObject
             OnPropertyChanged();
             OnPropertyChanged(nameof(CanSendFiles));
             OnPropertyChanged(nameof(CanPauseFileSend));
+            OnPropertyChanged(nameof(CanCancelFileSend));
             OnPropertyChanged(nameof(CanRetryFileSend));
+            OnPropertyChanged(nameof(CanDismissFileSend));
         }
     }
 
@@ -303,12 +309,24 @@ public sealed class HomeViewModel : ObservableObject
 
     public bool CanPauseFileSend => IsSendingFile;
 
+    public bool CanCancelFileSend => IsSendingFile;
+
     public bool IsFileSendPaused => _isFileSendPaused;
 
     public string PauseFileSendButtonText => _isFileSendPaused ? "Resume send" : "Pause send";
 
     public bool CanRetryFileSend =>
         !IsSendingFile && _retryFilePaths is { Count: > 0 } && ActiveSessions.Any(s => s.Id == _retrySessionId);
+
+    public bool CanDismissFileSend => !IsSendingFile && _retryFilePaths is { Count: > 0 };
+
+    public bool HasFileSendProgress => _hasFileSendProgress;
+
+    public double FileSendProgressPercent => _fileSendProgressPercent;
+
+    public string FileSendProgressPercentText => $"{_fileSendProgressPercent:0}%";
+
+    public string FileSendProgressText => _fileSendProgressText;
 
     public string ActiveSessionsSummary
     {
@@ -428,6 +446,7 @@ public sealed class HomeViewModel : ObservableObject
         HasActiveSessions = ActiveSessions.Count > 0;
         OnPropertyChanged(nameof(CanSendFiles));
         OnPropertyChanged(nameof(CanRetryFileSend));
+        OnPropertyChanged(nameof(CanDismissFileSend));
         ActiveSessionsSummary = ActiveSessions.Count == 1
             ? $"{ActiveSessions[0].ControllerName} connected via {ActiveSessions[0].TransportLabel.ToLowerInvariant()}"
             : $"{ActiveSessions.Count} remote sessions active";
@@ -505,6 +524,10 @@ public sealed class HomeViewModel : ObservableObject
         OnPropertyChanged(nameof(IsFileSendPaused));
         OnPropertyChanged(nameof(PauseFileSendButtonText));
         OnPropertyChanged(nameof(CanRetryFileSend));
+        OnPropertyChanged(nameof(CanDismissFileSend));
+        ClearFileSendProgress();
+        using var cts = new CancellationTokenSource();
+        _fileSendCts = cts;
         var sent = 0;
         var failures = 0;
         var lastError = string.Empty;
@@ -513,10 +536,14 @@ public sealed class HomeViewModel : ObservableObject
         {
             for (var i = 0; i < localPaths.Count; i++)
             {
-                if (!ActiveSessions.Any(s => s.Id == sessionId))
+                if (cts.IsCancellationRequested || !ActiveSessions.Any(s => s.Id == sessionId))
                 {
-                    failures++;
-                    lastError = "the session ended";
+                    if (!cts.IsCancellationRequested)
+                    {
+                        failures++;
+                        lastError = "the session ended";
+                    }
+
                     for (var j = i; j < localPaths.Count; j++)
                     {
                         unsent.Add(localPaths[j]);
@@ -529,28 +556,36 @@ public sealed class HomeViewModel : ObservableObject
                 var localPath = localPaths[i];
                 var displayName = Path.GetFileName(localPath);
                 var ordinal = i + 1;
-                Notice = localPaths.Count == 1
+                var initialNotice = localPaths.Count == 1
                     ? $"Sending {displayName} to {targetName}…"
                     : $"Sending {displayName} ({ordinal}/{localPaths.Count}) to {targetName}…";
+                Notice = initialNotice;
+                SetFileSendProgress(0, initialNotice);
 
                 var fileIndex = i;
                 var progress = new Progress<FileTransferProgress>(p => Dispatcher.UIThread.Post(() =>
                 {
                     lock (_noticeGate)
                     {
-                        if (IsSendingFile)
+                        if (IsSendingFile && _currentFileSendIndex == fileIndex)
                         {
                             _lastFileSendProgress = p;
                             if (!_isFileSendPaused)
                             {
                                 var verb = p.Resumed ? "Resuming" : "Sending";
-                                Notice = FormatFileProgress(verb, p.FileName, p, targetName, fileIndex + 1, localPaths.Count);
+                                var text = FormatFileProgress(verb, p.FileName, p, targetName, fileIndex + 1, localPaths.Count);
+                                Notice = text;
+                                SetFileSendProgress(p.Percent, text);
+                            }
+                            else
+                            {
+                                SetFileSendProgress(p.Percent, Notice);
                             }
                         }
                     }
                 }));
 
-                var result = await _host.SendFileAsync(sessionId, localPath, progress);
+                var result = await _host.SendFileAsync(sessionId, localPath, progress, cts.Token);
                 if (result.Success)
                 {
                     sent++;
@@ -560,7 +595,7 @@ public sealed class HomeViewModel : ObservableObject
                     failures++;
                     lastError = $"{displayName}: {result.ErrorMessage}";
                     unsent.Add(localPath);
-                    if (!ActiveSessions.Any(s => s.Id == sessionId))
+                    if (cts.IsCancellationRequested || !ActiveSessions.Any(s => s.Id == sessionId))
                     {
                         for (var j = i + 1; j < localPaths.Count; j++)
                         {
@@ -574,6 +609,11 @@ public sealed class HomeViewModel : ObservableObject
         }
         finally
         {
+            if (ReferenceEquals(_fileSendCts, cts))
+            {
+                _fileSendCts = null;
+            }
+
             _retryFilePaths = unsent.Count > 0 ? unsent : null;
             _retrySessionId = sessionId;
             _currentFileSendIndex = -1;
@@ -584,11 +624,19 @@ public sealed class HomeViewModel : ObservableObject
             OnPropertyChanged(nameof(IsFileSendPaused));
             OnPropertyChanged(nameof(PauseFileSendButtonText));
             OnPropertyChanged(nameof(CanRetryFileSend));
+            OnPropertyChanged(nameof(CanDismissFileSend));
+            ClearFileSendProgress();
         }
 
         lock (_noticeGate)
         {
-            if (failures == 0 && sent == localPaths.Count)
+            if (cts.IsCancellationRequested)
+            {
+                Notice = sent > 0
+                    ? $"File send canceled after {sent} of {localPaths.Count} files."
+                    : "File send canceled.";
+            }
+            else if (failures == 0 && sent == localPaths.Count)
             {
                 Notice = sent == 1
                     ? $"File sent to {targetName}."
@@ -603,6 +651,52 @@ public sealed class HomeViewModel : ObservableObject
                 Notice = $"Sent {sent} of {localPaths.Count} files to {targetName}; {failures} failed.";
             }
         }
+    }
+
+    /// <summary>Cancels the active host-to-controller file send and any queued files.</summary>
+    public void CancelFileSend() => _fileSendCts?.Cancel();
+
+    /// <summary>Dismisses the Retry send action and clears its canceled/failed notice.</summary>
+    public void DismissFileSend()
+    {
+        if (IsSendingFile)
+        {
+            return;
+        }
+
+        _retryFilePaths = null;
+        Notice = string.Empty;
+        OnPropertyChanged(nameof(CanRetryFileSend));
+        OnPropertyChanged(nameof(CanDismissFileSend));
+    }
+
+    private void SetFileSendProgress(double percent, string text)
+    {
+        _hasFileSendProgress = true;
+        _fileSendProgressPercent = Math.Clamp(percent, 0, 100);
+        _fileSendProgressText = text ?? string.Empty;
+        OnPropertyChanged(nameof(HasFileSendProgress));
+        OnPropertyChanged(nameof(FileSendProgressPercent));
+        OnPropertyChanged(nameof(FileSendProgressPercentText));
+        OnPropertyChanged(nameof(FileSendProgressText));
+    }
+
+    private void ClearFileSendProgress()
+    {
+        if (!_hasFileSendProgress &&
+            _fileSendProgressPercent == 0 &&
+            _fileSendProgressText.Length == 0)
+        {
+            return;
+        }
+
+        _hasFileSendProgress = false;
+        _fileSendProgressPercent = 0;
+        _fileSendProgressText = string.Empty;
+        OnPropertyChanged(nameof(HasFileSendProgress));
+        OnPropertyChanged(nameof(FileSendProgressPercent));
+        OnPropertyChanged(nameof(FileSendProgressPercentText));
+        OnPropertyChanged(nameof(FileSendProgressText));
     }
 
     /// <summary>Pauses or resumes the active host-to-controller file send between chunks.</summary>
@@ -628,17 +722,20 @@ public sealed class HomeViewModel : ObservableObject
             if (progress is not null)
             {
                 var verb = paused ? "Paused" : progress.Resumed ? "Resuming" : "Sending";
-                Notice = FormatFileProgress(
+                var text = FormatFileProgress(
                     verb,
                     progress.FileName,
                     progress,
                     _fileSendTargetName,
                     Math.Max(1, _currentFileSendIndex + 1),
                     Math.Max(1, _fileSendTotal));
+                Notice = text;
+                SetFileSendProgress(progress.Percent, text);
             }
             else if (paused)
             {
                 Notice = "File send paused.";
+                SetFileSendProgress(0, Notice);
             }
         }
     }

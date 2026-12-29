@@ -556,4 +556,61 @@ public class HomeViewModelTests
             ViewModelTestHarness.TryDelete(root);
         }
     }
+
+    [Fact]
+    public async Task SendFiles_CancelShowsProgressThenDismissClearsRetry()
+    {
+        TestUiDispatcher.WaitReady();
+
+        var root = ViewModelTestHarness.NewTempDir("home-send-cancel");
+        var hostReceive = Path.Combine(root, "host-received");
+        var controllerReceive = Path.Combine(root, "controller-received");
+        var source = Path.Combine(root, "source");
+        Directory.CreateDirectory(source);
+
+        try
+        {
+            var (host, port) = await StartHostAsync(hostReceive);
+            await using var _host = host;
+            var offerSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var controller = await ConnectDirectAsync(
+                host,
+                port,
+                "Alice",
+                controllerReceive,
+                configure: c => c.HostFileOffered += _ => offerSeen.TrySetResult());
+            var sessionId = await ViewModelTestHarness.WaitForSessionAsync(host, "Alice");
+
+            var vm = CreateHome(host);
+            vm.Refresh(host.Status, true, false);
+            var file = Path.Combine(source, "waiting.bin");
+            await File.WriteAllBytesAsync(file, new byte[128_000]);
+
+            var sendTask = vm.SendFilesAsync(sessionId, [file]);
+            await ViewModelTestHarness.WaitUntilAsync(() => vm.IsSendingFile, what: "home send started");
+            await offerSeen.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(vm.HasFileSendProgress);
+            Assert.True(vm.CanPauseFileSend);
+            Assert.True(vm.CanCancelFileSend);
+            Assert.Equal(0, vm.FileSendProgressPercent);
+
+            vm.CancelFileSend();
+            await sendTask;
+            Assert.Equal("File send canceled.", vm.Notice);
+            Assert.False(vm.IsSendingFile);
+            Assert.False(vm.HasFileSendProgress);
+            Assert.True(vm.CanRetryFileSend);
+            Assert.True(vm.CanDismissFileSend);
+
+            vm.DismissFileSend();
+            Assert.Equal(string.Empty, vm.Notice);
+            Assert.False(vm.HasNotice);
+            Assert.False(vm.CanRetryFileSend);
+            Assert.False(vm.CanDismissFileSend);
+        }
+        finally
+        {
+            ViewModelTestHarness.TryDelete(root);
+        }
+    }
 }
