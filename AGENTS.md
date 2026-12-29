@@ -254,8 +254,8 @@ Wire text frames use `t`: `hello`, `challenge`, `proof`, `ok`, `error { code, me
 
 ### Phase 6 — post-MVP ideas
 - [x] UDP hole punching / direct P2P (custom reliable IPv4/IPv6 `UdpTransport` + `P2PNegotiator` over relay signaling; dual-stack server UDP reflector `DRA1`/`DRA6`; multi-port IPv4/IPv6 candidates per peer; host/controller upgrade before SRP with clean relay fallback; legacy v1 interop; `EnableP2P` toggle; Direct P2P UI/history labels; tests cover loopback IPv4 multi-port and IPv6 upgrade/fallback, dual-stack reflector, and simulated loss/reorder/duplicates)
-- [ ] Remaining NAT/network refinement: mid-session relay fallback, HTTP proxy support, broader IPv6 connectivity polish
-- [ ] Unattended service / Windows service mode, UAC elevation support
+- [ ] Remaining NAT/network refinement: mid-session relay fallback, HTTP proxy support, broader IPv6 connectivity polish (planned milestone 2)
+- [ ] Windows service / unattended mode and UAC/secure-desktop support (planned milestone 3)
 - [x] Controller → host file transfer (encrypted 64 KiB chunks, 2 GiB cap, safe receive folder, Viewer "Send file" action with multi-file queue/drag-and-drop/cancel, integration tests)
 - [x] Host → controller file transfer (encrypted 64 KiB chunks via `host_file_*` controls, viewer Receive/Decline offer prompt, Host "Send file" per active session, integration tests)
 - [x] Rotating privacy-safe app logs + Settings Diagnostics & logs export/open folder (5 × 512 KB files, sanitized single-line entries, never logs passwords/codes/clipboard/screen; tests)
@@ -269,9 +269,7 @@ Wire text frames use `t`: `hello`, `challenge`, `proof`, `ok`, `error { code, me
 - [x] In-app auto-update (opt-in automatic checks off by default with Daily/Weekly/Monthly/Custom days scheduling, optional beta channel, optional auto-download, manual Check now, GitHub Releases checker with SemVer ordering, SHA-256 verification, safe zip staging/reuse/cleanup, skip-version, hidden PowerShell/robocopy restart installer, Settings Updates card, tag-stamped version + `.sha256` release asset; tests)
 - [x] Local video-only session recording (viewer Record/Stop button + fullscreen REC chip, `.drishtirec` format with metadata/timestamped JPEG frames/validated footer, `.part` atomic rename, 4 GiB/500,000-frame caps, auto-save on session end/viewer dispose, view-only support, Settings Recordings card with Open folder and built-in playback window with play/pause/seek; tests)
 - [x] Host-to-controller system audio (opt-in `ShareAudio` off by default, WASAPI loopback → AudioPcmConverter → encrypted packet kind 6 with `session_info.supportsAudio`, bounded channel, per-session capture lifecycle, viewer playback/Mute-Unmute/unavailable notice, view-only support, never recorded/logged, legacy ignored; tests)
-- [ ] Audio compression/bidirectional audio, Android/Linux hosts
-- [ ] H.264/AV1 hardware encoding, WebRTC transport, code signing
-- [ ] SPAKE2/Noise upgrade and external security audit
+- [ ] Planned remaining milestones (full detail in `docs/ROADMAP.md`, starting 2026-12-30): (1) stabilization/manual QA + stable release, (2) networking refinements, (3) Windows service/UAC, (4) Linux host+controller, (5) compressed audio/video codecs/WebRTC/recording export, (6) security & release hardening, (7) UX/platform extras, (8, final) microphone capture — Android host mic → Windows controller first, optionally bidirectional/Windows mic
 
 ## 7. Build / test commands (resource-capped)
 

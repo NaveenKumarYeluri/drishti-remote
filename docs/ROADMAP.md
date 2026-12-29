@@ -63,23 +63,47 @@ Drishti Remote is at **v0.1.0 preview**: the Windows app, self-hosted relay, and
 - Resource-capped `scripts/build.ps1`.
 - GitHub Actions CI (Windows build + tests, server Docker image + health smoke test) and release workflow (app zip with framework-dependent `relay\` server, server win/linux archives, GitHub release).
 
-## Next (post-preview priorities)
+## Remaining milestones (planned, starting 2026-12-30)
 
-1. **Interactive self-test matrix** on multiple Windows 10/11 machines and display scaling setups (100–200% DPI, multi-monitor, mixed monitors).
-2. **Broader app-side automated tests**: `VirtualKeys` mapping, Settings/Connect/Sessions/AddressBook/LocalRelay view models, and viewer/main-window/host-chat/home view models (presets, clipboard, file queue/offers, chat, overlays, history, consent, unread banners) are covered headlessly; remaining candidates are window-level UI tests (drag/drop, focus isolation, fullscreen restore) where Avalonia supports them.
-3. **UX polish**: clearer first-run guidance, connection quality indicator + copyable diagnostics (done), rotating log files + export from Settings (done).
-4. **Hardening**: pin GitHub Actions by commit SHA, code-sign the Windows app and sign update packages/checksums, dependency review, fuzzing of parsers and relay server, and an external security audit.
-5. **Networking**: remaining P2P refinements (mid-session fallback to relay), HTTP proxy support, broader IPv6 connectivity polish.
-6. **Windows service / unattended mode**: run without an interactive desktop session (session 0 capture limitations), auto-start as a service, UAC elevation support.
-7. **Multi-platform**: Linux host/controller (X11/Wayland + uinput/Portal), Android client, shared UI core.
+Ordered plan for the remaining cross-platform work. **Microphone capture is intentionally last.**
 
-## Later / ideas
+1. **Stabilization, manual QA and stable release gate**
+   - Android 16 host + Windows controller QA: file transfer cancel/dismiss/next transfer, paused byte parity, session cleanup after reconnect, right-side pane, reconnect code formatting, system audio playback, clipboard, view-only, P2P over real NATs, lock/screen-timeout and battery-optimization behavior.
+   - Windows manual E2E: DPI 100–200%, mixed/multi-monitor, LAN/direct/relay/P2P across networks, recording/playback, audio, file transfer, chat, updates on a real tagged release.
+   - Android manual QA still pending in `WINDOWS-PARITY.md`: TalkBack/accessibility, tablet/large-font layouts, audio-focus duck/transient/permanent cases, update install over a release build, R8 release smoke test.
+   - Tag a stable release once these pass.
+2. **Networking refinements**
+   - Mid-session fallback from direct P2P UDP to relay if the direct path drops.
+   - HTTP proxy support for relay/WebSocket connections.
+   - Broader IPv6/NAT connectivity polish.
+3. **Windows service / unattended mode**
+   - Run as a Windows service / unattended host mode, with session-0 capture limitations addressed or documented.
+   - UAC elevation / secure-desktop support.
+4. **Linux host + controller**
+   - X11/Wayland capture, input via uinput/Portal, Linux build of the shared core/UI. Android host/controller already exists.
+5. **Media and performance**
+   - Compressed audio codecs (e.g., Opus) instead of raw PCM.
+   - H.264/AV1 hardware video encoding.
+   - WebRTC transport option.
+   - Recording export improvements (e.g., Android MP4 export) and Android-host recording.
+6. **Security and release hardening**
+   - External security audit.
+   - SPAKE2/Noise upgrade path and post-quantum key-exchange exploration.
+   - Code-sign Windows binaries/update packages and verify signatures; pin GitHub Actions by commit SHA; dependency review; fuzzing for protocol parsers/relay server.
+7. **UX and platform extras**
+   - QR-code pairing from host screen.
+   - Controller-to-controller sessions / multi-viewer polish.
+   - Custom themes and localization.
+   - Window-level Avalonia UI tests where supported (drag/drop, focus isolation, fullscreen restore).
+   - Remaining Android storage polish (MediaStore-pending staging for resumable receives to avoid temporary disk doubling), accessibility and large-screen/font polish.
+8. **Microphone capture (final milestone)**
+   - **Android host microphone → Windows controller** (opt-in, off by default).
+   - Explicit microphone consent + Android `microphone` foreground-service type and privacy indicator.
+   - Send microphone audio alongside or instead of system audio; viewer Mute/Unmute and optional microphone volume.
+   - Must never be recorded/logged unless explicitly enabled, and should work in view-only sessions.
+   - Optionally extend the same milestone to Windows/controller microphone → Android host (bidirectional voice audio) if desired.
 
-- Bidirectional audio / microphone capture and compressed audio codecs.
-- H.264/AV1/hardware encoding and WebRTC transport.
-- Multiple simultaneous viewers on one host, controller-to-controller sessions.
-- Custom themes and localization.
-- SPAKE2/Noise upgrade path and post-quantum key exchange exploration.
+Historical post-preview notes: interactive self-test matrix, broader window-level automated tests, and UX polish (connection quality/diagnostics, rotating logs/export) are folded into milestone 1 or already implemented.
 
 ## How items get prioritized
 
