@@ -116,6 +116,7 @@ public sealed class ControllerService : IAsyncDisposable
     private readonly Dictionary<Guid, PendingFileTransfer> _pendingTransfers = new();
     private PendingFileTransfer? _activeOutgoingFile;
     private readonly object _hostFileGate = new();
+    private readonly object _hostFileEventLock = new();
     private readonly object _hostClipboardGroupsLock = new();
     private readonly Dictionary<string, ClipboardFileBatch> _hostClipboardGroups = new();
     private string _receivedFilesDirectory = FileTransferRules.GetDefaultReceiveDirectory();
@@ -1403,6 +1404,15 @@ public sealed class ControllerService : IAsyncDisposable
             return;
         }
 
+        lock (_hostFileGate)
+        {
+            if (!ReferenceEquals(_incomingHostFile, incoming))
+            {
+                // A host_file_cancel won the race after the offer was accepted.
+                return;
+            }
+        }
+
         if (!await SendControlAsync(new ControlMessage
         {
             Type = ControlTypes.HostFileAccept,
@@ -1417,7 +1427,7 @@ public sealed class ControllerService : IAsyncDisposable
 
         if (Volatile.Read(ref _closedRaised) == 0 && incoming.ClipboardGroup is null)
         {
-            RaiseHostFileProgress(new FileTransferProgress(incoming.FileName, incoming.Received, incoming.Size)
+            RaiseHostFileProgressIfActive(incoming, new FileTransferProgress(incoming.FileName, incoming.Received, incoming.Size)
             {
                 Resumed = incoming.WasResumed,
             });
@@ -1463,7 +1473,7 @@ public sealed class ControllerService : IAsyncDisposable
 
         if (incoming.ClipboardGroup is null)
         {
-            RaiseHostFileProgress(new FileTransferProgress(incoming.FileName, incoming.Received, incoming.Size)
+            RaiseHostFileProgressIfActive(incoming, new FileTransferProgress(incoming.FileName, incoming.Received, incoming.Size)
             {
                 Resumed = incoming.WasResumed,
             });
@@ -1590,12 +1600,28 @@ public sealed class ControllerService : IAsyncDisposable
         }
 
         IncomingHostFile? incoming;
+        HostFileOffer? pending = null;
         lock (_hostFileGate)
         {
             incoming = _incomingHostFile is { } current && current.Id == transferId ? current : null;
             if (incoming is not null)
             {
                 _incomingHostFile = null;
+            }
+
+            if (_pendingHostOffer is { } offer && offer.TransferId == transferId)
+            {
+                _pendingHostOffer = null;
+                pending = offer;
+            }
+        }
+
+        if (pending is not null)
+        {
+            pending.Decline();
+            if (pending.ClipboardGroup is null)
+            {
+                RaiseHostFileCompleted(FileTransferResult.Fail("The file transfer was canceled."));
             }
         }
 
@@ -1731,6 +1757,22 @@ public sealed class ControllerService : IAsyncDisposable
         }
     }
 
+    private void RaiseHostFileProgressIfActive(IncomingHostFile incoming, FileTransferProgress progress)
+    {
+        lock (_hostFileEventLock)
+        {
+            lock (_hostFileGate)
+            {
+                if (!ReferenceEquals(_incomingHostFile, incoming))
+                {
+                    return;
+                }
+            }
+
+            RaiseHostFileProgress(progress);
+        }
+    }
+
     private void RaiseHostFileProgress(FileTransferProgress progress)
     {
         try
@@ -1745,13 +1787,16 @@ public sealed class ControllerService : IAsyncDisposable
 
     private void RaiseHostFileCompleted(FileTransferResult result)
     {
-        try
+        lock (_hostFileEventLock)
         {
-            HostFileCompleted?.Invoke(result);
-        }
-        catch
-        {
-            // ignored
+            try
+            {
+                HostFileCompleted?.Invoke(result);
+            }
+            catch
+            {
+                // ignored
+            }
         }
     }
 
