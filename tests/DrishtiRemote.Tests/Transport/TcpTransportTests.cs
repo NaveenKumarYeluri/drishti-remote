@@ -104,4 +104,58 @@ public class TcpTransportTests
         await client.DisposeAsync();
         await server.DisposeAsync();
     }
+
+    [Fact]
+    public async Task ConnectAsync_LoopbackHostname_ResolvesAndConnects()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            var connectTask = TcpTransport.ConnectAsync("localhost", port);
+            var accepted = await listener.AcceptTcpClientAsync();
+            await using var server = TcpTransport.FromConnectedClient(accepted);
+            await using var client = await connectTask.WaitAsync(TimeSpan.FromSeconds(10));
+            await client.SendTextAsync("hello");
+            var frame = Assert.IsType<TransportFrame.Text>(await server.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal("hello", frame.Value);
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task ConnectAddressesAsync_FallsBackToSecondAddressWhenFirstIsUnreachable()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            // 203.0.113.1 (TEST-NET-3) and the loopback listener: the unreachable address must not
+            // prevent the second attempt from winning quickly.
+            var addresses = new IPAddress[] { IPAddress.Parse("203.0.113.1"), IPAddress.Loopback };
+            var connectTask = TcpTransport.ConnectAddressesAsync(addresses, port, TimeSpan.FromMilliseconds(100), CancellationToken.None);
+            var accepted = await listener.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            using var socket = await connectTask.WaitAsync(TimeSpan.FromSeconds(10));
+            using var acceptedClient = accepted;
+            Assert.Equal(AddressFamily.InterNetwork, socket.AddressFamily);
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task ConnectAddressesAsync_CancellationStopsPendingAttempts()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            TcpTransport.ConnectAddressesAsync([IPAddress.Parse("203.0.113.1")], 47821, TimeSpan.FromMilliseconds(100), cts.Token));
+    }
 }

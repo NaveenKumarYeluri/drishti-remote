@@ -779,7 +779,9 @@ public sealed class HomeViewModel : ObservableObject
 
     private void RefreshLocalAddresses()
     {
-        var endpoints = EndpointParser.FormatDirectEndpoints(EndpointParser.GetLocalIPv4Addresses(), _directPort);
+        var localAddresses = EndpointParser.GetLocalIPv4Addresses()
+            .Concat(EndpointParser.GetLocalIPv6Addresses());
+        var endpoints = EndpointParser.FormatDirectEndpoints(localAddresses, _directPort);
         SyncCollection(LocalDirectAddresses, endpoints);
         OnPropertyChanged(nameof(HasLocalDirectAddresses));
     }

@@ -252,21 +252,61 @@ public static class EndpointParser
         var results = new List<(string Endpoint, int Priority)>();
         foreach (var raw in addresses)
         {
-            if (string.IsNullOrWhiteSpace(raw) || !IPAddress.TryParse(raw.Trim(), out var address) ||
-                address.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(address) ||
-                address.Equals(IPAddress.Any) || IsIPv4LinkLocal(address))
+            if (string.IsNullOrWhiteSpace(raw) || !IPAddress.TryParse(raw.Trim(), out var address))
             {
                 continue;
             }
 
-            var endpoint = $"{address}:{port}";
+            if (address.IsIPv4MappedToIPv6)
+            {
+                address = address.MapToIPv4();
+            }
+
+            int endpointPriority;
+            string endpoint;
+            if (address.AddressFamily == AddressFamily.InterNetwork)
+            {
+                if (IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any) || IsIPv4LinkLocal(address))
+                {
+                    continue;
+                }
+
+                endpoint = $"{address}:{port}";
+                endpointPriority = IsPrivateIPv4(address) ? 0 : 1;
+            }
+            else if (address.AddressFamily == AddressFamily.InterNetworkV6)
+            {
+                if (IPAddress.IsLoopback(address) ||
+                    address.Equals(IPAddress.IPv6Any) ||
+                    address.Equals(IPAddress.IPv6None) ||
+                    address.IsIPv6Multicast ||
+                    address.IsIPv6LinkLocal ||
+                    address.IsIPv6SiteLocal)
+                {
+                    continue;
+                }
+
+                endpoint = $"[{address}]:{port}";
+                endpointPriority = IsUniqueLocalIPv6(address) ? 2 : 3;
+            }
+            else
+            {
+                continue;
+            }
+
             if (seen.Add(endpoint))
             {
-                results.Add((endpoint, IsPrivateIPv4(address) ? 0 : 1));
+                results.Add((endpoint, endpointPriority));
             }
         }
 
         return results.OrderBy(r => r.Priority).Select(r => r.Endpoint).ToList();
+    }
+
+    private static bool IsUniqueLocalIPv6(IPAddress address)
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        return address.TryWriteBytes(bytes, out var written) && written == 16 && (bytes[0] & 0xFE) == 0xFC;
     }
 
     private static bool IsIPv4LinkLocal(IPAddress address)

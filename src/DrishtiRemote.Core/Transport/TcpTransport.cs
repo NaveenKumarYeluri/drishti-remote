@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Net;
 using System.Net.Sockets;
 using System.Text;
 
@@ -14,6 +15,7 @@ public sealed class TcpTransport : ITransport
 {
     public const int DefaultPort = 47821;
     public const int MaxFrameBytes = 16 * 1024 * 1024;
+    internal static readonly TimeSpan HappyEyeballsDelay = TimeSpan.FromMilliseconds(250);
     private const byte FrameKindText = 1;
     private const byte FrameKindBinary = 2;
     private const int HeaderSize = 5;
@@ -55,17 +57,157 @@ public sealed class TcpTransport : ITransport
             throw new ArgumentOutOfRangeException(nameof(port));
         }
 
-        var client = new TcpClient { NoDelay = true };
+        var trimmedHost = host.Trim();
+        IReadOnlyList<IPAddress> addresses;
+        if (IPAddress.TryParse(trimmedHost, out var literal))
+        {
+            addresses = [literal];
+        }
+        else
+        {
+            addresses = await Dns.GetHostAddressesAsync(trimmedHost, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (addresses.Count == 0)
+        {
+            throw new SocketException((int)SocketError.HostNotFound);
+        }
+
+        var socket = await ConnectAddressesAsync(addresses, port, HappyEyeballsDelay, cancellationToken).ConfigureAwait(false);
         try
         {
-            await client.ConnectAsync(host.Trim(), port, cancellationToken).ConfigureAwait(false);
-            client.NoDelay = true;
-            client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
-            return new TcpTransport(client);
+            socket.NoDelay = true;
+            socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+            return new TcpTransport(new TcpClient { Client = socket, NoDelay = true });
         }
         catch
         {
-            client.Dispose();
+            socket.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Happy-eyeballs style TCP connect: tries IPv6/IPv4 addresses in parallel with a 250 ms stagger so
+    /// a broken or filtered address family does not stall the session until the overall timeout.
+    /// </summary>
+    internal static async Task<Socket> ConnectAddressesAsync(
+        IReadOnlyList<IPAddress> addresses,
+        int port,
+        TimeSpan staggerDelay,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(addresses);
+        if (addresses.Count == 0)
+        {
+            throw new SocketException((int)SocketError.HostNotFound);
+        }
+
+        using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var pending = new List<Task<Socket>>(addresses.Count);
+        Exception? lastError = null;
+        Socket? winner = null;
+        try
+        {
+            for (var i = 0; i < addresses.Count && winner is null; i++)
+            {
+                pending.Add(ConnectOneAsync(addresses[i], port, attemptCts.Token));
+                var waitForNext = i + 1 < addresses.Count;
+                while (true)
+                {
+                    Task completed;
+                    if (waitForNext)
+                    {
+                        var delay = Task.Delay(staggerDelay, cancellationToken);
+                        completed = await Task.WhenAny(pending.Cast<Task>().Append(delay)).ConfigureAwait(false);
+                        if (completed == delay)
+                        {
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        completed = await Task.WhenAny(pending.Cast<Task>()).ConfigureAwait(false);
+                    }
+
+                    var socketTask = (Task<Socket>)completed;
+                    pending.Remove(socketTask);
+                    try
+                    {
+                        winner = await socketTask.ConfigureAwait(false);
+                        break;
+                    }
+                    catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        lastError = ex;
+                        if (pending.Count == 0 && !waitForNext)
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            while (winner is null && pending.Count > 0)
+            {
+                var socketTask = await Task.WhenAny(pending).WaitAsync(cancellationToken).ConfigureAwait(false);
+                pending.Remove(socketTask);
+                try
+                {
+                    winner = await socketTask.ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    lastError = ex;
+                }
+            }
+
+            if (winner is not null)
+            {
+                return winner;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (lastError is not null)
+            {
+                throw lastError;
+            }
+
+            throw new SocketException((int)SocketError.HostUnreachable);
+        }
+        finally
+        {
+            if (winner is null)
+            {
+                attemptCts.Cancel();
+            }
+            // Close any losing attempts that completed around the winning connect.
+            _ = Task.WhenAll(pending.Select(async task =>
+            {
+                try
+                {
+                    var socket = await task.ConfigureAwait(false);
+                    socket.Dispose();
+                }
+                catch
+                {
+                    // Expected for canceled/failed attempts.
+                }
+            }));
+        }
+    }
+
+    private static async Task<Socket> ConnectOneAsync(IPAddress address, int port, CancellationToken cancellationToken)
+    {
+        var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        try
+        {
+            await socket.ConnectAsync(new IPEndPoint(address, port), cancellationToken).ConfigureAwait(false);
+            return socket;
+        }
+        catch
+        {
+            socket.Dispose();
             throw;
         }
     }
