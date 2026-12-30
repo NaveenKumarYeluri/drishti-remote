@@ -126,6 +126,7 @@ public sealed class ControllerService : IAsyncDisposable
     private RelayClient? _relayClient;
     private Task? _pump;
     private int _closedRaised;
+    private int _disconnecting;
 
     /// <summary>Raised on the receive loop for each decoded video frame.</summary>
     public event Action<VideoFramePacket>? VideoFrameReceived;
@@ -595,7 +596,7 @@ public sealed class ControllerService : IAsyncDisposable
         }
 
     Done:
-        Finish(reason);
+        Finish(Volatile.Read(ref _disconnecting) != 0 ? "disconnected" : reason);
     }
 
     /// <summary>Sends an arbitrary encrypted control message. Returns false if the session has ended.</summary>
@@ -1945,8 +1946,8 @@ public sealed class ControllerService : IAsyncDisposable
     /// <summary>Gracefully disconnects: tells the host and closes the transport.</summary>
     public async Task DisconnectAsync()
     {
+        Volatile.Write(ref _disconnecting, 1);
         var session = _session;
-        Finish("disconnected");
         if (session is not null)
         {
             try
@@ -1960,6 +1961,7 @@ public sealed class ControllerService : IAsyncDisposable
             }
         }
 
+        Finish("disconnected");
         await CleanupAsync().ConfigureAwait(false);
     }
 
