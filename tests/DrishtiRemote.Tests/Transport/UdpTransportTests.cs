@@ -357,6 +357,21 @@ public class UdpTransportTests
     }
 
     [Fact]
+    public async Task Close_SendsQueuedFrameBeforeBye()
+    {
+        var (a, b, _, _) = CreatePair();
+        await using var _a = a;
+        await using var _b = b;
+
+        await a.SendTextAsync("disconnect-notice");
+        await a.CloseAsync();
+
+        var frame = await b.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(new TransportFrame.Text("disconnect-notice"), frame);
+        Assert.Null(await b.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(2)));
+    }
+
+    [Fact]
     public async Task Close_NotifiesPeerAndRejectsFurtherSends()
     {
         var (a, b, _, _) = CreatePair();

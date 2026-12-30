@@ -147,6 +147,7 @@ public sealed class UdpTransport : ITransport
 
     private Task? _receiveLoop;
     private Task? _sendLoop;
+    private int _closing;
     private int _closed;
     private int _inboundCompleted;
 
@@ -188,14 +189,14 @@ public sealed class UdpTransport : ITransport
             throw new InvalidOperationException($"Frame of {payload.Length} bytes exceeds the {MaxFrameBytes} byte limit.");
         }
 
-        if (Volatile.Read(ref _closed) != 0)
+        if (Volatile.Read(ref _closed) != 0 || Volatile.Read(ref _closing) != 0)
         {
             throw new ObjectDisposedException(nameof(UdpTransport));
         }
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
         await _outgoingSlots.WaitAsync(linked.Token).ConfigureAwait(false);
-        if (Volatile.Read(ref _closed) != 0)
+        if (Volatile.Read(ref _closed) != 0 || Volatile.Read(ref _closing) != 0)
         {
             _outgoingSlots.Release();
             throw new ObjectDisposedException(nameof(UdpTransport));
@@ -231,6 +232,30 @@ public sealed class UdpTransport : ITransport
 
     public async Task CloseAsync()
     {
+        if (Interlocked.Exchange(ref _closing, 1) != 0)
+        {
+            return;
+        }
+
+        // Let already-queued frames (such as a graceful encrypted disconnect control) finish
+        // sending and being acknowledged before the bye packet closes the peer's inbound stream.
+        var drainDeadline = Environment.TickCount64 + 500;
+        while (Environment.TickCount64 < drainDeadline)
+        {
+            bool drained;
+            lock (_gate)
+            {
+                drained = _outgoing.Count == 0 && _currentMessage is null && _inFlight.Count == 0;
+            }
+
+            if (drained)
+            {
+                break;
+            }
+
+            await Task.Delay(10).ConfigureAwait(false);
+        }
+
         if (Interlocked.Exchange(ref _closed, 1) != 0)
         {
             return;
