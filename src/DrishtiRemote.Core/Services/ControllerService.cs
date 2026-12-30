@@ -36,6 +36,9 @@ public sealed class ControllerConnectRequest
     public bool ViewOnly { get; init; }
 
     public string RelayUrl { get; init; } = AppSettings.DefaultRelayUrl;
+
+    /// <summary>Optional HTTP proxy URL for relay WebSocket connections; empty means direct.</summary>
+    public string ProxyUrl { get; init; } = string.Empty;
     public int DirectPort { get; init; } = AppSettings.DefaultDirectPort;
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(12);
     public TimeSpan ApprovalTimeout { get; init; } = TimeSpan.FromSeconds(70);
@@ -241,7 +244,7 @@ public sealed class ControllerService : IAsyncDisposable
                     return ControllerConnectResult.Fail(ControllerErrors.RelayUnreachable, "The relay URL is invalid. Set ws://host:port or wss://host in Settings.");
                 }
 
-                var relay = new RelayClient(relayUrl, RelayClientRole.Controller);
+                var relay = new RelayClient(relayUrl, RelayClientRole.Controller, proxyUrl: request.ProxyUrl);
                 _relayClient = relay;
                 using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 connectCts.CancelAfter(request.ConnectTimeout);

@@ -21,6 +21,9 @@ public sealed record HostOptions
     public string DeviceId { get; init; } = string.Empty;
     public string DisplayName { get; init; } = "Windows PC";
     public string RelayUrl { get; init; } = AppSettings.DefaultRelayUrl;
+
+    /// <summary>Optional HTTP proxy URL for relay WebSocket connections; empty means direct.</summary>
+    public string ProxyUrl { get; init; } = string.Empty;
     public bool AllowIncoming { get; init; } = true;
     public bool AllowAttended { get; init; } = true;
     public bool EnableRelay { get; init; } = true;
@@ -61,6 +64,7 @@ public sealed record HostOptions
             DeviceId = settings.DeviceId,
             DisplayName = settings.EffectiveDisplayName,
             RelayUrl = settings.RelayUrl,
+            ProxyUrl = settings.ProxyUrl,
             AllowIncoming = settings.AllowIncoming,
             AllowAttended = settings.AllowAttended,
             EnableRelay = settings.EnableRelay,

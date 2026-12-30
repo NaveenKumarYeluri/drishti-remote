@@ -774,6 +774,7 @@ public sealed class ConnectViewModel : ObservableObject
             ControllerName = controllerName,
             ViewOnly = IsViewOnly,
             RelayUrl = IsRelayMode ? ResolveRelayUrl(settings, target) : settings.RelayUrl,
+            ProxyUrl = settings.ProxyUrl,
             DirectPort = settings.DirectPort,
         };
 

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using System.Threading.Channels;
@@ -41,6 +42,7 @@ public sealed class RelayClient : IAsyncDisposable
     private readonly string _platform;
     private readonly string _version;
     private readonly bool _supportsP2P;
+    private readonly IWebProxy? _proxy;
     private readonly ClientWebSocket _socket = new();
     private readonly CancellationTokenSource _cts = new();
     private readonly SemaphoreSlim _sendLock = new(1, 1);
@@ -52,7 +54,7 @@ public sealed class RelayClient : IAsyncDisposable
     private int _completed;
     private int _disposed;
 
-    public RelayClient(Uri url, RelayClientRole role, string? deviceId = null, string? name = null, string? platform = null, string? version = null, bool supportsP2P = false)
+    public RelayClient(Uri url, RelayClientRole role, string? deviceId = null, string? name = null, string? platform = null, string? version = null, bool supportsP2P = false, string? proxyUrl = null)
     {
         ArgumentNullException.ThrowIfNull(url);
         if (url.Scheme != "ws" && url.Scheme != "wss")
@@ -72,6 +74,12 @@ public sealed class RelayClient : IAsyncDisposable
         _platform = string.IsNullOrWhiteSpace(platform) ? "windows" : platform.Trim();
         _version = string.IsNullOrWhiteSpace(version) ? "0.1.0" : version.Trim();
         _supportsP2P = supportsP2P;
+        if (!ProxyRules.TryNormalizeProxyUrl(proxyUrl, out var normalizedProxy))
+        {
+            throw new ArgumentException("Proxy URL must be an http:// or https:// address without credentials or a path.", nameof(proxyUrl));
+        }
+
+        _proxy = ProxyRules.CreateWebProxy(normalizedProxy);
     }
 
     /// <summary>Raised on the receive loop when a controller opens a relayed session to this host.</summary>
@@ -157,6 +165,11 @@ public sealed class RelayClient : IAsyncDisposable
         try
         {
             _socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+            if (_proxy is not null)
+            {
+                _socket.Options.Proxy = _proxy;
+            }
+
             await _socket.ConnectAsync(_url, cancellationToken).ConfigureAwait(false);
         }
         catch (WebSocketException ex)

@@ -27,6 +27,7 @@ public class SettingsTests : IDisposable
         Assert.Equal(9, settings.DeviceId.Length);
         Assert.NotEqual('0', settings.DeviceId[0]);
         Assert.Equal(AppSettings.DefaultRelayUrl, settings.RelayUrl);
+        Assert.Equal(string.Empty, settings.ProxyUrl);
         Assert.True(settings.AllowIncoming);
         Assert.True(settings.AllowAttended);
         Assert.True(settings.EnableDirectListener);
@@ -50,6 +51,7 @@ public class SettingsTests : IDisposable
         settings.DisplayName = "My Studio PC";
         settings.DeviceId = "123456789";
         settings.RelayUrl = "wss://relay.example.com";
+        settings.ProxyUrl = "http://127.0.0.1:8080";
         settings.DefaultJpegQuality = 60;
         settings.EnableP2P = false;
         settings.ShareAudio = true;
@@ -67,6 +69,7 @@ public class SettingsTests : IDisposable
         Assert.Equal("My Studio PC", reloaded.DisplayName);
         Assert.Equal("123456789", reloaded.DeviceId);
         Assert.Equal("wss://relay.example.com", reloaded.RelayUrl);
+        Assert.Equal("http://127.0.0.1:8080", reloaded.ProxyUrl);
         Assert.Equal(60, reloaded.DefaultJpegQuality);
         Assert.False(reloaded.EnableP2P);
         Assert.True(reloaded.ShareAudio);

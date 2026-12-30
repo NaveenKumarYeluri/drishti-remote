@@ -744,7 +744,7 @@ public sealed class HostService : IAsyncDisposable
         {
             SetRelayState(RelayConnectionState.Connecting, attempt == 0 ? "Connecting to relay…" : "Reconnecting to relay…");
 
-            var client = new RelayClient(relayUrl, RelayClientRole.Host, options.DeviceId, options.DisplayName, options.Platform, options.Version, supportsP2P: options.EnableP2P);
+            var client = new RelayClient(relayUrl, RelayClientRole.Host, options.DeviceId, options.DisplayName, options.Platform, options.Version, supportsP2P: options.EnableP2P, proxyUrl: options.ProxyUrl);
             var closed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             client.ConnectionClosed += reason => closed.TrySetResult(reason);
             client.SessionOpened += transport => _ = Task.Run(() => HandleIncomingAsync(transport, ct), CancellationToken.None);

@@ -401,6 +401,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 ControllerName = request.ControllerName,
                 ViewOnly = request.ViewOnly,
                 RelayUrl = request.RelayUrl,
+                ProxyUrl = request.ProxyUrl,
                 DirectPort = request.DirectPort,
                 ConnectTimeout = request.ConnectTimeout,
                 ApprovalTimeout = request.ApprovalTimeout,
@@ -648,6 +649,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         return left.DeviceId == right.DeviceId &&
                left.DisplayName == right.DisplayName &&
                left.RelayUrl == right.RelayUrl &&
+               left.ProxyUrl == right.ProxyUrl &&
                left.AllowIncoming == right.AllowIncoming &&
                left.AllowAttended == right.AllowAttended &&
                left.EnableRelay == right.EnableRelay &&

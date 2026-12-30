@@ -56,6 +56,8 @@ public sealed class AppSettings
     public string DisplayName { get; set; } = string.Empty;
     public string ControllerName { get; set; } = string.Empty;
     public string RelayUrl { get; set; } = DefaultRelayUrl;
+    /// <summary>Optional HTTP proxy URL (http:// or https://) for relay WebSocket connections; empty uses a direct connection.</summary>
+    public string ProxyUrl { get; set; } = string.Empty;
     public bool AllowIncoming { get; set; } = true;
     public bool AllowAttended { get; set; } = true;
     public bool EnableRelay { get; set; } = true;
@@ -197,6 +199,10 @@ public sealed class AppSettings
         DisplayName = string.IsNullOrWhiteSpace(DisplayName) ? Environment.MachineName : Truncate(DisplayName.Trim(), 64);
         ControllerName = ControllerName is null ? string.Empty : Truncate(ControllerName.Trim(), 64);
         RelayUrl = RelayUrl is null ? DefaultRelayUrl : Truncate(RelayUrl.Trim(), 512);
+        var proxyInput = (ProxyUrl ?? string.Empty).Trim();
+        ProxyUrl = DrishtiRemote.Core.Transport.ProxyRules.TryNormalizeProxyUrl(proxyInput, out var normalizedProxy) && normalizedProxy is not null
+            ? normalizedProxy
+            : string.Empty;
         DirectPort = DirectPort is >= 1024 and <= 65535 ? DirectPort : DefaultDirectPort;
         DefaultJpegQuality = Math.Clamp(DefaultJpegQuality, 30, 95);
         DefaultMaxFps = Math.Clamp(DefaultMaxFps, 5, 30);

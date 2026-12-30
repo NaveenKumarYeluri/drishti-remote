@@ -17,6 +17,7 @@ public sealed class SettingsViewModel : ObservableObject
     private string _displayName = string.Empty;
     private string _controllerName = string.Empty;
     private string _relayUrl = string.Empty;
+    private string _proxyUrl = string.Empty;
     private string _directPortText = string.Empty;
     private bool _allowIncoming = true;
     private bool _allowAttended = true;
@@ -143,6 +144,13 @@ public sealed class SettingsViewModel : ObservableObject
     {
         get => _relayUrl;
         set => SetProperty(ref _relayUrl, value);
+    }
+
+    /// <summary>Optional HTTP proxy URL used for relay WebSocket connections; empty means direct.</summary>
+    public string ProxyUrl
+    {
+        get => _proxyUrl;
+        set => SetProperty(ref _proxyUrl, value);
     }
 
     public string DirectPortText
@@ -389,6 +397,7 @@ public sealed class SettingsViewModel : ObservableObject
         DisplayName = s.DisplayName;
         ControllerName = s.ControllerName;
         RelayUrl = s.RelayUrl;
+        ProxyUrl = s.ProxyUrl;
         DirectPortText = s.DirectPort.ToString();
         AllowIncoming = s.AllowIncoming;
         AllowAttended = s.AllowAttended;
@@ -462,6 +471,13 @@ public sealed class SettingsViewModel : ObservableObject
             relayUrl = parsedRelay.ToString().TrimEnd('/');
         }
 
+        var proxyInput = (ProxyUrl ?? string.Empty).Trim();
+        if (!DrishtiRemote.Core.Transport.ProxyRules.TryNormalizeProxyUrl(proxyInput, out var normalizedProxy))
+        {
+            SetStatus("Proxy URL is not valid. Use an http:// or https:// address without credentials, a path, or a query, or leave it blank.", error: true);
+            return;
+        }
+
         var portText = (DirectPortText ?? string.Empty).Trim();
         var port = s.DirectPort;
         if (int.TryParse(portText, out var parsedPort) && parsedPort is >= 1024 and <= 65535)
@@ -487,6 +503,7 @@ public sealed class SettingsViewModel : ObservableObject
         s.ShareAudio = ShareAudio;
         s.AutoAcceptFiles = AutoAcceptFiles;
         s.RelayUrl = relayUrl;
+        s.ProxyUrl = normalizedProxy ?? string.Empty;
         s.DirectPort = port;
         s.DefaultJpegQuality = Math.Clamp((int)Math.Round(Quality), 30, 95);
         s.DefaultMaxFps = Math.Clamp((int)Math.Round(MaxFps), 5, 30);

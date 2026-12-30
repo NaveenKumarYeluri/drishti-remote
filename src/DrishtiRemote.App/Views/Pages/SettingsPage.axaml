@@ -74,6 +74,12 @@
             <TextBlock Text="Address of your self-hosted Drishti relay (ws:// or wss://). Only needed when the relay is enabled." Classes="caption" />
           </StackPanel>
 
+          <StackPanel Spacing="6" Margin="0,0,0,4">
+            <TextBlock Text="HTTP PROXY (OPTIONAL)" Classes="label" />
+            <TextBox Text="{Binding ProxyUrl, Mode=TwoWay}" PlaceholderText="http://127.0.0.1:8080" MaxWidth="420" HorizontalAlignment="Left" MinWidth="380" />
+            <TextBlock Text="HTTP/HTTPS proxy for relay WebSocket connections on this PC. Leave blank to connect directly; credentials and paths are not supported." Classes="caption" TextWrapping="Wrap" />
+          </StackPanel>
+
           <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
             <StackPanel Grid.Column="1" Spacing="2">
               <TextBlock Text="Direct TCP listener" FontWeight="SemiBold" />

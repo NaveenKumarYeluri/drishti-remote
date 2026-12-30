@@ -162,6 +162,34 @@ public class RelayClientTests : IClassFixture<RelayServerFixture>
     }
 
     [Fact]
+    public async Task HostAndController_ConnectThroughHttpProxy()
+    {
+        await using var proxy = new LocalHttpConnectProxy();
+        var hostId = NewDeviceId();
+        var opened = new TaskCompletionSource<RelaySessionTransport>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var hostClient = new RelayClient(HostUrl, RelayClientRole.Host, hostId, "Proxy Host", "windows", "0.1.0", proxyUrl: proxy.Url);
+        hostClient.SessionOpened += transport => opened.TrySetResult(transport);
+        await hostClient.ConnectAndRegisterAsync();
+        Assert.True(hostClient.IsConnected);
+
+        await using var controllerClient = new RelayClient(ControlUrl, RelayClientRole.Controller, proxyUrl: proxy.Url);
+        await controllerClient.ConnectAsync();
+        await using var transport = await controllerClient.OpenSessionAsync(hostId, "Proxy Controller");
+
+        var hostTransport = await opened.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(TransportKind.Relay, transport.Kind);
+        Assert.True(proxy.TunnelCount >= 2, $"Expected both clients to use the proxy, got {proxy.TunnelCount} tunnels.");
+
+        await transport.SendTextAsync("through-proxy");
+        var received = await hostTransport.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        var text = Assert.IsType<TransportFrame.Text>(received);
+        Assert.Equal("through-proxy", text.Value);
+
+        await hostTransport.DisposeAsync();
+    }
+
+    [Fact]
     public async Task HostConnectionLoss_RaisesConnectionClosedAndEndsTransport()
     {
         var hostId = NewDeviceId();

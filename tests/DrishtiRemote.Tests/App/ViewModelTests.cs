@@ -65,6 +65,7 @@ public class SettingsViewModelTests
         settings.DisplayName = "Desk PC";
         settings.ControllerName = "Laptop";
         settings.RelayUrl = "ws://127.0.0.1:47800";
+        settings.ProxyUrl = "http://127.0.0.1:8080";
         settings.DirectPort = 49000;
         settings.DefaultJpegQuality = 82;
         settings.DefaultMaxFps = 24;
@@ -78,6 +79,7 @@ public class SettingsViewModelTests
         Assert.Equal("Desk PC", vm.DisplayName);
         Assert.Equal("Laptop", vm.ControllerName);
         Assert.Equal("ws://127.0.0.1:47800", vm.RelayUrl);
+        Assert.Equal("http://127.0.0.1:8080", vm.ProxyUrl);
         Assert.Equal("49000", vm.DirectPortText);
         Assert.Equal("82", vm.QualityLabel);
         Assert.Equal("24 fps", vm.MaxFpsLabel);
@@ -100,6 +102,20 @@ public class SettingsViewModelTests
         Assert.Contains("Display name cannot be empty", vm.StatusMessage);
         Assert.Equal(0, applyCount());
         Assert.Equal("Desk PC", settings.DisplayName);
+    }
+
+    [Fact]
+    public async Task Save_RejectsInvalidProxyUrl()
+    {
+        var (vm, settings, applyCount, _) = Create();
+        vm.ProxyUrl = "http://proxy.example.com:8080/path";
+
+        await RunAsync(vm.SaveCommand);
+
+        Assert.True(vm.IsStatusError);
+        Assert.Contains("Proxy URL is not valid", vm.StatusMessage);
+        Assert.Equal(0, applyCount());
+        Assert.Equal(string.Empty, settings.ProxyUrl);
     }
 
     [Fact]
@@ -143,6 +159,7 @@ public class SettingsViewModelTests
         vm.DisplayName = "  " + new string('A', 80) + "  ";
         vm.ControllerName = "  My Laptop  ";
         vm.RelayUrl = " https://relay.example.com/ ";
+        vm.ProxyUrl = " 127.0.0.1:3128 ";
         vm.DirectPortText = " 49000 ";
         vm.Quality = 300;
         vm.MaxFps = 1;
@@ -165,6 +182,7 @@ public class SettingsViewModelTests
         Assert.Equal(new string('A', 64), settings.DisplayName);
         Assert.Equal("My Laptop", settings.ControllerName);
         Assert.Equal("wss://relay.example.com", settings.RelayUrl);
+        Assert.Equal("http://127.0.0.1:3128", settings.ProxyUrl);
         Assert.Equal(49000, settings.DirectPort);
         Assert.Equal(95, settings.DefaultJpegQuality);
         Assert.Equal(5, settings.DefaultMaxFps);
