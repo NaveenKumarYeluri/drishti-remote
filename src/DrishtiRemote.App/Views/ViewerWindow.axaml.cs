@@ -146,8 +146,9 @@ public partial class ViewerWindow : Window
         var shortcut = (ctrl && !alt) || (alt && !ctrl) || win;
         if (VirtualKeys.IsTextKey(key) && !shortcut)
         {
-            // The character arrives through TextInput; swallow the key so focused controls do not react.
-            e.Handled = true;
+            // The character arrives through TextInput. Do not mark KeyDown handled: Avalonia
+            // suppresses text input generation for handled key presses, which would drop all
+            // printable typing from physical keyboards.
             return;
         }
 
