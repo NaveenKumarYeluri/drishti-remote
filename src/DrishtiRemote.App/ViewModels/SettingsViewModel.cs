@@ -10,8 +10,13 @@ public sealed class SettingsViewModel : ObservableObject
     private readonly Func<AppSettings> _getSettings;
     private readonly Func<Task> _applyAsync;
     private readonly Action _saveOnly;
+    private readonly Action? _requestAppExit;
+    private readonly IElevationService _elevation;
 
     private bool _appliedStartWithWindows;
+    private string _elevationStatusMessage = string.Empty;
+    private bool _isElevationStatusSuccess;
+    private bool _isElevationStatusError;
 
     private string _deviceId = string.Empty;
     private string _displayName = string.Empty;
@@ -58,11 +63,14 @@ public sealed class SettingsViewModel : ObservableObject
         ILocalRelayService? relayService = null,
         IUpdateService? updateService = null,
         Action? requestAppExit = null,
-        string? recordingsDirectory = null)
+        string? recordingsDirectory = null,
+        IElevationService? elevationService = null)
     {
         _getSettings = getSettings;
         _applyAsync = applyAsync;
         _saveOnly = saveOnly;
+        _requestAppExit = requestAppExit;
+        _elevation = elevationService ?? UnavailableElevationService.Instance;
 
         LocalRelay = new LocalRelayViewModel(relayService ?? UnavailableLocalRelayService.Instance);
         Update = new UpdateViewModel(
@@ -101,6 +109,7 @@ public sealed class SettingsViewModel : ObservableObject
                 AppLog.Error("Security", "Could not generate a new device ID", ex);
                 SetStatus($"Could not generate a new ID: {ex.Message}", error: true);
             });
+        RestartElevatedCommand = new RelayCommand(RestartElevated, () => CanRestartElevated);
 
         LoadFromSettings();
     }
@@ -109,6 +118,45 @@ public sealed class SettingsViewModel : ObservableObject
     public AsyncRelayCommand SetPasswordCommand { get; }
     public AsyncRelayCommand RemovePasswordCommand { get; }
     public AsyncRelayCommand RegenerateDeviceIdCommand { get; }
+    public RelayCommand RestartElevatedCommand { get; }
+
+    public bool IsElevated => _elevation.IsElevated;
+
+    public bool CanRestartElevated => !IsElevated;
+
+    public string ElevationStateText => IsElevated
+        ? "Running as administrator"
+        : "Running as a standard user";
+
+    public string ElevationDetailText => IsElevated
+        ? "Elevated windows can now receive remote input. Windows still isolates UAC secure-desktop prompts, so Drishti Remote cannot capture or control the UAC prompt itself."
+        : "Restart with administrator rights to control elevated apps without Windows blocking input. Windows will ask for UAC consent on the secure desktop; Drishti Remote cannot display or control that secure-desktop prompt itself.";
+
+    public string ElevationStatusMessage
+    {
+        get => _elevationStatusMessage;
+        private set
+        {
+            if (SetProperty(ref _elevationStatusMessage, value))
+            {
+                OnPropertyChanged(nameof(HasElevationStatus));
+            }
+        }
+    }
+
+    public bool HasElevationStatus => !string.IsNullOrEmpty(ElevationStatusMessage);
+
+    public bool IsElevationStatusSuccess
+    {
+        get => _isElevationStatusSuccess;
+        private set => SetProperty(ref _isElevationStatusSuccess, value);
+    }
+
+    public bool IsElevationStatusError
+    {
+        get => _isElevationStatusError;
+        private set => SetProperty(ref _isElevationStatusError, value);
+    }
 
     public IReadOnlyList<string> Themes { get; } = ["Dark", "Light", "System"];
 
@@ -596,6 +644,31 @@ public sealed class SettingsViewModel : ObservableObject
         DeviceId = s.DeviceId;
         AppLog.Info("Security", "Device ID regenerated.");
         SetStatus("New device ID generated. Saved connections to the old ID will no longer reach this PC.", success: true);
+    }
+
+    private void RestartElevated()
+    {
+        if (IsElevated)
+        {
+            return;
+        }
+
+        if (!_elevation.StartElevated(out var error))
+        {
+            SetElevationStatus(error ?? "Could not restart as administrator.", error: true);
+            return;
+        }
+
+        AppLog.Info("App", "Restarting with administrator privileges.");
+        SetElevationStatus("An elevated Drishti Remote is starting. This window will close.", success: true);
+        _requestAppExit?.Invoke();
+    }
+
+    private void SetElevationStatus(string message, bool success = false, bool error = false)
+    {
+        IsElevationStatusSuccess = success;
+        IsElevationStatusError = error;
+        ElevationStatusMessage = message;
     }
 
     private void SetLogStatus(string message, bool success = false, bool error = false)

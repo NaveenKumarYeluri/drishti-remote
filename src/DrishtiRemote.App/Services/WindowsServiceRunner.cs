@@ -1,7 +1,5 @@
 using System.Globalization;
 using System.Reflection;
-using System.Text;
-using DrishtiRemote.App.Services;
 using DrishtiRemote.Platform.Windows;
 
 namespace DrishtiRemote.App.Services;
@@ -62,54 +60,7 @@ public static class ServiceCommandLine
     }
 
     /// <summary>Quotes one Windows command-line argument using CommandLineToArgvW-compatible rules.</summary>
-    public static string Quote(string value)
-    {
-        if (string.IsNullOrEmpty(value))
-        {
-            return "\"\"";
-        }
-
-        if (!value.Any(c => char.IsWhiteSpace(c) || c == '"'))
-        {
-            return value;
-        }
-
-        var builder = new StringBuilder();
-        builder.Append('"');
-        var backslashes = 0;
-        foreach (var ch in value)
-        {
-            if (ch == '\\')
-            {
-                backslashes++;
-                continue;
-            }
-
-            if (ch == '"')
-            {
-                builder.Append('\\', backslashes * 2 + 1);
-                builder.Append('"');
-                backslashes = 0;
-                continue;
-            }
-
-            if (backslashes > 0)
-            {
-                builder.Append('\\', backslashes);
-                backslashes = 0;
-            }
-
-            builder.Append(ch);
-        }
-
-        if (backslashes > 0)
-        {
-            builder.Append('\\', backslashes * 2);
-        }
-
-        builder.Append('"');
-        return builder.ToString();
-    }
+    public static string Quote(string value) => WindowsCommandLine.Quote(value);
 }
 
 /// <summary>Composes the Windows service supervisor using the real SCM/session/WTS platform code.</summary>

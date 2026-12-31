@@ -39,7 +39,8 @@ public partial class App : Application
                 AppInfo.Version,
                 updateService,
                 () => desktop.Shutdown(),
-                new NamedHostPresence());
+                new NamedHostPresence(),
+                new WindowsElevationService());
             var window = new MainWindow(_viewModel);
             desktop.MainWindow = window;
 

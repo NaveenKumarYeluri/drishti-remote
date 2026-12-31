@@ -34,6 +34,27 @@
           </Border>
         </StackPanel>
       </Border>
+
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <TextBlock Text="Administrator elevation" Classes="h2" />
+          <Border Classes="subtle">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+              <StackPanel Spacing="3">
+                <TextBlock Text="{Binding Settings.ElevationStateText}" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding Settings.ElevationDetailText}" Classes="caption" TextWrapping="Wrap" />
+              </StackPanel>
+              <Button Grid.Column="1" Classes="secondary" Content="Restart as administrator"
+                      Command="{Binding Settings.RestartElevatedCommand}"
+                      IsVisible="{Binding Settings.CanRestartElevated}" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+          <TextBlock Text="{Binding Settings.ElevationStatusMessage}" Classes="statusText"
+                     Classes.success="{Binding Settings.IsElevationStatusSuccess}"
+                     Classes.error="{Binding Settings.IsElevationStatusError}"
+                     IsVisible="{Binding Settings.HasElevationStatus}" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
     </StackPanel>
   </ScrollViewer>
 </UserControl>

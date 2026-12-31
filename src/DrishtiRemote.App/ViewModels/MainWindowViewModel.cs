@@ -9,6 +9,7 @@ using DrishtiRemote.Core.Services;
 using DrishtiRemote.Core.Session;
 using DrishtiRemote.Core.Storage;
 using DrishtiRemote.Core.Transport;
+using DrishtiRemote.Platform.Windows;
 
 namespace DrishtiRemote.App.ViewModels;
 
@@ -24,6 +25,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private readonly SemaphoreSlim _applySettingsGate = new(1, 1);
     private readonly string _version;
     private readonly IHostPresence _hostPresence;
+    private readonly IElevationService _elevationService;
 
     private HostOptions? _activeHostOptions;
     private IDisposable? _hostLease;
@@ -47,13 +49,15 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         string version,
         IUpdateService? updateService = null,
         Action? requestAppExit = null,
-        IHostPresence? hostPresence = null)
+        IHostPresence? hostPresence = null,
+        IElevationService? elevationService = null)
     {
         _store = store;
         _settings = settings;
         _host = host;
         _version = version;
         _hostPresence = hostPresence ?? NoopHostPresence.Instance;
+        _elevationService = elevationService ?? UnavailableElevationService.Instance;
         var updates = updateService ?? new UnavailableUpdateService(version);
 
         NavigateCommand = new RelayCommand(p =>
@@ -91,7 +95,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             SaveSettingsQuietly,
             _localRelay,
             updates,
-            requestAppExit);
+            requestAppExit,
+            elevationService: _elevationService);
         RecordingsPage = new RecordingsPageViewModel(Settings);
         UpdatesPage = new UpdatesPageViewModel(Settings);
         LogsPage = new LogsPageViewModel(Settings);
