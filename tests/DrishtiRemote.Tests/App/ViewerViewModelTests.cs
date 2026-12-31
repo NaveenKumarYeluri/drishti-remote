@@ -1585,17 +1585,18 @@ public class ViewerViewModelTests
             Assert.False(viewer.StartRecording()); // already recording
             var path = viewer.RecordingPath;
 
-            var baseline = viewer.RecordedFrameCount;
+            // Observe frames after the viewer has recorded them (the viewer subscribed before us).
+            var seenFrames = new ConcurrentQueue<byte[]>();
+            controller.VideoFrameReceived += frame => seenFrames.Enqueue(frame.Data);
             var frame1 = new byte[] { 0xFF, 0xD8, 0xAA, 0xBB, 0xCC, 0xFF, 0xD9 };
             capture.Jpeg = frame1;
             capture.FrameHash = 3;
-            await WaitUntilAsync(() => viewer.RecordedFrameCount > baseline, what: "first recorded frame");
+            await WaitUntilAsync(() => seenFrames.Any(p => p.SequenceEqual(frame1)), what: "first recorded frame");
 
-            var afterFirst = viewer.RecordedFrameCount;
             var frame2 = new byte[] { 0xFF, 0xD8, 0x11, 0x22, 0x33, 0x44, 0xFF, 0xD9 };
             capture.Jpeg = frame2;
             capture.FrameHash = 4;
-            await WaitUntilAsync(() => viewer.RecordedFrameCount > afterFirst, what: "second recorded frame");
+            await WaitUntilAsync(() => seenFrames.Any(p => p.SequenceEqual(frame2)), what: "second recorded frame");
 
             await viewer.StopRecordingAsync();
 
