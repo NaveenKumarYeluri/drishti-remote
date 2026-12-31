@@ -25,6 +25,10 @@
         </StackPanel>
       </Grid>
 
+      <Border Classes="infoBox" IsVisible="{Binding IsManagedExternally}">
+        <TextBlock Text="{Binding ExternalHostMessage}" TextWrapping="Wrap" />
+      </Border>
+
       <Border Classes="infoBox" IsVisible="{Binding HasNotice}">
         <StackPanel Spacing="8">
           <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" />

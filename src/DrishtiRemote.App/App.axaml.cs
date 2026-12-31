@@ -38,7 +38,8 @@ public partial class App : Application
                 host,
                 AppInfo.Version,
                 updateService,
-                () => desktop.Shutdown());
+                () => desktop.Shutdown(),
+                new NamedHostPresence());
             var window = new MainWindow(_viewModel);
             desktop.MainWindow = window;
 

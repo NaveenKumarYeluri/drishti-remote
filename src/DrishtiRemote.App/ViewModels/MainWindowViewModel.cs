@@ -23,8 +23,11 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private readonly LocalRelayService _localRelay;
     private readonly SemaphoreSlim _applySettingsGate = new(1, 1);
     private readonly string _version;
+    private readonly IHostPresence _hostPresence;
 
     private HostOptions? _activeHostOptions;
+    private IDisposable? _hostLease;
+    private bool _externalHostActive;
     private string _selectedPage = "Home";
     private object _currentPage;
     private bool _hasActiveSession;
@@ -43,12 +46,14 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         HostService host,
         string version,
         IUpdateService? updateService = null,
-        Action? requestAppExit = null)
+        Action? requestAppExit = null,
+        IHostPresence? hostPresence = null)
     {
         _store = store;
         _settings = settings;
         _host = host;
         _version = version;
+        _hostPresence = hostPresence ?? NoopHostPresence.Instance;
         var updates = updateService ?? new UnavailableUpdateService(version);
 
         NavigateCommand = new RelayCommand(p =>
@@ -243,24 +248,53 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>Applies theme, starts hosting, and loads initial state. Call once from the UI thread.</summary>
     public async Task StartAsync()
     {
+        await _applySettingsGate.WaitAsync();
         try
         {
-            SaveSettingsQuietly();
-            ApplyTheme();
-            RefreshHostUi();
+            try
+            {
+                SaveSettingsQuietly();
+                ApplyTheme();
+                RefreshHostUi();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("App", "Startup state refresh failed", ex);
+            }
+
             var options = BuildHostOptions();
-            await _host.StartAsync(options);
-            _activeHostOptions = options;
-            RefreshHostUi();
-            AppLog.Info(
-                "Host",
-                $"Hosting started (relay={(options.EnableRelay ? "on" : "off")}, direct={(options.EnableDirectListener ? $"on port {options.DirectPort}" : "off")}, lan={(options.EnableLanDiscovery ? "on" : "off")}, accept={(options.AllowIncoming ? "on" : "off")}).");
+            if (!EnsureHostOwnership())
+            {
+                _activeHostOptions = null;
+                AppLog.Info(
+                    "Host",
+                    "Hosting in this window skipped because another Drishti host (Windows service or headless mode) is active in this Windows session.");
+                RefreshHostUi();
+            }
+            else
+            {
+                try
+                {
+                    await _host.StartAsync(options);
+                    _activeHostOptions = options;
+                    RefreshHostUi();
+                    AppLog.Info(
+                        "Host",
+                        $"Hosting started (relay={(options.EnableRelay ? "on" : "off")}, direct={(options.EnableDirectListener ? $"on port {options.DirectPort}" : "off")}, lan={(options.EnableLanDiscovery ? "on" : "off")}, accept={(options.AllowIncoming ? "on" : "off")}).");
+                }
+                catch (Exception ex)
+                {
+                    _activeHostOptions = null;
+                    ReleaseHostLease();
+                    Home.Refresh(_host.Status, _settings.AllowIncoming, _settings.UnattendedEnabled);
+                    AppLog.Error("Host", "Host start failed", ex);
+                    System.Diagnostics.Debug.WriteLine($"Host start failed: {ex}");
+                }
+            }
         }
-        catch (Exception ex)
+        finally
         {
-            Home.Refresh(_host.Status, _settings.AllowIncoming, _settings.UnattendedEnabled);
-            AppLog.Error("Host", "Host start failed", ex);
-            System.Diagnostics.Debug.WriteLine($"Host start failed: {ex}");
+            _applySettingsGate.Release();
         }
 
         // Automatic update checks are opt-in; when enabled, catch up on startup if due.
@@ -279,11 +313,24 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             Settings.LoadFromSettings();
 
             var options = BuildHostOptions();
-            if (!_host.IsRunning || !HostOptionsEqual(_activeHostOptions, options))
+            if (!EnsureHostOwnership())
             {
-                await _host.StartAsync(options);
-                _activeHostOptions = options;
-                AppLog.Info("Host", "Hosting restarted with updated settings.");
+                _activeHostOptions = null;
+            }
+            else if (!_host.IsRunning || !HostOptionsComparer.Equals(_activeHostOptions, options))
+            {
+                try
+                {
+                    await _host.StartAsync(options);
+                    _activeHostOptions = options;
+                    AppLog.Info("Host", "Hosting restarted with updated settings.");
+                }
+                catch (Exception ex)
+                {
+                    _activeHostOptions = null;
+                    AppLog.Error("Host", "Hosting restart failed", ex);
+                    throw;
+                }
             }
 
             RefreshHostUi();
@@ -317,9 +364,52 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         {
             // Process is exiting.
         }
+        finally
+        {
+            ReleaseHostLease();
+        }
     }
 
     private HostOptions BuildHostOptions() => HostOptions.FromSettings(_settings) with { Version = _version };
+
+    private bool EnsureHostOwnership()
+    {
+        if (_externalHostActive)
+        {
+            if (_hostPresence.IsActive)
+            {
+                return false;
+            }
+
+            _externalHostActive = false;
+        }
+
+        if (_hostLease is not null)
+        {
+            return true;
+        }
+
+        if (_hostPresence.IsActive)
+        {
+            _externalHostActive = true;
+            return false;
+        }
+
+        _hostLease = _hostPresence.TryAcquire();
+        if (_hostLease is null)
+        {
+            _externalHostActive = true;
+            return false;
+        }
+
+        return true;
+    }
+
+    private void ReleaseHostLease()
+    {
+        _hostLease?.Dispose();
+        _hostLease = null;
+    }
 
     private void ApplyTheme()
     {
@@ -628,7 +718,30 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         var status = _host.Status;
+        if (_externalHostActive)
+        {
+            status = status with
+            {
+                Running = false,
+                AcceptingConnections = false,
+                DeviceId = _settings.DeviceId,
+                DisplayName = _settings.EffectiveDisplayName,
+                DirectPort = _settings.DirectPort,
+                DirectListening = false,
+                DirectError = null,
+                RelayState = RelayConnectionState.Disabled,
+                RelayMessage = null,
+                CanCheckRelay = false,
+                LanDiscoveryActive = false,
+                SecurityCode = string.Empty,
+                SecurityCodeExpiresAtUtc = default,
+                Sessions = [],
+                LanDevices = [],
+            };
+        }
+
         var unattended = _settings.UnattendedEnabled && _settings.GetUnattendedVerifier() is not null;
+        Home.SetExternalHostState(_externalHostActive);
         Home.Refresh(status, _settings.AllowIncoming, unattended);
 
         var sessions = status.Sessions;
@@ -672,41 +785,4 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     private static string AuthLabel(string authMode) => authMode == "password" ? "unattended password" : "one-time code";
-
-    private static bool HostOptionsEqual(HostOptions? left, HostOptions? right)
-    {
-        if (left is null || right is null)
-        {
-            return false;
-        }
-
-        return left.DeviceId == right.DeviceId &&
-               left.DisplayName == right.DisplayName &&
-               left.RelayUrl == right.RelayUrl &&
-               left.ProxyUrl == right.ProxyUrl &&
-               left.AllowIncoming == right.AllowIncoming &&
-               left.AllowAttended == right.AllowAttended &&
-               left.EnableRelay == right.EnableRelay &&
-               left.EnableDirectListener == right.EnableDirectListener &&
-               left.EnableLanDiscovery == right.EnableLanDiscovery &&
-               left.EnableP2P == right.EnableP2P &&
-               left.ShareAudio == right.ShareAudio &&
-               left.AutoAcceptFiles == right.AutoAcceptFiles &&
-               left.DirectPort == right.DirectPort &&
-               left.DefaultJpegQuality == right.DefaultJpegQuality &&
-               left.DefaultMaxFps == right.DefaultMaxFps &&
-               Math.Abs(left.DefaultScale - right.DefaultScale) < 0.0001 &&
-               left.Version == right.Version &&
-               VerifiersEqual(left.UnattendedVerifier, right.UnattendedVerifier);
-    }
-
-    private static bool VerifiersEqual(Core.Security.SrpVerifier? left, Core.Security.SrpVerifier? right)
-    {
-        if (left is null || right is null)
-        {
-            return left is null && right is null;
-        }
-
-        return left.Salt.AsSpan().SequenceEqual(right.Salt) && left.Verifier.AsSpan().SequenceEqual(right.Verifier);
-    }
 }

@@ -61,6 +61,7 @@ public sealed class HomeViewModel : ObservableObject
     private string _fileSendProgressText = string.Empty;
     private int _directPort = AppSettings.DefaultDirectPort;
     private int _addressRefreshTicks;
+    private bool _isManagedExternally;
 
     public HomeViewModel(
         HostService host,
@@ -349,6 +350,27 @@ public sealed class HomeViewModel : ObservableObject
         get => _activeSessionsSummary;
         private set => SetProperty(ref _activeSessionsSummary, value);
     }
+
+    /// <summary>True when hosting is handled by the Windows service or a headless host in this session.</summary>
+    public bool IsManagedExternally
+    {
+        get => _isManagedExternally;
+        private set
+        {
+            if (SetProperty(ref _isManagedExternally, value))
+            {
+                OnPropertyChanged(nameof(ExternalHostMessage));
+                UpdateCountdown();
+            }
+        }
+    }
+
+    public string ExternalHostMessage =>
+        "Hosting is managed by the Windows service or a headless Drishti host in this Windows session. " +
+        "This window only edits settings; changes are picked up automatically by the external host. " +
+        "Security codes, live sessions, and relay status are available from that host, not this window.";
+
+    public void SetExternalHostState(bool active) => IsManagedExternally = active;
 
     public ObservableCollection<DiscoveredDevice> LanDevices { get; } = [];
 
@@ -805,6 +827,12 @@ public sealed class HomeViewModel : ObservableObject
 
     private void UpdateCountdown()
     {
+        if (IsManagedExternally)
+        {
+            CodeExpiresText = "Managed by the external host";
+            return;
+        }
+
         if (_codeExpiresAtUtc == default)
         {
             CodeExpiresText = string.Empty;

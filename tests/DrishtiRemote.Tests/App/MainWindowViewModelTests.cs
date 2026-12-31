@@ -20,7 +20,10 @@ public class MainWindowViewModelTests
 
     private sealed class MainWindowTestEnvironment : IDisposable
     {
-        public MainWindowTestEnvironment(IUpdateService? updateService = null, Action? requestAppExit = null)
+        public MainWindowTestEnvironment(
+            IUpdateService? updateService = null,
+            Action? requestAppExit = null,
+            IHostPresence? hostPresence = null)
         {
             Directory = ViewModelTestHarness.NewTempDir("mvm");
             Store = new SettingsStore(Directory);
@@ -40,7 +43,7 @@ public class MainWindowViewModelTests
             Input = new FakeInputSink();
             Clipboard = new FakeClipboard();
             Host = new HostService(Capture, Input, Clipboard);
-            Window = new MainWindowViewModel(Store, Settings, Host, "1.0.0-test", updateService, requestAppExit);
+            Window = new MainWindowViewModel(Store, Settings, Host, "1.0.0-test", updateService, requestAppExit, hostPresence);
         }
 
         public string Directory { get; }
@@ -864,6 +867,46 @@ public class MainWindowViewModelTests
         Assert.Equal(1, service.CleanupCalls);
         Assert.False(env.Window.Settings.Update.HasAvailableUpdate);
         Assert.Equal("Never checked", env.Window.Settings.Update.LastCheckedText);
+    }
+
+    [Fact]
+    public async Task StartAsync_SkipsHostingWhenExternalHostActiveAndResumesAfterItStops()
+    {
+        TestUiDispatcher.WaitReady();
+        var presence = new FakeHostPresence { ExternalActive = true };
+        using var env = new MainWindowTestEnvironment(hostPresence: presence);
+        var mvm = env.Window;
+
+        await mvm.StartAsync();
+
+        Assert.False(env.Host.IsRunning);
+        Assert.True(mvm.Home.IsManagedExternally);
+        Assert.Contains("managed by the Windows service", mvm.Home.ExternalHostMessage);
+        Assert.Equal("123456789", mvm.Home.DeviceId);
+        Assert.Equal("123 456 789", mvm.Home.FormattedDeviceId);
+        Assert.Equal("Managed by the external host", mvm.Home.CodeExpiresText);
+        Assert.False(mvm.Home.CanCheckRelay);
+        Assert.Equal(0, presence.AcquireCount);
+
+        // Settings changes while externally hosted are saved for the external host and do not start a second host.
+        env.Settings.DisplayName = "Edited While Headless";
+        await mvm.ApplySettingsAsync();
+        Assert.False(env.Host.IsRunning);
+        Assert.True(mvm.Home.IsManagedExternally);
+        Assert.Equal("Edited While Headless", env.Store.Load().DisplayName);
+
+        // Once the external host ends, applying settings starts hosting in this window.
+        presence.ExternalActive = false;
+        await mvm.ApplySettingsAsync();
+        Assert.True(env.Host.IsRunning);
+        Assert.False(mvm.Home.IsManagedExternally);
+        Assert.Equal(1, presence.AcquireCount);
+        Assert.True(presence.IsActive);
+
+        mvm.Dispose();
+        Assert.False(env.Host.IsRunning);
+        Assert.False(presence.IsActive);
+        Assert.Equal(1, presence.ReleaseCount);
     }
 
     [Fact]
