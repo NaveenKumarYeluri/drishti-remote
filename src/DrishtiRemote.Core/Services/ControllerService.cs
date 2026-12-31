@@ -167,6 +167,9 @@ public sealed class ControllerService : IAsyncDisposable
     /// <summary>Raised exactly once when the session ends (reason: disconnected, host_closed, connection_lost, security_error, disposed).</summary>
     public event Action<string>? Closed;
 
+    /// <summary>Raised when the underlying transport changes mid-session (e.g. P2P UDP falling back to relay).</summary>
+    public event Action<TransportKind>? TransportChanged;
+
     public ControllerSessionInfo? Info { get; private set; }
 
     public bool IsViewOnly => Info?.ViewOnly == true;
@@ -265,7 +268,7 @@ public sealed class ControllerService : IAsyncDisposable
                             udpPort,
                             request.P2PTimeout,
                             cancellationToken).ConfigureAwait(false);
-                        if (negotiation.Upgraded)
+                        if (negotiation.Upgraded && !negotiation.RetainsRelay)
                         {
                             await relayTransport.DisposeAsync().ConfigureAwait(false);
                         }
@@ -392,6 +395,26 @@ public sealed class ControllerService : IAsyncDisposable
             {
                 await CleanupAsync().ConfigureAwait(false);
                 return ControllerConnectResult.Fail(HandshakeErrors.ConnectionClosed);
+            }
+
+            if (transport is FailoverTransport failoverTransport)
+            {
+                failoverTransport.SwitchedToFallback += () =>
+                {
+                    var current = Info;
+                    if (current is not null && current.TransportKind != TransportKind.Relay)
+                    {
+                        Info = current with { TransportKind = TransportKind.Relay };
+                        try
+                        {
+                            TransportChanged?.Invoke(TransportKind.Relay);
+                        }
+                        catch
+                        {
+                            // Subscriber failures must not break the session.
+                        }
+                    }
+                };
             }
 
             _pump = Task.Run(() => PumpAsync(session, _cts.Token), CancellationToken.None);

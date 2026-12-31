@@ -80,8 +80,8 @@ public class P2PIntegrationTests
         Assert.Equal("Direct P2P", session.TransportLabel);
         Assert.Contains("Direct P2P", session.Subtitle);
 
-        // The relay session was released once the direct UDP path was established.
-        await TestPorts.WaitUntilAsync(() => fixture.Hub.ActiveSessions == 0, what: "relay session closed after P2P upgrade");
+        // The relay session stays open so a failed direct path can fall back mid-session.
+        await TestPorts.WaitUntilAsync(() => fixture.Hub.ActiveSessions == 1, what: "relay session retained for P2P failover");
 
         // Session traffic flows over the direct UDP transport.
         await TestPorts.WaitUntilAsync(() => !frames.IsEmpty, what: "video frame received over UDP P2P");
@@ -95,6 +95,7 @@ public class P2PIntegrationTests
         await controller.DisconnectAsync();
         await TestPorts.WaitUntilAsync(() => host.Status.Sessions.Count == 0, what: "P2P session removed");
         Assert.Equal(RelayConnectionState.Online, host.Status.RelayState);
+        await TestPorts.WaitUntilAsync(() => fixture.Hub.ActiveSessions == 0, what: "retained relay session closed at teardown");
     }
 
     [Fact]

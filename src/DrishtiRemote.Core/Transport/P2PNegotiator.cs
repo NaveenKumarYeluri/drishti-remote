@@ -20,7 +20,7 @@ namespace DrishtiRemote.Core.Transport;
 internal static class P2PNegotiator
 {
     private const string Prefix = "drishti-p2p:";
-    private const int ProtocolVersion = 2;
+    private const int ProtocolVersion = 3;
     private const int LegacyProtocolVersion = 1;
     private const int ProbeIntervalMs = 70;
     private const int AbortConfirmMs = 600;
@@ -128,6 +128,22 @@ internal static class P2PNegotiator
         Volatile.Write(ref negotiationEnded, 1);
         if (result.Upgraded)
         {
+            if (result.SupportsFailover)
+            {
+                // Keep the single relay reader alive and hand it to the failover transport so the
+                // relayed session can take over without re-running SRP if the UDP path drops.
+                var fallback = new PumpedReplayTransport(
+                    relay,
+                    fallbackFrames.Reader,
+                    relayReaderCts,
+                    relayReaderToken,
+                    relayReader);
+                return new P2PNegotiationResult(
+                    true,
+                    new FailoverTransport(result.Transport, fallback),
+                    RetainsRelay: true);
+            }
+
             relayReaderCts.Cancel();
             try
             {
@@ -140,7 +156,7 @@ internal static class P2PNegotiator
 
             relayReaderCts.Dispose();
             relayReaderToken.Dispose();
-            return result;
+            return new P2PNegotiationResult(true, result.Transport);
         }
 
         return new P2PNegotiationResult(
@@ -216,6 +232,7 @@ internal static class P2PNegotiator
             {
                 Type = "offer",
                 Version = ProtocolVersion,
+                Failover = true,
                 Nonce = Convert.ToHexString(ownNonce),
                 Candidates = ownCandidates,
             };
@@ -263,7 +280,8 @@ internal static class P2PNegotiator
                 return new P2PNegotiationResult(false, relay);
             }
 
-            var useV2 = (peerOffer.Version ?? LegacyProtocolVersion) >= ProtocolVersion;
+            var useV2 = (peerOffer.Version ?? LegacyProtocolVersion) >= 2;
+            var useFailover = peerOffer.Failover == true;
             List<CandidateSocket> activeSockets;
             if (useV2)
             {
@@ -585,7 +603,7 @@ internal static class P2PNegotiator
                     // the socket handed to UdpTransport.
                     sockets.Clear();
                     var transport = new UdpTransport(transportSocket, selectedEndpoint, sessionToken);
-                    return new P2PNegotiationResult(true, transport);
+                    return new P2PNegotiationResult(true, transport, SupportsFailover: useFailover);
                 }
             }
 
@@ -1105,6 +1123,7 @@ internal static class P2PNegotiator
     {
         public string? Type { get; set; }
         public int? Version { get; set; }
+        public bool? Failover { get; set; }
         public string? Nonce { get; set; }
         public List<string>? Candidates { get; set; }
         public int? Socket { get; set; }
@@ -1112,7 +1131,7 @@ internal static class P2PNegotiator
     }
 }
 
-internal sealed record P2PNegotiationResult(bool Upgraded, ITransport Transport);
+internal sealed record P2PNegotiationResult(bool Upgraded, ITransport Transport, bool RetainsRelay = false, bool SupportsFailover = false);
 
 /// <summary>
 /// Fallback relay transport that keeps a single background reader on the underlying relay until

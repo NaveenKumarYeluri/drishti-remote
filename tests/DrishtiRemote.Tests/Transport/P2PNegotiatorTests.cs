@@ -178,7 +178,7 @@ public class P2PNegotiatorTests
         Assert.Equal(TransportKind.DirectUdp, results[0].Transport.Kind);
         Assert.Equal(TransportKind.DirectUdp, results[1].Transport.Kind);
         Assert.True(reflector.ClientPorts.Count >= 2, $"Expected multiple UDP candidate ports, saw {reflector.ClientPorts.Count}.");
-        var hostUdp = Assert.IsType<UdpTransport>(results[0].Transport);
+        var hostUdp = Assert.IsType<UdpTransport>(Assert.IsType<FailoverTransport>(results[0].Transport).PrimaryTransport);
         Assert.Equal(AddressFamily.InterNetwork, hostUdp.RemoteEndPoint.AddressFamily);
 
         await results[1].Transport.SendTextAsync("multi-port-p2p");
@@ -224,7 +224,7 @@ public class P2PNegotiatorTests
         Assert.Equal(TransportKind.DirectUdp, results[0].Transport.Kind);
         Assert.Equal(TransportKind.DirectUdp, results[1].Transport.Kind);
         Assert.True(reflector.ClientPorts.Count >= 2, $"Expected multiple IPv6 candidate ports, saw {reflector.ClientPorts.Count}.");
-        var hostUdp = Assert.IsType<UdpTransport>(results[0].Transport);
+        var hostUdp = Assert.IsType<UdpTransport>(Assert.IsType<FailoverTransport>(results[0].Transport).PrimaryTransport);
         Assert.Equal(AddressFamily.InterNetworkV6, hostUdp.RemoteEndPoint.AddressFamily);
 
         await results[1].Transport.SendTextAsync("ipv6-p2p");

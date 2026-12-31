@@ -946,7 +946,7 @@ public sealed class HostService : IAsyncDisposable
                     udpPort,
                     options.P2PTimeout,
                     serviceToken).ConfigureAwait(false);
-                if (negotiation.Upgraded)
+                if (negotiation.Upgraded && !negotiation.RetainsRelay)
                 {
                     await relayTransport.DisposeAsync().ConfigureAwait(false);
                 }
@@ -1042,11 +1042,27 @@ public sealed class HostService : IAsyncDisposable
                 result.ControllerName,
                 RequestFileOfferAsync);
             runner.ChatMessageReceived += text => AddChatMessage(id, new HostChatMessage(true, text, DateTimeOffset.UtcNow));
+            Action? onFailover = null;
+            if (transport is FailoverTransport failoverTransport)
+            {
+                onFailover = () =>
+                {
+                    info = info with { TransportKind = TransportKind.Relay };
+                    _sessions[id] = info;
+                    NotifyStateChanged();
+                };
+                failoverTransport.SwitchedToFallback += onFailover;
+            }
+
             _runners[id] = runner;
             _sessions[id] = info;
             _liveSessions[id] = session;
             NotifyStateChanged();
             outcome = await runner.RunAsync(serviceToken).ConfigureAwait(false);
+            if (onFailover is not null && transport is FailoverTransport failover)
+            {
+                failover.SwitchedToFallback -= onFailover;
+            }
         }
         catch
         {

@@ -150,6 +150,9 @@ public sealed class UdpTransport : ITransport
     private int _closing;
     private int _closed;
     private int _inboundCompleted;
+    private int _peerClosedGracefully;
+
+    public bool PeerClosedGracefully => Volatile.Read(ref _peerClosedGracefully) != 0;
 
     public UdpTransport(Socket socket, IPEndPoint remoteEndPoint, ulong sessionToken, UdpTransportOptions? options = null)
         : this(new SocketDatagramSocket(socket), remoteEndPoint, sessionToken, options)
@@ -570,6 +573,7 @@ public sealed class UdpTransport : ITransport
                     return false;
                 }
 
+                Volatile.Write(ref _peerClosedGracefully, 1);
                 Interlocked.Exchange(ref _closed, 1);
                 CompleteInbound();
                 return true;
