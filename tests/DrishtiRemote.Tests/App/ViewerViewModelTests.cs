@@ -1835,6 +1835,43 @@ public class ViewerViewModelTests
     }
 
     [Fact]
+    public async Task TransportChanged_FailoverToRelayUpdatesLabelAndHistoryMode()
+    {
+        TestUiDispatcher.WaitReady();
+        var history = new List<SessionHistoryEntry>();
+        var controller = new ControllerService();
+        var info = new ControllerSessionInfo
+        {
+            HostName = "Hole Punch PC",
+            Mode = ConnectionMode.Relay,
+            TransportKind = TransportKind.DirectUdp,
+            AuthMode = ControlTypes.AuthCode,
+            Displays = [new DisplayInfo { Index = 0, Name = "DISPLAY1", Width = 800, Height = 600, Primary = true }],
+        };
+        var viewer = new ViewerViewModel(
+            controller,
+            info,
+            NewSettings(),
+            entry => history.Add(entry),
+            new FakeClipboard(),
+            null,
+            new FakeAudioPlayback());
+        Assert.Equal("Direct P2P connection", viewer.TransportLabel);
+
+        var field = typeof(ControllerService).GetField("TransportChanged", BindingFlags.Instance | BindingFlags.NonPublic);
+        var handler = Assert.IsType<Action<TransportKind>>(field?.GetValue(controller));
+        handler(TransportKind.Relay);
+
+        await WaitUntilAsync(() => viewer.TransportLabel == "Relay connection", what: "viewer transport label updated");
+        Assert.DoesNotContain("Direct P2P", viewer.HeaderSubtitle);
+        Assert.Contains("Relay connection", viewer.HeaderSubtitle);
+
+        await viewer.DisposeAsync();
+        var entry = Assert.Single(history);
+        Assert.Equal("relay", entry.Mode);
+    }
+
+    [Fact]
     public async Task Audio_SupportedHost_StartsPlaybackAndMuteToggles()
     {
         TestUiDispatcher.WaitReady();

@@ -64,7 +64,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     ];
 
     private readonly ControllerService _controller;
-    private readonly ControllerSessionInfo _info;
+    private ControllerSessionInfo _info;
     private readonly AppSettings _settings;
     private readonly Action<SessionHistoryEntry> _recordHistory;
     private readonly IClipboardAccess _clipboard;
@@ -146,6 +146,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private long _incomingHostFileTotalBytes;
     private bool _incomingHostFileWasResumed;
     private bool _isChatOpen;
+    private string _transportLabel = string.Empty;
     private string _chatInput = string.Empty;
     private string _chatStatusText = string.Empty;
     private int _chatUnreadCount;
@@ -182,7 +183,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         _reconnectAction = reconnectAction;
 
         HostName = info.HostName;
-        TransportLabel = info.TransportKind == TransportKind.DirectUdp
+        _transportLabel = info.TransportKind == TransportKind.DirectUdp
             ? "Direct P2P connection"
             : info.Mode == ConnectionMode.Direct ? "Direct connection" : "Relay connection";
         AuthLabel = info.AuthMode == ControlTypes.AuthPassword ? "Unattended password" : "One-time code";
@@ -217,6 +218,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         controller.HostFileCompleted += OnHostFileCompleted;
         controller.ChatMessageReceived += OnChatMessage;
         controller.AudioReceived += OnAudio;
+        controller.TransportChanged += OnTransportChanged;
         controller.Closed += OnClosed;
 
         SendChatCommand = new AsyncRelayCommand(SendChatAsync, () => CanSendChat);
@@ -238,7 +240,19 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     }
 
     public string HostName { get; }
-    public string TransportLabel { get; }
+
+    public string TransportLabel
+    {
+        get => _transportLabel;
+        private set
+        {
+            if (SetProperty(ref _transportLabel, value))
+            {
+                OnPropertyChanged(nameof(HeaderSubtitle));
+            }
+        }
+    }
+
     public string AuthLabel { get; }
     public bool IsViewOnly => _info.ViewOnly;
     public string WindowTitle => IsViewOnly ? $"Drishti Remote — {HostName} (view only)" : $"Drishti Remote — {HostName}";
@@ -1526,6 +1540,17 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    private void OnTransportChanged(TransportKind kind)
+    {
+        if (kind != TransportKind.Relay)
+        {
+            return;
+        }
+
+        _info = _info with { TransportKind = TransportKind.Relay };
+        Dispatcher.UIThread.Post(() => TransportLabel = "Relay connection");
+    }
+
     private void OnAudio(byte[] pcm)
     {
         if (Volatile.Read(ref _disposed) != 0 ||
@@ -2378,6 +2403,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         _controller.HostFileCompleted -= OnHostFileCompleted;
         _controller.ChatMessageReceived -= OnChatMessage;
         _controller.AudioReceived -= OnAudio;
+        _controller.TransportChanged -= OnTransportChanged;
         _controller.Closed -= OnClosed;
 
         var pendingOffer = _incomingFileOffer;
