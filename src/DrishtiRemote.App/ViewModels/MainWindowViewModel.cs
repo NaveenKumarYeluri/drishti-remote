@@ -33,6 +33,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private ControllerConnectRequest? _lastOutgoingRequest;
     private bool _reconnecting;
     private bool _disposed;
+    private Guid? _chatNoticeSessionId;
+    private string _chatNoticeText = string.Empty;
 
     public MainWindowViewModel(
         SettingsStore store,
@@ -560,6 +562,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
         var session = _host.Status.Sessions.FirstOrDefault(s => s.Id == sessionId);
         var name = session?.ControllerName ?? "a remote session";
+        var notice = $"New chat message from {name}.";
         Dispatcher.UIThread.Post(() =>
         {
             if (_disposed)
@@ -567,12 +570,22 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            Home.ShowNotice($"New chat message from {name}.");
+            // Ignore a queued chat notice if the session ended before the UI callback ran.
+            if (!_host.Status.Sessions.Any(s => s.Id == sessionId))
+            {
+                return;
+            }
+
+            _chatNoticeSessionId = sessionId;
+            _chatNoticeText = notice;
+            Home.ShowNotice(notice);
         });
     }
 
     private void OpenHostChat(ActiveHostSession session)
     {
+        _chatNoticeSessionId = null;
+        _chatNoticeText = string.Empty;
         Home.ClearNotice();
         var handler = HostChatRequested;
         if (handler is null)
@@ -610,6 +623,18 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         Home.Refresh(status, _settings.AllowIncoming, unattended);
 
         var sessions = status.Sessions;
+        if (_chatNoticeSessionId is Guid chatNoticeSession &&
+            !sessions.Any(s => s.Id == chatNoticeSession))
+        {
+            if (Home.Notice == _chatNoticeText)
+            {
+                Home.ClearNotice();
+            }
+
+            _chatNoticeSessionId = null;
+            _chatNoticeText = string.Empty;
+        }
+
         HasActiveSession = sessions.Count > 0;
         if (sessions.Count == 1)
         {

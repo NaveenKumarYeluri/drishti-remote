@@ -681,6 +681,37 @@ public class MainWindowViewModelTests
     }
 
     [Fact]
+    public async Task ChatNotice_ClearsWhenSessionDisconnects()
+    {
+        TestUiDispatcher.WaitReady();
+        using var env = new MainWindowTestEnvironment();
+        var mvm = env.Window;
+        await mvm.StartAsync();
+        mvm.ConsentRequested += prompt => prompt.Allow();
+
+        var controller = await ViewModelTestHarness.ConnectDirectAsync(env.Host, env.Port, "Alice");
+        await ViewModelTestHarness.WaitUntilAsync(
+            () => mvm.HasActiveSession,
+            what: "active session visible");
+        var sent = await controller.SendChatAsync("hello");
+        Assert.True(sent.Success, sent.ErrorMessage);
+        await ViewModelTestHarness.WaitUntilAsync(
+            () => mvm.Home.Notice == "New chat message from Alice.",
+            what: "incoming chat notice shown");
+
+        await controller.DisconnectAsync();
+        await controller.DisposeAsync();
+        await ViewModelTestHarness.WaitUntilAsync(
+            () => !mvm.HasActiveSession && env.Host.Status.Sessions.Count == 0,
+            what: "session disconnected");
+        await ViewModelTestHarness.WaitUntilAsync(
+            () => !mvm.Home.HasNotice && mvm.Home.Notice == string.Empty,
+            what: "chat notice cleared after disconnect");
+        Assert.False(mvm.HasUnreadChat);
+        Assert.Equal(string.Empty, mvm.UnreadChatText);
+    }
+
+    [Fact]
     public async Task MultipleSessions_SummariesUnreadBannerAndEndAll()
     {
         TestUiDispatcher.WaitReady();
