@@ -575,8 +575,7 @@ public sealed class HostService : IAsyncDisposable
     {
         try
         {
-            var listener = new TcpListener(options.ListenAddress, options.DirectPort);
-            listener.Start();
+            var listener = CreateDirectListener(options.ListenAddress, options.DirectPort);
             var acceptLoop = Task.Run(() => AcceptLoopAsync(listener, ct), CancellationToken.None);
             lock (_gate)
             {
@@ -594,6 +593,30 @@ public sealed class HostService : IAsyncDisposable
                 _directError = $"Direct port {options.DirectPort} is unavailable ({ex.SocketErrorCode}). Relay connections may still work.";
             }
         }
+    }
+
+    private static TcpListener CreateDirectListener(IPAddress address, int port)
+    {
+        if (address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any))
+        {
+            // Prefer a dual-stack IPv6 wildcard socket so IPv4 and IPv6 direct connections
+            // share one listener (the Home page advertises both address families).
+            try
+            {
+                var dual = new TcpListener(IPAddress.IPv6Any, port);
+                dual.Server.DualMode = true;
+                dual.Start();
+                return dual;
+            }
+            catch (Exception ex) when (ex is SocketException or NotSupportedException)
+            {
+                // Fall back to IPv4-only when IPv6 is unavailable.
+            }
+        }
+
+        var listener = new TcpListener(address, port);
+        listener.Start();
+        return listener;
     }
 
     private async Task AcceptLoopAsync(TcpListener listener, CancellationToken ct)

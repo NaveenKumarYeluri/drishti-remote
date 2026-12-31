@@ -45,7 +45,7 @@ Drishti Remote is a .NET 11 remote-desktop application split into a reusable pro
 1. `Program.Main` initializes `AppLog` (`%APPDATA%\DrishtiRemote\logs`) and logs startup/exit. `App.OnFrameworkInitializationCompleted` loads `SettingsStore` (`%APPDATA%\DrishtiRemote\settings.json`), creates the Windows capture/input/clipboard services and audio-capture factory (`WindowsPlatform.CreateAudioCapture`), `HostService`, `MainWindowViewModel`, and `MainWindow`.
 2. When the window opens, `MainWindowViewModel.StartAsync` saves settings, applies the theme, builds `HostOptions.FromSettings`, and calls `HostService.StartAsync`.
 3. `HostService` runs:
-   - a **direct TCP listener** on `DirectPort` (default `47821`, all interfaces),
+   - a **direct TCP listener** on `DirectPort` (default `47821`; binds a dual-stack IPv6 wildcard socket when available so IPv4 and IPv6 direct connections share the port, falling back to IPv4-only),
    - a **LAN discovery announcer/listener** on UDP `47825` (if enabled),
    - a **relay loop** (`RelayClient` → `ws://…/ws/host`, advertising `supportsP2P` when `EnableP2P` is on, optionally tunneling through the configured HTTP proxy) with exponential backoff while enabled.
 4. A 5-minute timer rotates the attended one-time code and raises `StateChanged`. The code also rotates after each successful attended session.

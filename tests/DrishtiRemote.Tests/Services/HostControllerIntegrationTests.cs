@@ -59,6 +59,45 @@ public class HostControllerIntegrationTests
     }
 
     [Fact]
+    public async Task DirectSession_DualStackListenerAcceptsIpv6Loopback()
+    {
+        if (!Socket.OSSupportsIPv6)
+        {
+            return;
+        }
+
+        try
+        {
+            using var probe = new TcpListener(IPAddress.IPv6Loopback, 0);
+            probe.Start();
+        }
+        catch (SocketException)
+        {
+            return;
+        }
+
+        var port = TestPorts.GetFreeTcpPort();
+        var options = BaseOptions(port) with { ListenAddress = IPAddress.Any };
+        var (host, _, _, _, _, _, _) = await StartHostAsync(options);
+        await using var _host = host;
+
+        var controller = new ControllerService();
+        await using var _controller = controller;
+        var result = await controller.ConnectAsync(new ControllerConnectRequest
+        {
+            Mode = ConnectionMode.Direct,
+            Target = $"[::1]:{port}",
+            Secret = host.CurrentCode,
+            AuthMode = ControlTypes.AuthCode,
+            ControllerName = "IPv6 Controller",
+        });
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Equal(TransportKind.DirectTcp, result.Info!.TransportKind);
+        await controller.DisconnectAsync();
+    }
+
+    [Fact]
     public async Task AttendedDirectSession_FullVideoInputClipboardFlow()
     {
         var port = TestPorts.GetFreeTcpPort();
