@@ -233,6 +233,21 @@ public sealed class UdpTransport : ITransport
         }
     }
 
+    /// <summary>
+    /// Closes the UDP path immediately without sending the graceful `bye` control packet. Used
+    /// when failing over to the relay so the peer does not mistake the path change for a close.
+    /// </summary>
+    public void Abort()
+    {
+        if (Interlocked.Exchange(ref _closing, 1) != 0)
+        {
+            return;
+        }
+
+        Interlocked.Exchange(ref _closed, 1);
+        CompleteInbound();
+    }
+
     public async Task CloseAsync()
     {
         if (Interlocked.Exchange(ref _closing, 1) != 0)

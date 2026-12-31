@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Threading.Channels;
 using DrishtiRemote.Core.Transport;
 
@@ -199,6 +201,45 @@ public class FailoverTransportTests
         var after = await pair.B.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(3));
         Assert.Equal("after", Assert.IsType<TransportFrame.Text>(after).Value);
         Assert.True(pair.A.IsUsingFallback);
+    }
+
+    [Fact]
+    public async Task GracefulUdpClose_SwitchesBothSidesToFallbackInsteadOfEndingSession()
+    {
+        var socketA = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        var socketB = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        socketA.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        socketB.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        var endA = (IPEndPoint)socketA.LocalEndPoint!;
+        var endB = (IPEndPoint)socketB.LocalEndPoint!;
+        var options = new UdpTransportOptions
+        {
+            InitialRetransmitMs = 40,
+            MaxRetransmitMs = 200,
+            KeepAliveIntervalMs = 200,
+            IdleTimeoutMs = 5000,
+        };
+        var udpA = new UdpTransport(socketA, endB, 0x1122334455667788UL, options);
+        var udpB = new UdpTransport(socketB, endA, 0x1122334455667788UL, options);
+        var fallbackA = new TestMemoryTransport(TransportKind.Relay);
+        var fallbackB = new TestMemoryTransport(TransportKind.Relay);
+        fallbackA.Link(fallbackB);
+        await using var a = new FailoverTransport(udpA, fallbackA, TimeSpan.FromSeconds(2));
+        await using var b = new FailoverTransport(udpB, fallbackB, TimeSpan.FromSeconds(2));
+
+        await a.SendTextAsync("before");
+        var before = await b.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal("before", Assert.IsType<TransportFrame.Text>(before).Value);
+
+        // Simulates the peer's UDP path closing with a graceful bye during failover.
+        await udpA.CloseAsync();
+
+        await a.SendTextAsync("after");
+        var after = await b.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(4));
+        Assert.Equal("after", Assert.IsType<TransportFrame.Text>(after).Value);
+        Assert.True(a.IsUsingFallback);
+        Assert.True(b.IsUsingFallback);
+        Assert.Equal(TransportKind.Relay, b.Kind);
     }
 
     [Fact]

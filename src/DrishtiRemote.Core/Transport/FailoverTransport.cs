@@ -474,12 +474,14 @@ internal sealed class FailoverTransport : ITransport
             {
                 if (!_closed && !_closing && _usingFallbackFlag == 0)
                 {
-                    if (_fallbackEnded || source is UdpTransport { PeerClosedGracefully: true })
+                    if (_fallbackEnded)
                     {
                         failNow = true;
                     }
                     else
                     {
+                        // A graceful UDP `bye` can mean the peer switched to relay, so keep the
+                        // session alive via the fallback instead of treating it as a full close.
                         switchNow = true;
                     }
                 }
@@ -720,7 +722,14 @@ internal sealed class FailoverTransport : ITransport
         {
             try
             {
-                await _primary.CloseAsync().ConfigureAwait(false);
+                if (_primary is UdpTransport udp)
+                {
+                    udp.Abort();
+                }
+                else
+                {
+                    await _primary.CloseAsync().ConfigureAwait(false);
+                }
             }
             catch
             {
