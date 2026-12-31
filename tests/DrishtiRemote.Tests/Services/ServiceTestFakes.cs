@@ -299,13 +299,27 @@ public sealed class FakeAudioPlayback : IAudioPlayback
 
 public static class TestPorts
 {
+    private static readonly object PortGate = new();
+    private static readonly HashSet<int> AllocatedPorts = [];
+
     public static int GetFreeTcpPort()
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
+        for (var attempt = 0; attempt < 200; attempt++)
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+            lock (PortGate)
+            {
+                if (AllocatedPorts.Add(port))
+                {
+                    return port;
+                }
+            }
+        }
+
+        throw new InvalidOperationException("Could not allocate a unique free TCP port for the test.");
     }
 
     public static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 6000, string? what = null)

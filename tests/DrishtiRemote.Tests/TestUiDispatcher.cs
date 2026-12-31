@@ -34,6 +34,45 @@ internal static class TestUiDispatcher
     }
 
     /// <summary>Waits until the background dispatcher thread owns <see cref="Dispatcher.UIThread"/>.</summary>
+    /// <summary>Runs a UI-thread action on the background dispatcher pump and waits for it to finish.</summary>
+    public static void Invoke(Action action)
+    {
+        WaitReady();
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        using var completed = new ManualResetEventSlim(false);
+        Exception? failure = null;
+        Dispatcher.UIThread.Post(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+            finally
+            {
+                completed.Set();
+            }
+        });
+
+        if (!completed.Wait(TimeSpan.FromSeconds(10)))
+        {
+            throw new TimeoutException("The test UI dispatcher did not run the action in time.");
+        }
+
+        if (failure is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+    }
+
     public static void WaitReady()
     {
         if (!Ready.Wait(TimeSpan.FromSeconds(10)))

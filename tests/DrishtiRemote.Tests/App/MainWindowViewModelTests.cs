@@ -380,7 +380,7 @@ public class MainWindowViewModelTests
         await mvm.StartAsync();
         Assert.True(env.Host.Status.AcceptingConnections);
 
-        mvm.Home.AllowIncoming = false;
+        TestUiDispatcher.Invoke(() => mvm.Home.AllowIncoming = false);
 
         await ViewModelTestHarness.WaitUntilAsync(
             () => !env.Store.Load().AllowIncoming &&
@@ -396,7 +396,7 @@ public class MainWindowViewModelTests
         Assert.False(mvm.Home.DirectOnline);
         Assert.Equal("Direct TCP listener is disabled in Settings.", mvm.Home.DirectDetail);
 
-        mvm.Home.AllowIncoming = true;
+        TestUiDispatcher.Invoke(() => mvm.Home.AllowIncoming = true);
         await ViewModelTestHarness.WaitUntilAsync(
             () => env.Store.Load().AllowIncoming &&
                   env.Host.IsRunning &&
