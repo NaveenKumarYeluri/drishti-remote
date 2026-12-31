@@ -31,6 +31,7 @@ public sealed class HomeViewModel : ObservableObject
     private bool _relayConnecting;
     private bool _relayOnline;
     private bool _relayError;
+    private bool _canCheckRelay;
     private string _relayStateText = "Relay off";
     private string _relayDetail = string.Empty;
     private bool _directOnline;
@@ -77,6 +78,7 @@ public sealed class HomeViewModel : ObservableObject
         CopyDeviceIdCommand = new RelayCommand(CopyDeviceId);
         CopyCodeCommand = new RelayCommand(CopyCode);
         RefreshCodeCommand = new RelayCommand(RefreshCode);
+        CheckRelayCommand = new RelayCommand(() => _host.CheckRelay(), () => CanCheckRelay);
         CopyLocalDirectAddressCommand = new RelayCommand(p =>
         {
             if (p is string address && !string.IsNullOrWhiteSpace(address) && CopyToClipboard(address))
@@ -109,6 +111,7 @@ public sealed class HomeViewModel : ObservableObject
     public RelayCommand CopyDeviceIdCommand { get; }
     public RelayCommand CopyCodeCommand { get; }
     public RelayCommand RefreshCodeCommand { get; }
+    public RelayCommand CheckRelayCommand { get; }
     public RelayCommand CopyLocalDirectAddressCommand { get; }
     public RelayCommand EndAllSessionsCommand { get; }
     public RelayCommand GoToConnectCommand { get; }
@@ -196,6 +199,19 @@ public sealed class HomeViewModel : ObservableObject
     {
         get => _relayDetail;
         private set => SetProperty(ref _relayDetail, value);
+    }
+
+    /// <summary>Shows the manual "Check relay" button when a relay connection can be attempted.</summary>
+    public bool CanCheckRelay
+    {
+        get => _canCheckRelay;
+        private set
+        {
+            if (SetProperty(ref _canCheckRelay, value))
+            {
+                CheckRelayCommand.RaiseCanExecuteChanged();
+            }
+        }
     }
 
     public bool DirectOnline
@@ -396,6 +412,7 @@ public sealed class HomeViewModel : ObservableObject
                 ? "Relay disabled in Settings. Only direct and LAN connections are accepted."
                 : "Relay is not active.",
         };
+        CanCheckRelay = status.CanCheckRelay;
 
         // Direct listener chip
         _directPort = status.DirectPort;

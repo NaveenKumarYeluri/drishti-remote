@@ -16,6 +16,7 @@ public sealed class RelayServerFixture : IAsyncLifetime
 {
     public const string ControlToken = "test-control-token";
     private readonly bool _enableUdp;
+    private readonly int _port;
     private WebApplication? _app;
     private RelayUdpReflector? _reflector;
 
@@ -25,8 +26,14 @@ public sealed class RelayServerFixture : IAsyncLifetime
     }
 
     internal RelayServerFixture(bool enableUdp)
+        : this(enableUdp, port: 0)
+    {
+    }
+
+    internal RelayServerFixture(bool enableUdp, int port)
     {
         _enableUdp = enableUdp;
+        _port = port;
     }
 
     public string HttpUrl { get; private set; } = string.Empty;
@@ -41,7 +48,7 @@ public sealed class RelayServerFixture : IAsyncLifetime
     {
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.WebHost.UseUrls($"http://127.0.0.1:{_port}");
         builder.Services.AddSingleton<RelayHub>();
 
         if (_enableUdp)
@@ -64,13 +71,17 @@ public sealed class RelayServerFixture : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
-        if (_app is not null)
+        var app = _app;
+        _app = null;
+        if (app is not null)
         {
-            await _app.StopAsync();
-            await _app.DisposeAsync();
+            await app.StopAsync();
+            await app.DisposeAsync();
         }
 
-        _reflector?.Dispose();
+        var reflector = _reflector;
+        _reflector = null;
+        reflector?.Dispose();
     }
 }
 

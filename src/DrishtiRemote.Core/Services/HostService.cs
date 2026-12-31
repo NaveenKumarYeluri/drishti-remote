@@ -50,6 +50,8 @@ public sealed class HostService : IAsyncDisposable
     private string? _directError;
     private RelayConnectionState _relayState = RelayConnectionState.Disabled;
     private string? _relayMessage;
+    private bool _relayAttemptRunning;
+    private long _relayAttemptGeneration;
     private string _code = OneTimeCode.Generate();
     private DateTimeOffset _codeExpiresAtUtc;
     private DiscoveredDevice[] _lanDevices = [];
@@ -136,6 +138,13 @@ public sealed class HostService : IAsyncDisposable
                     DirectError = _directError,
                     RelayState = _relayState,
                     RelayMessage = _relayMessage,
+                    CanCheckRelay =
+                        _running &&
+                        _options.AllowIncoming &&
+                        _options.EnableRelay &&
+                        !_relayAttemptRunning &&
+                        EndpointParser.TryNormalizeRelayUrl(_options.RelayUrl, out var configuredRelayUrl) &&
+                        configuredRelayUrl is not null,
                     LanDiscoveryActive = _lanActive,
                     SecurityCode = _code,
                     SecurityCodeExpiresAtUtc = _codeExpiresAtUtc,
@@ -167,6 +176,8 @@ public sealed class HostService : IAsyncDisposable
                 _directError = null;
                 _relayState = RelayConnectionState.Disabled;
                 _relayMessage = null;
+                _relayAttemptRunning = false;
+                _relayAttemptGeneration++;
                 _lanActive = false;
                 _lanDevices = [];
             }
@@ -187,10 +198,12 @@ public sealed class HostService : IAsyncDisposable
                     EndpointParser.TryNormalizeRelayUrl(options.RelayUrl, out var relayUrl) &&
                     relayUrl is not null)
                 {
-                    var loop = Task.Run(() => RelayLoopAsync(relayUrl, options, cts.Token), CancellationToken.None);
                     lock (_gate)
                     {
-                        _relayLoop = loop;
+                        if (_running && ReferenceEquals(_cts, cts))
+                        {
+                            StartRelayAttemptLocked(relayUrl, options, cts);
+                        }
                     }
                 }
             }
@@ -276,6 +289,8 @@ public sealed class HostService : IAsyncDisposable
             _directError = null;
             _relayState = RelayConnectionState.Disabled;
             _relayMessage = null;
+            _relayAttemptRunning = false;
+            _relayAttemptGeneration++;
             _lanActive = false;
             _lanDevices = [];
         }
@@ -357,6 +372,36 @@ public sealed class HostService : IAsyncDisposable
         }
 
         NotifyStateChanged();
+    }
+
+    /// <summary>
+    /// Starts one manual relay connection attempt (the Home page "Check relay" action). Returns
+    /// false when hosting is not running, relay is disabled/unconfigured, or an attempt is active.
+    /// </summary>
+    public bool CheckRelay()
+    {
+        var started = false;
+        lock (_gate)
+        {
+            if (_running &&
+                _cts is not null &&
+                _options.AllowIncoming &&
+                _options.EnableRelay &&
+                !_relayAttemptRunning &&
+                EndpointParser.TryNormalizeRelayUrl(_options.RelayUrl, out var relayUrl) &&
+                relayUrl is not null)
+            {
+                StartRelayAttemptLocked(relayUrl, _options, _cts);
+                started = true;
+            }
+        }
+
+        if (started)
+        {
+            NotifyStateChanged();
+        }
+
+        return started;
     }
 
     /// <summary>Generates a fresh one-time code immediately (e.g. the Refresh button in the UI).</summary>
@@ -760,77 +805,88 @@ public sealed class HostService : IAsyncDisposable
         return true;
     }
 
-    private async Task RelayLoopAsync(Uri relayUrl, HostOptions options, CancellationToken ct)
+    private void StartRelayAttemptLocked(Uri relayUrl, HostOptions options, CancellationTokenSource cts)
     {
-        var attempt = 0;
-        while (!ct.IsCancellationRequested)
-        {
-            SetRelayState(RelayConnectionState.Connecting, attempt == 0 ? "Connecting to relay…" : "Reconnecting to relay…");
+        var generation = ++_relayAttemptGeneration;
+        _relayAttemptRunning = true;
+        _relayState = RelayConnectionState.Connecting;
+        _relayMessage = "Connecting to relay…";
+        _relayLoop = Task.Run(() => RelayAttemptAsync(generation, relayUrl, options, cts.Token), CancellationToken.None);
+    }
 
-            var client = new RelayClient(relayUrl, RelayClientRole.Host, options.DeviceId, options.DisplayName, options.Platform, options.Version, supportsP2P: options.EnableP2P, proxyUrl: options.ProxyUrl);
+    private async Task RelayAttemptAsync(long generation, Uri relayUrl, HostOptions options, CancellationToken ct)
+    {
+        RelayClient? client = null;
+        try
+        {
+            client = new RelayClient(relayUrl, RelayClientRole.Host, options.DeviceId, options.DisplayName, options.Platform, options.Version, supportsP2P: options.EnableP2P, proxyUrl: options.ProxyUrl);
+            var activeClient = client;
             var closed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-            client.ConnectionClosed += reason => closed.TrySetResult(reason);
-            client.SessionOpened += transport => _ = Task.Run(() => HandleIncomingAsync(transport, ct), CancellationToken.None);
+            activeClient.ConnectionClosed += reason => closed.TrySetResult(reason);
+            activeClient.SessionOpened += transport => _ = Task.Run(() => HandleIncomingAsync(transport, ct), CancellationToken.None);
 
             lock (_gate)
             {
-                if (_cts is null)
+                if (_cts is null || !_running)
                 {
                     return;
                 }
 
-                _relayClient = client;
+                _relayClient = activeClient;
             }
 
             try
             {
-                await client.ConnectAndRegisterAsync(ct).ConfigureAwait(false);
+                await activeClient.ConnectAndRegisterAsync(ct).ConfigureAwait(false);
             }
             catch (RelayException ex)
             {
-                lock (_gate)
-                {
-                    if (ReferenceEquals(_relayClient, client))
-                    {
-                        _relayClient = null;
-                    }
-                }
-
-                await SafeDisposeAsync(client).ConfigureAwait(false);
-
                 if (ct.IsCancellationRequested)
                 {
                     return;
                 }
 
-                if (ex.Code == SignalTypes.ErrIdTaken)
-                {
-                    SetRelayState(RelayConnectionState.Error, "This device ID is already online on the relay. Generate a new ID in Settings, or stop the other instance.");
-                    return;
-                }
-
-                if (ex.Code is SignalTypes.ErrInvalidRequest or SignalTypes.ErrInvalidMessage)
-                {
-                    SetRelayState(RelayConnectionState.Error, ex.Message);
-                    return;
-                }
-
-                attempt++;
-                SetRelayState(RelayConnectionState.Connecting, ex.Message);
-                if (!await DelayBackoffAsync(attempt, ct).ConfigureAwait(false))
-                {
-                    return;
-                }
-
-                continue;
+                SetRelayState(
+                    RelayConnectionState.Error,
+                    ex.Code == SignalTypes.ErrIdTaken
+                        ? "This device ID is already online on the relay. Generate a new ID in Settings, or stop the other instance."
+                        : ex.Message);
+                return;
             }
             catch (OperationCanceledException)
             {
-                await SafeDisposeAsync(client).ConfigureAwait(false);
                 return;
             }
             catch (Exception ex)
             {
+                if (!ct.IsCancellationRequested)
+                {
+                    SetRelayState(RelayConnectionState.Error, $"Relay error: {ex.Message}");
+                }
+
+                return;
+            }
+
+            // Registered successfully; stay connected until the relay closes the socket.
+            SetRelayState(RelayConnectionState.Online, "Connected");
+
+            var reason = await closed.Task.ConfigureAwait(false);
+            if (!ct.IsCancellationRequested)
+            {
+                SetRelayState(RelayConnectionState.Error, $"Relay connection lost ({reason}).");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                SetRelayState(RelayConnectionState.Error, $"Relay error: {ex.Message}");
+            }
+        }
+        finally
+        {
+            if (client is not null)
+            {
                 lock (_gate)
                 {
                     if (ReferenceEquals(_relayClient, client))
@@ -840,64 +896,22 @@ public sealed class HostService : IAsyncDisposable
                 }
 
                 await SafeDisposeAsync(client).ConfigureAwait(false);
-                if (ct.IsCancellationRequested)
-                {
-                    return;
-                }
-
-                attempt++;
-                SetRelayState(RelayConnectionState.Connecting, $"Relay error: {ex.Message}");
-                if (!await DelayBackoffAsync(attempt, ct).ConfigureAwait(false))
-                {
-                    return;
-                }
-
-                continue;
             }
 
-            // Registered successfully.
-            attempt = 0;
-            SetRelayState(RelayConnectionState.Online, "Connected");
-
-            var reason = await closed.Task.ConfigureAwait(false);
+            var changed = false;
             lock (_gate)
             {
-                if (ReferenceEquals(_relayClient, client))
+                if (_relayAttemptGeneration == generation && _relayAttemptRunning)
                 {
-                    _relayClient = null;
+                    _relayAttemptRunning = false;
+                    changed = true;
                 }
             }
 
-            await SafeDisposeAsync(client).ConfigureAwait(false);
-
-            if (ct.IsCancellationRequested)
+            if (changed)
             {
-                return;
+                NotifyStateChanged();
             }
-
-            SetRelayState(RelayConnectionState.Connecting, $"Relay connection lost ({reason}). Reconnecting…");
-            try
-            {
-                await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-        }
-    }
-
-    private static async Task<bool> DelayBackoffAsync(int attempt, CancellationToken ct)
-    {
-        var seconds = Math.Min(15, 2 + attempt * 2);
-        try
-        {
-            await Task.Delay(TimeSpan.FromSeconds(seconds), ct).ConfigureAwait(false);
-            return true;
-        }
-        catch (OperationCanceledException)
-        {
-            return false;
         }
     }
 

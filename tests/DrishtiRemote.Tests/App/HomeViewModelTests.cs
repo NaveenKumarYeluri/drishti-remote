@@ -156,6 +156,8 @@ public class HomeViewModelTests
         // Relay connecting with and without a message.
         vm.Refresh(status with { RelayState = RelayConnectionState.Connecting, RelayMessage = "Relay handshake in progress." }, true, false);
         Assert.True(vm.RelayConnecting);
+        Assert.False(vm.CanCheckRelay);
+        Assert.False(vm.CheckRelayCommand.CanExecute(null));
         Assert.Equal("Relay connecting", vm.RelayStateText);
         Assert.Equal("Relay handshake in progress.", vm.RelayDetail);
         Assert.True(vm.LanOnline);
@@ -163,13 +165,17 @@ public class HomeViewModelTests
         Assert.Equal($"Contacting the relay server{Ellipsis}", vm.RelayDetail);
         Assert.Equal("LAN discovery off", vm.LanStateText);
 
-        // Relay error with and without a message.
-        vm.Refresh(status with { RelayState = RelayConnectionState.Error, RelayMessage = "Relay refused registration." }, true, false);
+        // Relay error with and without a message, and the manual Check relay action.
+        vm.Refresh(status with { RelayState = RelayConnectionState.Error, RelayMessage = "Relay refused registration.", CanCheckRelay = true }, true, false);
         Assert.True(vm.RelayError);
+        Assert.True(vm.CanCheckRelay);
+        Assert.True(vm.CheckRelayCommand.CanExecute(null));
         Assert.Equal("Relay error", vm.RelayStateText);
         Assert.Equal("Relay refused registration.", vm.RelayDetail);
         vm.Refresh(status with { RelayState = RelayConnectionState.Error, RelayMessage = null }, true, false);
         Assert.Equal("The relay reported an error.", vm.RelayDetail);
+        Assert.False(vm.CanCheckRelay);
+        Assert.False(vm.CheckRelayCommand.CanExecute(null));
 
         // Relay disabled while running but not accepting connections.
         vm.Refresh(status with { RelayState = RelayConnectionState.Disabled }, allowIncoming: false, unattendedEnabled: false);

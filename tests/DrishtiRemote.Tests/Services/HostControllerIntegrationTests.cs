@@ -475,6 +475,65 @@ public class HostControllerIntegrationTests
     }
 
     [Fact]
+    public async Task HostRelay_RetriesOnlyWhenCheckedManually()
+    {
+        var relayPort = TestPorts.GetFreeTcpPort();
+        var hostId = Random.Shared.Next(100000000, 999999999).ToString();
+        var options = BaseOptions(TestPorts.GetFreeTcpPort(), hostId) with
+        {
+            EnableRelay = true,
+            EnableDirectListener = false,
+            EnableLanDiscovery = false,
+            RelayUrl = $"ws://127.0.0.1:{relayPort}",
+        };
+
+        await using var host = new HostService(new FakeScreenCapture(), new FakeInputSink(), new FakeClipboard());
+        await host.StartAsync(options);
+        await TestPorts.WaitUntilAsync(
+            () => host.Status.RelayState == RelayConnectionState.Error,
+            8000,
+            "initial relay attempt fails");
+        await TestPorts.WaitUntilAsync(
+            () => host.Status.CanCheckRelay,
+            2000,
+            "manual relay check available");
+        Assert.Contains("Could not connect", host.Status.RelayMessage);
+
+        // No automatic retries while the relay stays unreachable.
+        var stateChanges = 0;
+        host.StateChanged += () => Interlocked.Increment(ref stateChanges);
+        Interlocked.Exchange(ref stateChanges, 0);
+        await Task.Delay(2500);
+        Assert.Equal(RelayConnectionState.Error, host.Status.RelayState);
+        Assert.True(host.Status.CanCheckRelay);
+        Assert.Equal(0, Volatile.Read(ref stateChanges));
+
+        await using var fixture = new RelayServerFixture(enableUdp: false, port: relayPort);
+        await fixture.InitializeAsync();
+
+        Assert.True(host.CheckRelay());
+        Assert.False(host.CheckRelay());
+        await TestPorts.WaitUntilAsync(
+            () => host.Status.RelayState == RelayConnectionState.Online,
+            8000,
+            "manual relay check connects");
+        Assert.False(host.Status.CanCheckRelay);
+
+        // Losing the relay connection waits for another manual check instead of looping.
+        await fixture.DisposeAsync();
+        await TestPorts.WaitUntilAsync(
+            () => host.Status.RelayState == RelayConnectionState.Error,
+            8000,
+            "relay connection loss reported");
+        Assert.Contains("Relay connection lost", host.Status.RelayMessage);
+        await TestPorts.WaitUntilAsync(() => host.Status.CanCheckRelay, 2000, "manual check after disconnect");
+        Interlocked.Exchange(ref stateChanges, 0);
+        await Task.Delay(2000);
+        Assert.Equal(RelayConnectionState.Error, host.Status.RelayState);
+        Assert.Equal(0, Volatile.Read(ref stateChanges));
+    }
+
+    [Fact]
     public async Task HostWithDuplicateDeviceId_ReportsRelayError()
     {
         await using var fixture = new RelayServerFixture();

@@ -122,6 +122,9 @@ public sealed record HostStatus
     public string? DirectError { get; init; }
     public RelayConnectionState RelayState { get; init; }
     public string? RelayMessage { get; init; }
+
+    /// <summary>True when the relay is enabled/configured and a manual "Check relay" attempt can start.</summary>
+    public bool CanCheckRelay { get; init; }
     public bool LanDiscoveryActive { get; init; }
     public string SecurityCode { get; init; } = string.Empty;
     public DateTimeOffset SecurityCodeExpiresAtUtc { get; init; }

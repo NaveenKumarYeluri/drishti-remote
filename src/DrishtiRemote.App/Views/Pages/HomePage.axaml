@@ -81,10 +81,15 @@
                 <TextBlock Text="{Binding LanStateText}" />
               </Border>
             </StackPanel>
-            <StackPanel Spacing="4" Margin="0,2,0,0">
-              <TextBlock Text="{Binding RelayDetail}" Classes="caption" />
-              <TextBlock Text="{Binding DirectDetail}" Classes="caption" />
-            </StackPanel>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBlock Text="{Binding RelayDetail}" Classes="caption" TextWrapping="Wrap" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Classes="secondary" Content="Check relay"
+                      Command="{Binding CheckRelayCommand}"
+                      IsVisible="{Binding CanCheckRelay}"
+                      VerticalAlignment="Center"
+                      ToolTip.Tip="Try connecting to the relay server now" />
+            </Grid>
+            <TextBlock Text="{Binding DirectDetail}" Classes="caption" />
             <Border Classes="subtle" Padding="12,10" IsVisible="{Binding HasLocalDirectAddresses}">
               <StackPanel Spacing="8">
                 <TextBlock Text="YOUR DIRECT ADDRESSES" Classes="label" />
