@@ -21,6 +21,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private readonly AppSettings _settings;
     private readonly HostService _host;
     private readonly LocalRelayService _localRelay;
+    private readonly SemaphoreSlim _applySettingsGate = new(1, 1);
     private readonly string _version;
 
     private HostOptions? _activeHostOptions;
@@ -269,20 +270,28 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>Saves the current settings, applies the theme, and restarts hosting only if hosting options changed.</summary>
     public async Task ApplySettingsAsync()
     {
-        _store.Save(_settings);
-        ApplyTheme();
-        Connect.SyncFromSettings();
-        Settings.LoadFromSettings();
-
-        var options = BuildHostOptions();
-        if (!_host.IsRunning || !HostOptionsEqual(_activeHostOptions, options))
+        await _applySettingsGate.WaitAsync();
+        try
         {
-            await _host.StartAsync(options);
-            _activeHostOptions = options;
-            AppLog.Info("Host", "Hosting restarted with updated settings.");
-        }
+            _store.Save(_settings);
+            ApplyTheme();
+            Connect.SyncFromSettings();
+            Settings.LoadFromSettings();
 
-        RefreshHostUi();
+            var options = BuildHostOptions();
+            if (!_host.IsRunning || !HostOptionsEqual(_activeHostOptions, options))
+            {
+                await _host.StartAsync(options);
+                _activeHostOptions = options;
+                AppLog.Info("Host", "Hosting restarted with updated settings.");
+            }
+
+            RefreshHostUi();
+        }
+        finally
+        {
+            _applySettingsGate.Release();
+        }
     }
 
     public void Dispose()
