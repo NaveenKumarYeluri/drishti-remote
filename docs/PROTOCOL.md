@@ -262,7 +262,7 @@ Host → controller:
 | `pong` | `id`, `hostTimeMs` | Latency response |
 | `clipboard` | `text` | Clipboard contents |
 | `chat` | `chatText` | End-to-end encrypted in-session chat message (1–2000 chars after normalization); allowed in view-only sessions |
-| `notice` | `message`, `level?` | Transient UI notice |
+| `notice` | `message`, `level?` | Transient UI notice (also used for Windows secure-desktop paused/resumed notices) |
 | `error` | `code`, `message` | Fatal or recoverable error |
 | `file_accept` | `transferId`, `fileName`, `resumeOffset?` | Host opened its destination/staged partial and is ready for chunks; `resumeOffset` is how many bytes are already staged |
 | `file_done` | `transferId`, `fileName`, `fileSize` | File saved successfully on the host under the final unique name |

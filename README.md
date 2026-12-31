@@ -35,6 +35,8 @@
 - **In-app local relay** — in **Settings → Local relay server**, start, pause/resume, stop, or force-close a relay process on this PC. Starting listens on `0.0.0.0` using the port from your **Relay URL**; pausing refuses new host registrations and controller connection requests while existing sessions keep relaying. The controls are disabled unless the .NET 11 runtime (ASP.NET Core Runtime 11, x64) and the packaged `relay\DrishtiRemote.Server.dll` are present.
 - **In-app updates** — the sidebar **Updates** page checks GitHub Releases for a newer Windows version. Automatic checks are opt-in (off by default) with daily, weekly, monthly, or custom every-N-days frequency, and **Check now** always works. Downloads are verified against the release SHA-256 checksum and staged before **Restart and install** replaces the app; settings, saved devices, and history are kept. Optional beta channel (pre-releases) and optional automatic download (still asks before restarting); skip a version until a newer one appears.
 - **Session recording** — record incoming viewer video locally from the viewer toolbar to a `.drishtirec` file, with a `REC` indicator visible in fullscreen too. Recording stays on the controller PC (no host notification or protocol change), works in view-only sessions, and saves automatically when you stop, disconnect, or close the viewer. The sidebar **Recordings** page lists the latest N recordings (choose 5, 10, or any custom limit; older files stay in the folder), opens them in a built-in player with play/pause and a seek slider, and can delete individual recordings after confirmation.
+- **Windows service / headless unattended host** — `DrishtiRemote.exe --host` runs a windowless host for the current interactive session, or install `service.ps1` (included in the release zip and repository `scripts\`) to run a LocalSystem supervisor that launches a per-user host helper in each active signed-in Windows session. The service itself stays in session 0 and never captures there, so desktop capture/input/clipboard run in the interactive session where they work. Unattended-password connections work; attended one-time-code requests and regular file prompts are declined because there is no approval window. Settings changes hot-reload and the desktop app detects an active external host instead of starting a second one.
+- **UAC elevation / secure-desktop awareness** — **Appearance & startup → Administrator elevation** offers **Restart as administrator** (Windows UAC `runas`, waiting for the old process to exit) so remote input can reach elevated apps. Windows still isolates the UAC secure desktop; when a non-default input desktop is active, the host pauses capture/input and shows a viewer notice, then resumes after it closes. Controlling the secure-desktop prompt itself is intentionally not enabled.
 - **Open source** — licensed under **AGPL-3.0-or-later**.
 
 ## How connections work
@@ -81,6 +83,28 @@ Requirements: Windows 10 or 11 (x64).
 The one-time code is shown as `XXXX-XXXX`. The **Security code** field on the Connect page and the reconnect code prompt auto-insert the hyphen while you type, uppercase letters, remove spaces/extra hyphens, cap the code at eight characters, and accept a pasted formatted code. The unattended-password field is left unchanged.
 
 To allow connections without anyone at the host, enable **Unattended access** on the sidebar **Unattended** page and set a password of at least 8 characters. Controllers then choose **Unattended password** instead of **One-time code**.
+
+### Headless host and Windows service (unattended mode)
+
+For an unattended host without the desktop window, use either the current-session headless mode or the Windows service:
+
+- **Headless host (current session):** run `DrishtiRemote.exe --host` from a terminal or startup task. It loads the same `%APPDATA%\DrishtiRemote\settings.json`, advertises the configured relay/direct/LAN endpoints, and only accepts the stored **Unattended password**; attended one-time-code requests are refused immediately because there is no approval window. Regular files offered by controllers are declined unless **Auto-accept files from controllers** is enabled. Settings edited in the desktop app are detected and hot-reloaded (host restarts only when hosting options change), and incoming session history is saved back to `settings.json`. Logs go to `%APPDATA%\DrishtiRemote\logs`.
+- **Windows service (starts at boot, launches an interactive helper after sign-in):** first enable **Unattended access** on the Unattended page so the helper has a verifier. Then in an **elevated PowerShell**:
+  ```powershell
+  # From the release zip (service.ps1 sits beside DrishtiRemote.exe) or repo scripts\:
+  powershell -ExecutionPolicy Bypass -File .\service.ps1 -Action Install
+  powershell -ExecutionPolicy Bypass -File .\service.ps1 -Action Status
+  powershell -ExecutionPolicy Bypass -File .\service.ps1 -Action Stop      # or Start / Uninstall
+  ```
+  The script installs service `DrishtiRemoteHost` (LocalSystem, automatic start) with `DrishtiRemote.exe --service`. The service supervisor does **not** capture the session-0 desktop; it watches Windows Terminal Services sessions and launches one `DrishtiRemote.exe --host --parent-pid <service-pid>` helper **as the signed-in user inside each active interactive session** using `WTSQueryUserToken` + `CreateProcessAsUser`. Helpers stop when the user signs out/locks out of the active session or the service stops, and restart with backoff (5 s doubling up to 60 s) if they exit while the session stays active. No helper runs at the logon/lock screen; the interactive host is where capture, input, clipboard, and audio work. Service logs are written to `%ProgramData%\DrishtiRemote\logs` and helper logs to the user's `%APPDATA%\DrishtiRemote\logs`.
+- **One host per session:** the GUI and a headless/service helper share a session-local host slot. If a helper is already hosting, opening the desktop app shows a **managed by the Windows service / headless host** banner and edits settings without starting a second host; the helper hot-reloads those changes. Starting a headless host while the GUI is already hosting exits with a clear message instead of colliding on ports.
+- **Security notes:** only install the service from a trusted copy of the app; installing/removing it requires administrator rights. The service supervisor runs as LocalSystem only to launch per-session user helpers; the remote-access host itself runs as the logged-in user, not as SYSTEM. Unattended mode relies on a strong password and the stored SRP verifier, so keep the PC physically secure and use a long unique password. See [docs/SECURITY.md](docs/SECURITY.md).
+
+### UAC elevation and secure desktop
+
+Windows UIPI blocks a standard-user process from injecting input into elevated windows. Open **Appearance & startup → Administrator elevation** and select **Restart as administrator** when you need to control elevated apps over a session; Windows shows its own UAC prompt and the elevated copy waits for the old window to exit before starting. The card shows whether the app is currently elevated.
+
+The UAC prompt itself is displayed on Windows' secure desktop (`Winlogon`), which a user-session process cannot capture or inject into even when elevated. When the active input desktop is not the normal `Default` desktop, Drishti Remote pauses screen capture and ignores remote input, and the viewer shows a notice that the Windows secure desktop is active. Capture/input resume when the normal desktop returns. Viewing or controlling the secure-desktop UAC prompt itself would require a SYSTEM desktop helper and is intentionally not enabled; use physical access or another remote management path for that UAC confirmation step.
 
 ### In-app updates (Windows)
 
@@ -266,6 +290,7 @@ GitHub Actions is the authoritative full build. Releases are produced by `.githu
   - Includes the 9-digit device ID, display/controller names, relay URL, hosting toggles, direct port, stream defaults, theme, address book (saved devices with custom names, groups, favorites, and optional per-device relay URLs), session history, and the salted SRP verifier for unattended access. Plaintext unattended passwords are never written to disk.
 - **Received files:** `%USERPROFILE%\Downloads\DrishtiRemote` by default for both host and controller (sanitized file names, automatic `(1)` suffixes on collisions; clipboard copied-file batches are limited to 8 files, 16 MB each and 32 MB total). Interrupted resumable transfers keep a staged partial in `.drishti-partials` inside that folder and resume when the same file is sent again; staged partials older than 14 days are removed automatically.
 - **In-app update staging:** `%LOCALAPPDATA%\DrishtiRemote\updates\<version>\` holds the downloaded zip, verified extracted payload, `apply-update.ps1` helper, and `apply-update.log`; older staged versions are cleaned up on startup.
+- **Windows service logs:** `%ProgramData%\DrishtiRemote\logs` for the LocalSystem service supervisor; headless host helpers and the desktop app log under the signed-in user's `%APPDATA%\DrishtiRemote\logs`.
 - **Session recordings:** `%USERPROFILE%\Videos\DrishtiRemote\Recordings\session-YYYYMMDD-HHMMSS.drishtirec` (video-only local recordings, unencrypted; written as `.part` until finalized).
 - **Relay server:** stateless; no database or persistent storage.
 
@@ -276,7 +301,8 @@ src/
   DrishtiRemote.Core/              Shared .NET 11 core: SRP, AES-GCM channel, transports, relay client,
                                    LAN discovery, protocol codecs, handshake, host/controller services, settings
   DrishtiRemote.Platform.Windows/  Win32 screen capture (GDI BitBlt + SkiaSharp JPEG), SendInput injection,
-                                   clipboard, Start with Windows
+                                   clipboard, Start with Windows, secure-desktop detection, UAC elevation,
+                                   Windows service host and interactive-session helper launcher
   DrishtiRemote.Server/            ASP.NET Core relay/rendezvous server (WebSockets)
   DrishtiRemote.App/               Avalonia 12 desktop UI (net11.0-windows, AssemblyName DrishtiRemote)
 tests/
@@ -285,6 +311,7 @@ docs/                              Architecture, protocol, self-hosting, securit
 assets/branding/                   Canonical app/relay icon (SVG, multi-size ICO, 256px PNG)
 scripts/build.ps1                  Resource-capped local build helper
 scripts/relay.ps1                  One-command local relay server (foreground/background/status/stop)
+scripts/service.ps1                Windows service install/uninstall/start/stop/status helper
 Dockerfile, docker-compose.yml     Relay server container build
 deploy/Caddyfile.example           Reverse-proxy TLS example
 ```
@@ -303,7 +330,7 @@ Docker files: `Dockerfile`, `docker-compose.yml`, and `deploy/Caddyfile.example`
 
 ## Roadmap highlights
 
-Implemented: SRP-6a + AES-256-GCM end-to-end sessions, rotating OTP with host approval, unattended verifier, direct TCP with happy-eyeballs IPv6/IPv4 fallback, LAN discovery, self-hosted relay with optional UDP hole punching, direct P2P upgrade and mid-session relay failover, optional HTTP proxy for relay WebSockets, multi-monitor, adaptive JPEG streaming, clipboard sync (text, images, copied files), resumable file transfer in both directions, encrypted in-session chat, opt-in host system-audio forwarding with viewer mute, fullscreen, history, settings, theme, Windows capture/input, opt-in in-app updates with verified downloads, local session recording with in-app playback.
+Implemented: SRP-6a + AES-256-GCM end-to-end sessions, rotating OTP with host approval, unattended verifier, direct TCP with happy-eyeballs IPv6/IPv4 fallback, LAN discovery, self-hosted relay with optional UDP hole punching, direct P2P upgrade and mid-session relay failover, optional HTTP proxy for relay WebSockets, multi-monitor, adaptive JPEG streaming, clipboard sync (text, images, copied files), resumable file transfer in both directions, encrypted in-session chat, opt-in host system-audio forwarding with viewer mute, fullscreen, history, settings, theme, Windows capture/input, Windows service/headless unattended host, UAC elevation restart and secure-desktop pause/notice, opt-in in-app updates with verified downloads, local session recording with in-app playback.
 
 Planned: Android/Linux hosts, hardware video encoding, audio compression/bidirectional audio, code signing, SPAKE2/Noise and an external security audit. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
