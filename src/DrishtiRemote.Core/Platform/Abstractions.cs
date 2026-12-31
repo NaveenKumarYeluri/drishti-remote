@@ -24,6 +24,17 @@ public interface IScreenCapture : IDisposable
     CapturedScreen? Capture(DisplayInfo display, int jpegQuality, double scale, bool includeCursor = true);
 }
 
+/// <summary>
+/// Optional screen-capture capability: reports when a Windows secure desktop (for example a UAC
+/// prompt on the Winlogon desktop) is active. The host pauses capture and sends a one-time notice
+/// instead of streaming a stale or black frame. Secure-desktop capture/input itself is not
+/// available to a normal user-session process.
+/// </summary>
+public interface ISecureDesktopState
+{
+    bool IsSecureDesktopActive { get; }
+}
+
 /// <summary>Platform input injection abstraction. Normalized coordinates are 0..1 within the given display.</summary>
 public interface IInputSink
 {

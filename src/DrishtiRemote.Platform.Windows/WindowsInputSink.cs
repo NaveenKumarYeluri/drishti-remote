@@ -207,7 +207,7 @@ public sealed class WindowsInputSink : IInputSink
 
     private static void Send(params NativeMethods.INPUT[] inputs)
     {
-        if (inputs.Length == 0)
+        if (inputs.Length == 0 || WindowsDesktopState.IsSecureDesktopActive())
         {
             return;
         }

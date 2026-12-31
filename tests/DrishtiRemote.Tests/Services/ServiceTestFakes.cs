@@ -6,8 +6,10 @@ using DrishtiRemote.Core.Protocol;
 
 namespace DrishtiRemote.Tests.Services;
 
-public sealed class FakeScreenCapture : IScreenCapture
+public sealed class FakeScreenCapture : IScreenCapture, ISecureDesktopState
 {
+    public bool IsSecureDesktopActive { get; set; }
+
     public DisplayInfo[] Displays { get; set; } =
     [
         new DisplayInfo { Index = 0, Name = "DISPLAY1", X = 0, Y = 0, Width = 320, Height = 180, Primary = true },

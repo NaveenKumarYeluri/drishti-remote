@@ -20,6 +20,11 @@ internal sealed class HostSessionRunner
     private const int MaxTextInputChars = 4096;
     private static readonly TimeSpan IncomingFileOfferTimeout = TimeSpan.FromSeconds(60);
 
+    internal const string SecureDesktopActiveNotice =
+        "The Windows secure desktop is active (for example, a UAC prompt). Screen capture and remote input are unavailable there.";
+
+    internal const string SecureDesktopEndedNotice = "The Windows secure desktop closed. Screen sharing resumed.";
+
     private readonly SecureSession _session;
     private readonly IScreenCapture _capture;
     private readonly IInputSink _input;
@@ -1118,10 +1123,47 @@ internal sealed class HostSessionRunner
             var hasLastHash = false;
             var lastRevision = -1L;
             var lastDisplayRefreshMs = Environment.TickCount64;
+            var secureDesktopActive = false;
+            var hasCheckedSecureDesktop = false;
+            var lastSecureDesktopCheckMs = 0L;
+            var secureDesktopState = _capture as ISecureDesktopState;
 
             while (!ct.IsCancellationRequested)
             {
                 var nowMs = Environment.TickCount64;
+                if (secureDesktopState is not null && (!hasCheckedSecureDesktop || nowMs - lastSecureDesktopCheckMs >= 250))
+                {
+                    hasCheckedSecureDesktop = true;
+                    lastSecureDesktopCheckMs = nowMs;
+                    bool active;
+                    try
+                    {
+                        active = secureDesktopState.IsSecureDesktopActive;
+                    }
+                    catch
+                    {
+                        active = false;
+                    }
+
+                    if (active != secureDesktopActive)
+                    {
+                        secureDesktopActive = active;
+                        await SendSessionControlAsync(
+                            new ControlMessage
+                            {
+                                Type = ControlTypes.Notice,
+                                Message = active ? SecureDesktopActiveNotice : SecureDesktopEndedNotice,
+                            },
+                            ct).ConfigureAwait(false);
+                    }
+                }
+
+                if (secureDesktopActive)
+                {
+                    await Task.Delay(100, ct).ConfigureAwait(false);
+                    continue;
+                }
+
                 if (nowMs - lastDisplayRefreshMs >= 2_000)
                 {
                     lastDisplayRefreshMs = nowMs;

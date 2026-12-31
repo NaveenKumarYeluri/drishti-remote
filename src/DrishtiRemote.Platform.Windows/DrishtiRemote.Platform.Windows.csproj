@@ -15,6 +15,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="DrishtiRemote.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\DrishtiRemote.Core\DrishtiRemote.Core.csproj" />
   </ItemGroup>
 

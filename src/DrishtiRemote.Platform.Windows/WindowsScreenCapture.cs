@@ -11,14 +11,16 @@ namespace DrishtiRemote.Platform.Windows;
 /// composited into the frame (so cursor-only movement produces a new frame hash), then the frame is
 /// optionally resized and encoded as JPEG with SkiaSharp.
 /// </summary>
-public sealed class WindowsScreenCapture : IScreenCapture
+public sealed class WindowsScreenCapture : IScreenCapture, ISecureDesktopState
 {
+    public bool IsSecureDesktopActive => WindowsDesktopState.IsSecureDesktopActive();
+
     public IReadOnlyList<DisplayInfo> GetDisplays() => DisplayEnumerator.GetDisplays();
 
     public CapturedScreen? Capture(DisplayInfo display, int jpegQuality, double scale, bool includeCursor = true)
     {
         ArgumentNullException.ThrowIfNull(display);
-        if (display.Width <= 0 || display.Height <= 0)
+        if (display.Width <= 0 || display.Height <= 0 || WindowsDesktopState.IsSecureDesktopActive())
         {
             return null;
         }

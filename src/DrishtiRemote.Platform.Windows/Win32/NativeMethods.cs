@@ -47,6 +47,10 @@ internal static class NativeMethods
     internal const uint BI_BITFIELDS = 3;
     internal const uint GMEM_MOVEABLE = 0x0002;
 
+    // ---- Desktop / secure desktop ----
+    internal const uint DESKTOP_READOBJECTS = 0x0001;
+    internal const int UOI_NAME = 2;
+
     // ---- GDI ----
     [DllImport("user32.dll")]
     internal static extern IntPtr GetDC(IntPtr hWnd);
@@ -97,6 +101,16 @@ internal static class NativeMethods
     // ---- DPI ----
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+    // ---- Desktop / secure desktop ----
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern IntPtr OpenInputDesktop(uint dwFlags, [MarshalAs(UnmanagedType.Bool)] bool fInherit, uint dwDesiredAccess);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern bool CloseDesktop(IntPtr hDesktop);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern bool GetUserObjectInformation(IntPtr hObj, int nIndex, [Out] byte[]? pvInfo, int nLength, out int lpnLengthNeeded);
 
     // ---- Input ----
     [DllImport("user32.dll", SetLastError = true)]
