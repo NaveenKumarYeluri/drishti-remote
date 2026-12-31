@@ -142,7 +142,7 @@ On the PC you want to control (the host), open Drishti Remote and go to **Settin
 4. Wait for the chip to read **Running** and the text "The local relay is running on port 47800 and accepting connections."
 5. If Windows Defender Firewall asks, allow Drishti Remote on **Private networks** so a phone or another PC on your Wi-Fi can reach TCP port `47800`. Allow UDP port `47800` as well (IPv4 and, if you use IPv6, IPv6) if you want direct UDP hole punching (P2P); without UDP the relay still works and P2P falls back automatically.
 6. Optional check: open `http://127.0.0.1:47800/healthz` in a browser on the host PC. You should see `"status":"ok"` and `"paused":false`.
-7. On **This PC** in Drishti Remote, confirm **Accept connections** is on, and note the 9-digit **Device ID** and the current **Security code**.
+7. On **This PC** in Drishti Remote, confirm **Accept connections** is on, and note the 9-digit **Device ID** and the current **Security code**. If the relay was not running when the app started, the Relay status shows an error and the app stops retrying automatically; after starting the relay, click **Check relay** next to the Relay status.
 8. On the Android phone (or another controller on the same Wi-Fi):
    - In its relay/server address settings, set the relay URL to `ws://<this-PC-IP>:47800`. Use the host PC's Wi-Fi/LAN IP address shown on **This PC → Your direct addresses** (for example `ws://192.168.1.50:47800`). Do not use `127.0.0.1` on the phone — that points to the phone itself.
    - Enter the host PC's 9-digit Device ID and the one-time Security code, then connect.
@@ -197,6 +197,7 @@ If relay WebSocket traffic must go through an HTTP proxy, set **Settings → Hos
 | The card says the relay server files were not found | Re-extract the complete `DrishtiRemote-win-x64.zip`; keep the `relay` folder with `relay\DrishtiRemote.Server.dll` next to `DrishtiRemote.exe`, then click **Refresh**. If your app zip is an older release, use B1 or the standalone relay. |
 | "Port 47800 is already in use" | Another relay is already running (in-app, standalone console, Docker, or `scripts/relay.ps1`). Stop the other one, or change **Relay URL** to another port such as `ws://127.0.0.1:49000` on **all** devices, click **Save settings**, then click **Start**. |
 | "The relay server is paused" / `connect_failed: relay_paused` | Click **Resume** in **Settings → Local relay server** (or restart the standalone relay). |
+| Relay status says unavailable/error | The app tries the relay once at host start and does not retry in the background. After starting or fixing the relay, click **Check relay** next to the Relay status on **This PC**. |
 | Phone cannot connect, but `http://127.0.0.1:47800/healthz` works on the PC | Make sure the phone is on the same Wi-Fi, uses the PC's LAN IP (`ws://<this-PC-IP>:47800`, not `127.0.0.1`), and Windows Firewall allows inbound TCP `47800` on Private networks. Also check the Device ID belongs to the host PC. |
 | Connection stops when the PC sleeps | Keep the host PC awake and Drishti Remote (plus the relay) running during the remote session. |
 

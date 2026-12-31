@@ -188,7 +188,7 @@ For large deployments, run multiple relay instances behind a load balancer with 
 
 ## Troubleshooting
 
-- **App shows "Relay error"** — confirm `curl /healthz` works on the server, the URL uses `ws://` or `wss://`, and no proxy strips the `Upgrade` header.
+- **App shows "Relay error"** — confirm `curl /healthz` works on the server, the URL uses `ws://` or `wss://`, and no proxy strips the `Upgrade` header. The host tries the relay once at start and does not retry automatically; after fixing the server or network select **Check relay** on the host's This PC/Host screen (Windows/Android).
 - **"That device ID is already online"** — the host is registered twice (two app instances or a stale connection). Stop the duplicate or generate a new device ID in Settings.
 - **`connect_failed: offline`** — the host is not connected to the same relay or its relay URL differs.
 - **`relay_paused`** — the relay is paused (likely via **Settings → Local relay server**); choose **Resume** or wait for the host to unpause it.

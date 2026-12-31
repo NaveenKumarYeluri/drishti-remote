@@ -47,7 +47,7 @@ Drishti Remote is a .NET 11 remote-desktop application split into a reusable pro
 3. `HostService` runs:
    - a **direct TCP listener** on `DirectPort` (default `47821`; binds a dual-stack IPv6 wildcard socket when available so IPv4 and IPv6 direct connections share the port, falling back to IPv4-only),
    - a **LAN discovery announcer/listener** on UDP `47825` (if enabled),
-   - a **relay loop** (`RelayClient` → `ws://…/ws/host`, advertising `supportsP2P` when `EnableP2P` is on, optionally tunneling through the configured HTTP proxy) with exponential backoff while enabled.
+   - a **single relay connection attempt** at host start (`RelayClient` → `ws://…/ws/host`, advertising `supportsP2P` when `EnableP2P` is on, optionally tunneling through the configured HTTP proxy). If it fails or later drops, hosting waits for the manual **Check relay** action (`HostService.CheckRelay()`) instead of retrying continuously; `HostStatus.CanCheckRelay` drives the Home button.
 4. A 5-minute timer rotates the attended one-time code and raises `StateChanged`. The code also rotates after each successful attended session.
 5. Each accepted direct connection or relay `incoming` offer starts a host session task:
    - For a relay session where the server signalled `p2p: true` + `udpPort` and `HostOptions.EnableP2P` is true, `HostService.HandleIncomingAsync` runs `P2PNegotiator.TryUpgradeAsync(..., isHost: true, ...)` before SRP while holding the handshake gate. For failover-capable peers (offer version 3 with `failover`), the relay session stays open on standby and the returned `FailoverTransport` wraps the direct UDP path; legacy version 1/2 upgrades still close the relay session and use `UdpTransport` directly. On negotiation failure the negotiator returns the relay transport (or a `ReplayTransport` wrapping any early application frame it consumed), so the handshake continues cleanly over the relay. If the wrapped UDP path fails mid-session, the active host session is updated to `TransportKind.Relay` and history records relay mode.
@@ -56,7 +56,7 @@ Drishti Remote is a .NET 11 remote-desktop application split into a reusable pro
    - `HostService` creates `ActiveHostSession` (exposing `ViewOnly` and `CanOfferFiles = !ViewOnly`; the Home page subtitle appends "· View only" and per-session Send file is hidden) and `HostSessionRunner` with the view-only flag. When `HostOptions.ShareAudio` is enabled it creates an `IAudioCapture` per session via the injected factory and passes it to the runner. The runner starts audio capture (if any), waits for encrypted `hello`, sends `session_info` advertising `viewOnly`, `supportsClipboard = false`/`supportsFileTransfer = false` for view-only, and `supportsAudio` when capture started, and only then starts the video pump and command loop. The video loop also re-enumerates `IScreenCapture.GetDisplays()` about every 2 s and re-sends `session_info` with updated `displays` when the monitor layout changes. `ControllerService` receives later `session_info` messages, normalizes `Info.Displays`, and raises `DisplaysChanged`; `ViewerViewModel` rebuilds its display choices on the UI thread while preserving the selected display index when possible (Android mirror: `HostSession.updateDisplays`/`ControllerSession.displays`/`SessionViewModel.applyDisplaysUpdate`).
    - The session records history on exit (`completed`, `rejected`, `approval_timeout`, `auth_failed`, `connection_lost`, …) via `HistoryRecorded`.
 
-Host status (`HostStatus`) exposes relay state/message, direct listener state/error, LAN state, active sessions, discovered LAN devices, device ID, and current code for the Home page.
+Host status (`HostStatus`) exposes relay state/message, whether a manual relay check is available (`CanCheckRelay`), direct listener state/error, LAN state, active sessions, discovered LAN devices, device ID, and current code for the Home page.
 
 ## Controller lifecycle
 
@@ -99,7 +99,7 @@ Host status (`HostStatus`) exposes relay state/message, direct listener state/er
 - Avalonia UI and all view models run on the UI thread. `HostService`/`ControllerService` events may fire from worker threads; `MainWindowViewModel` marshals them with `Dispatcher.UIThread.Post`.
 - Host sessions each own async tasks for receive, video pump, clipboard polling, and (when audio sharing is active) an audio forwarder. A `UdpTransport` owns its own receive and send-pump tasks (socket receives/ACKs on the receive task; fragmentation/retransmission/keepalive on the send pump, both protected by a state lock and serialized socket-send semaphore). `SecureChannel` serializes encrypt and decrypt with separate locks; frames must be sent/received in the same order (counter-based nonce).
 - The controller receive loop dispatches packets by kind (`Video`, `Control`, `Clipboard`, `ClipboardImage`, `Audio`, `FileChunk`); `Audio` raises `AudioReceived` only when advertised, `FileChunk` packets feed an accepted host→controller transfer (including automatically accepted clipboard-file batches), and controller→host file-transfer controls complete pending `SendFileAsync` operations. The host receive loop additionally consumes `FileChunk` packets for controller→host transfers (including clipboard-file batches applied on the final file) and `host_file_*` responses for its outgoing sends. `ViewerViewModel` keeps only the newest pending frame and decodes on a single background task, posting decoded `Bitmap`s to the UI; audio playback is called from the controller receive thread under a lock.
-- The relay loop reconnects with backoff after disconnects and never blocks the UI.
+- The relay attempt runs on a background task and never blocks the UI. It does not auto-retry after failure or disconnect; a new attempt starts only when the user selects **Check relay** on the Home page.
 
 ## Relay server
 
@@ -114,7 +114,7 @@ Host status (`HostStatus`) exposes relay state/message, direct listener state/er
 - When launched by the Windows app, the server receives `DRISHTI_CONTROL_TOKEN` and maps a loopback-only `POST /internal/control` endpoint (`pause`, `resume`, `shutdown`), authorized by the matching `X-Drishti-Control-Token` header with constant-time comparison. Without the environment variable the endpoint is not mapped.
 - `/favicon.svg` and `/favicon.ico` serve the embedded brand icon; `/healthz` and `/api/info` report online host/active session counts and `udpPort`. The landing page is static HTML.
 
-The server keeps no database; restarting it drops registrations and active sessions (clients reconnect).
+The server keeps no database; restarting it drops registrations and active sessions (hosts must select **Check relay**, and controllers reconnect).
 
 ## Security boundaries
 
