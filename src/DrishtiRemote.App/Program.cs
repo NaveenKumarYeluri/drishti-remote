@@ -30,6 +30,13 @@ internal static class Program
         {
             AppLog.Initialize(commandLine.LogDirectory);
         }
+        else if (commandLine.Mode == AppLaunchMode.WindowsService)
+        {
+            AppLog.Initialize(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "DrishtiRemote",
+                "logs"));
+        }
         else
         {
             AppLog.Initialize();
@@ -114,9 +121,29 @@ internal static class Program
 
     private static int RunWindowsService(AppCommandLine commandLine)
     {
-        // Implemented in the Windows service supervisor commit.
-        AppLog.Error("Service", "Windows service mode is not available in this build.");
-        return 1;
+        try
+        {
+            var serviceName = string.IsNullOrWhiteSpace(commandLine.ServiceName)
+                ? AppCommandLine.DefaultServiceName
+                : commandLine.ServiceName!;
+            var runner = WindowsServiceRunner.CreateDefault();
+            var started = WindowsServiceHost.TryRun(serviceName, runner.RunAsync, out var errorCode);
+            if (!started)
+            {
+                AppLog.Error(
+                    "Service",
+                    $"Windows service dispatcher could not start (Win32 error {errorCode}). Start DrishtiRemote.exe --service through the Service Control Manager.");
+                return 1;
+            }
+
+            AppLog.Info("Service", "Windows service stopped cleanly.");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Service", "Windows service fatal error", ex);
+            return 1;
+        }
     }
 
     private static void WaitForProcessExit(int pid, TimeSpan timeout)

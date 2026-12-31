@@ -65,6 +65,10 @@ jobs:
       - name: Publish relay server beside app (framework-dependent)
         run: dotnet publish src/DrishtiRemote.Server/DrishtiRemote.Server.csproj -c Release -r win-x64 --self-contained false -p:PublishReadyToRun=false -p:UseAppHost=false -o publish/app/relay
 
+      - name: Include Windows service helper script
+        shell: pwsh
+        run: Copy-Item scripts/service.ps1 publish/app/service.ps1
+
       - name: Zip app
         shell: pwsh
         run: |
