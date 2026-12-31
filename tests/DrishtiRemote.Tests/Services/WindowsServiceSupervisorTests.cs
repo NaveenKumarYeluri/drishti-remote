@@ -228,7 +228,7 @@ public class WindowsServiceSupervisorTests
     }
 
     [Fact]
-    public void WindowsServiceHost_WhenNotLaunchedByScm_ReturnsFailedControllerConnect()
+    public async Task WindowsServiceHost_WhenNotLaunchedByScm_ReturnsFailedControllerConnect()
     {
         static (bool Started, int Error) Run()
         {
@@ -236,9 +236,7 @@ public class WindowsServiceSupervisorTests
             return (started, error);
         }
 
-        var task = Task.Run(Run);
-        Assert.True(task.Wait(TimeSpan.FromSeconds(3)), "StartServiceCtrlDispatcher should return immediately outside the SCM.");
-        var (started, error) = task.Result;
+        var (started, error) = await Task.Run(Run).WaitAsync(TimeSpan.FromSeconds(3));
         Assert.False(started);
         Assert.Equal(WindowsServiceHost.ErrorFailedServiceControllerConnect, error);
     }
