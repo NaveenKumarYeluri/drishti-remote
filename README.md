@@ -305,7 +305,19 @@ Docker files: `Dockerfile`, `docker-compose.yml`, and `deploy/Caddyfile.example`
 
 Implemented: SRP-6a + AES-256-GCM end-to-end sessions, rotating OTP with host approval, unattended verifier, direct TCP with happy-eyeballs IPv6/IPv4 fallback, LAN discovery, self-hosted relay with optional UDP hole punching, direct P2P upgrade and mid-session relay failover, optional HTTP proxy for relay WebSockets, multi-monitor, adaptive JPEG streaming, clipboard sync (text, images, copied files), resumable file transfer in both directions, encrypted in-session chat, opt-in host system-audio forwarding with viewer mute, fullscreen, history, settings, theme, Windows capture/input, opt-in in-app updates with verified downloads, local session recording with in-app playback.
 
-Planned: Windows service mode and UAC support, Android/Linux hosts, hardware video encoding, audio compression/bidirectional audio, code signing, SPAKE2/Noise and an external security audit. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Planned: Android/Linux hosts, hardware video encoding, audio compression/bidirectional audio, code signing, SPAKE2/Noise and an external security audit. See [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Future transport direction (libp2p)
+
+Drishti Remote does **not** currently use libp2p. The existing transport stack (direct TCP, self-hosted relay with WebSocket forwarding, optional UDP hole punching, and mid-session P2P to relay failover) is self-contained, has no mandatory third-party account or mesh-VPN dependency, and is validated across Windows and Android. NetBird is only an optional overlay documented above for users who prefer a WireGuard mesh.
+
+[libp2p](https://libp2p.io) is recorded as a later-stage architectural option, not part of the current roadmap milestone. A future R&D milestone could evaluate libp2p transports (QUIC/TCP/WebTransport), circuit relay, and DCUtR hole punching to replace or complement the custom P2P/relay layer, and to make a future browser controller easier. It is deferred because:
+
+- libp2p still needs at least one reachable relay/bootstrap node; a self-hosted relay remains an operational requirement, and Drishti would still need its own app-level authentication (one-time code, host approval, unattended SRP verifier) because libp2p peer identities or Noise encryption do not replace those controls.
+- The .NET libp2p ecosystem is less mature than the Android/Kotlin options, while the shared core is C#/.NET. Adopting it would be a large transport rewrite across Windows, Android, and a future Linux host.
+- The current stack already supports self-hosted relay and direct P2P without NetBird or any hosted third-party service.
+
+See [docs/ROADMAP.md](docs/ROADMAP.md) for the deferred-option notes. Any future libp2p work should keep the existing wire protocol and SRP/AES-GCM session security intact, or introduce it behind a new protocol version with explicit compatibility and security review.
 
 ## License
 

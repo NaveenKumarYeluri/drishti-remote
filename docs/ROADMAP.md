@@ -107,6 +107,17 @@ Ordered plan for the remaining cross-platform work. **Microphone capture is inte
 
 Historical post-preview notes: interactive self-test matrix, broader window-level automated tests, and UX polish (connection quality/diagnostics, rotating logs/export) are folded into milestone 1 or already implemented.
 
+## Deferred architectural option: libp2p
+
+libp2p is intentionally **deferred to a later stage** and is not implemented now. The current custom transport stack (direct TCP happy-eyeballs, self-hosted WebSocket relay, UDP hole punching with multi-candidate IPv4/IPv6 negotiation, and retained-relay mid-session failover) already supports LAN, NAT traversal, and self-hosted-only operation without NetBird or any hosted third-party service.
+
+A future evaluation could consider libp2p (QUIC/TCP/WebTransport transports, circuit relay, DCUtR hole punching) to replace or augment the custom relay/P2P layer and to simplify a future browser client. Reasons to defer:
+
+- A reachable self-hosted relay/bootstrap node is still required; libp2p does not remove that operational dependency.
+- libp2p peer IDs/Noise do not replace Drishti's app-level authentication (one-time code, host approval, stored SRP-6a verifier, view-only enforcement); SRP/AES-GCM session security and host consent would remain.
+- The mature C#/.NET libp2p implementation is not yet comparable to the Android/Kotlin ecosystem; the shared core would need a large transport rewrite across Windows, Android, and Linux.
+- Any adoption must be an explicit protocol version with compatibility and security review rather than an in-place swap. Keep the existing wire format as the baseline until that milestone.
+
 ## How items get prioritized
 
 Security and correctness first (audit issues, crypto, relay authorization). Then real-world connectivity (NAT traversal, stability, reconnect). Then feature breadth (file transfer, audio, Linux/Android). Small, well-tested commits with conventional messages keep each step reviewable.
