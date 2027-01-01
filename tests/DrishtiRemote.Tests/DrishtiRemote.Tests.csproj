@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\DrishtiRemote.App\DrishtiRemote.App.csproj" />
     <ProjectReference Include="..\..\src\DrishtiRemote.Core\DrishtiRemote.Core.csproj" />
+    <ProjectReference Include="..\..\src\DrishtiRemote.Platform.Linux\DrishtiRemote.Platform.Linux.csproj" />
     <ProjectReference Include="..\..\src\DrishtiRemote.Server\DrishtiRemote.Server.csproj" />
   </ItemGroup>
 
