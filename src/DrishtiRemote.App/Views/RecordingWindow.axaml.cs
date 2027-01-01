@@ -1,4 +1,6 @@
 using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using DrishtiRemote.App.Services;
 using DrishtiRemote.App.ViewModels;
 
@@ -15,6 +17,31 @@ public partial class RecordingWindow : Window
         InitializeComponent();
         DataContext = viewModel;
         WindowSizing.FitToWorkingArea(this);
+    }
+
+    private async void OnExportClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Export recording as AVI",
+                SuggestedFileName = Path.GetFileNameWithoutExtension(_viewModel.FilePath) + ".avi",
+                DefaultExtension = "avi",
+                FileTypeChoices = [new FilePickerFileType("AVI video (MJPEG)") { Patterns = ["*.avi"] }],
+            });
+            var destination = file?.TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(destination))
+            {
+                return;
+            }
+
+            await _viewModel.ExportAviAsync(destination);
+        }
+        catch (Exception ex)
+        {
+            _viewModel.ReportExportError($"Export failed: {ex.Message}");
+        }
     }
 
     protected override void OnClosed(EventArgs e)

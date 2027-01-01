@@ -21,11 +21,18 @@ public sealed class RecordingPlayerViewModel : ObservableObject, IDisposable
     private bool _decodeRunning;
     private int _disposed;
     private long _lastTickTimestamp;
+    private CancellationTokenSource? _exportCts;
+    private bool _isExporting;
+    private double _exportProgressPercent;
+    private string _exportStatusMessage = string.Empty;
+    private bool _isExportStatusSuccess;
+    private bool _isExportStatusError;
 
     public RecordingPlayerViewModel(string filePath)
     {
         _recording = SessionRecordingFile.Open(filePath);
         TogglePlayCommand = new RelayCommand(TogglePlay);
+        CancelExportCommand = new RelayCommand(CancelExport, () => IsExporting);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
         _timer.Tick += (_, _) => OnTimerTick();
         UpdateFrameForPosition();
@@ -47,6 +54,143 @@ public sealed class RecordingPlayerViewModel : ObservableObject, IDisposable
 
     public string PositionText => $"{FormatTime(_positionMs)} / {FormatTime(DurationMs)}";
     public RelayCommand TogglePlayCommand { get; }
+    public RelayCommand CancelExportCommand { get; }
+
+    public bool IsExporting
+    {
+        get => _isExporting;
+        private set
+        {
+            if (SetProperty(ref _isExporting, value))
+            {
+                OnPropertyChanged(nameof(CanExport));
+                OnPropertyChanged(nameof(ExportButtonText));
+                OnPropertyChanged(nameof(IsExportProgressVisible));
+                CancelExportCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool CanExport => !IsExporting && _recording.Frames.Count > 0;
+
+    public string ExportButtonText => IsExporting ? "Exporting..." : "Export AVI";
+
+    public bool IsExportProgressVisible => IsExporting;
+
+    public double ExportProgressPercent
+    {
+        get => _exportProgressPercent;
+        private set => SetProperty(ref _exportProgressPercent, value);
+    }
+
+    public string ExportStatusMessage
+    {
+        get => _exportStatusMessage;
+        private set
+        {
+            if (SetProperty(ref _exportStatusMessage, value))
+            {
+                OnPropertyChanged(nameof(HasExportStatus));
+            }
+        }
+    }
+
+    public bool HasExportStatus => !string.IsNullOrEmpty(ExportStatusMessage);
+
+    public bool IsExportStatusSuccess
+    {
+        get => _isExportStatusSuccess;
+        private set => SetProperty(ref _isExportStatusSuccess, value);
+    }
+
+    public bool IsExportStatusError
+    {
+        get => _isExportStatusError;
+        private set => SetProperty(ref _isExportStatusError, value);
+    }
+
+    /// <summary>Exports the recording to a standard MJPEG AVI file (temp .part then atomic move).</summary>
+    public async Task<RecordingExportResult> ExportAviAsync(string outputPath)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return RecordingExportResult.Fail("The recording window is closed.");
+        }
+
+        if (IsExporting)
+        {
+            return RecordingExportResult.Fail("An export is already in progress.");
+        }
+
+        var cts = new CancellationTokenSource();
+        _exportCts = cts;
+        SetExportStatus(string.Empty);
+        ExportProgressPercent = 0;
+        IsExporting = true;
+        try
+        {
+            var progress = new DispatcherExportProgress(value => ExportProgressPercent = value);
+            var result = await Task.Run(
+                () => RecordingAviExporter.Export(_recording, outputPath, progress, cts.Token)).ConfigureAwait(true);
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return result;
+            }
+
+            if (result.Success)
+            {
+                ExportProgressPercent = 100;
+                SetExportStatus($"Exported {result.FrameCount} frames to {result.OutputPath}.", success: true);
+            }
+            else if (result.Canceled)
+            {
+                SetExportStatus("Export canceled.");
+            }
+            else
+            {
+                SetExportStatus($"Export failed: {result.ErrorMessage ?? "unknown error"}", error: true);
+            }
+
+            return result;
+        }
+        catch (Exception ex)
+        {
+            var failed = RecordingExportResult.Fail(ex.Message);
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                SetExportStatus($"Export failed: {ex.Message}", error: true);
+            }
+
+            return failed;
+        }
+        finally
+        {
+            if (ReferenceEquals(_exportCts, cts))
+            {
+                _exportCts = null;
+            }
+
+            cts.Dispose();
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                IsExporting = false;
+            }
+        }
+    }
+
+    public void ReportExportError(string message) => SetExportStatus(message, error: true);
+
+    public void CancelExport()
+    {
+        try
+        {
+            _exportCts?.Cancel();
+        }
+        catch
+        {
+            // ignored
+        }
+    }
 
     public bool IsPlaying
     {
@@ -112,6 +256,15 @@ public sealed class RecordingPlayerViewModel : ObservableObject, IDisposable
         }
 
         _timer.Stop();
+        try
+        {
+            _exportCts?.Cancel();
+        }
+        catch
+        {
+            // ignored
+        }
+
         lock (_decodeLock)
         {
             _pendingDecodeIndex = -1;
@@ -139,6 +292,13 @@ public sealed class RecordingPlayerViewModel : ObservableObject, IDisposable
     {
         var totalSeconds = Math.Max(0, (long)(milliseconds / 1000));
         return $"{totalSeconds / 60}:{totalSeconds % 60:00}";
+    }
+
+    private void SetExportStatus(string message, bool success = false, bool error = false)
+    {
+        IsExportStatusSuccess = success;
+        IsExportStatusError = error;
+        ExportStatusMessage = message;
     }
 
     private void TogglePlay()
@@ -311,5 +471,10 @@ public sealed class RecordingPlayerViewModel : ObservableObject, IDisposable
                 old?.Dispose();
             });
         }
+    }
+
+    private sealed class DispatcherExportProgress(Action<double> onReport) : IProgress<double>
+    {
+        public void Report(double value) => Dispatcher.UIThread.Post(() => onReport(value));
     }
 }
