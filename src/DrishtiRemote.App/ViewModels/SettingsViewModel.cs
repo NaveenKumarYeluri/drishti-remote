@@ -1,7 +1,8 @@
+using System.ComponentModel;
 using DrishtiRemote.App.Services;
 using DrishtiRemote.Core.Net;
+using DrishtiRemote.Core.Platform;
 using DrishtiRemote.Core.Storage;
-using DrishtiRemote.Platform.Windows;
 
 namespace DrishtiRemote.App.ViewModels;
 
@@ -122,15 +123,21 @@ public sealed class SettingsViewModel : ObservableObject
 
     public bool IsElevated => _elevation.IsElevated;
 
-    public bool CanRestartElevated => !IsElevated;
+    public bool IsElevationSupported => AppPlatform.SupportsElevation;
 
-    public string ElevationStateText => IsElevated
-        ? "Running as administrator"
-        : "Running as a standard user";
+    public bool CanRestartElevated => IsElevationSupported && !IsElevated;
 
-    public string ElevationDetailText => IsElevated
-        ? "Elevated windows can now receive remote input. Windows still isolates UAC secure-desktop prompts, so Drishti Remote cannot capture or control the UAC prompt itself."
-        : "Restart with administrator rights to control elevated apps without Windows blocking input. Windows will ask for UAC consent on the secure desktop; Drishti Remote cannot display or control that secure-desktop prompt itself.";
+    public string ElevationStateText => !IsElevationSupported
+        ? "Administrator restart is unavailable on this platform"
+        : IsElevated
+            ? "Running as administrator"
+            : "Running as a standard user";
+
+    public string ElevationDetailText => !IsElevationSupported
+        ? "Linux builds run with the privileges of the signed-in user. Use your desktop's normal privilege mechanism for system-level administration."
+        : IsElevated
+            ? "Elevated windows can now receive remote input. Windows still isolates UAC secure-desktop prompts, so Drishti Remote cannot capture or control the UAC prompt itself."
+            : "Restart with administrator rights to control elevated apps without Windows blocking input. Windows will ask for UAC consent on the secure desktop; Drishti Remote cannot display or control that secure-desktop prompt itself.";
 
     public string ElevationStatusMessage
     {
@@ -570,9 +577,9 @@ public sealed class SettingsViewModel : ObservableObject
         {
             try
             {
-                if (!StartupManager.SetEnabled(StartWithWindows))
+                if (!AppPlatform.SetStartupEnabled(StartWithWindows))
                 {
-                    throw new InvalidOperationException("Windows did not accept the startup entry.");
+                    throw new InvalidOperationException("The operating system did not accept the startup entry.");
                 }
 
                 _appliedStartWithWindows = StartWithWindows;
@@ -580,7 +587,7 @@ public sealed class SettingsViewModel : ObservableObject
             catch (Exception ex)
             {
                 s.StartWithWindows = _appliedStartWithWindows;
-                warning = $" Windows startup could not be updated: {ex.Message}";
+                warning = $" Startup could not be updated: {ex.Message}";
             }
         }
 

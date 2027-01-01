@@ -35,6 +35,33 @@ public interface ISecureDesktopState
     bool IsSecureDesktopActive { get; }
 }
 
+/// <summary>Administrator elevation state and restart support for the desktop app.</summary>
+public interface IElevationService
+{
+    bool IsElevated { get; }
+
+    /// <summary>Starts an elevated copy waiting for this process to exit. Returns false with a user-facing error on failure.</summary>
+    bool StartElevated(out string? error);
+}
+
+/// <summary>Used by tests and platforms without an administrator-elevation flow.</summary>
+public sealed class UnavailableElevationService : IElevationService
+{
+    public static readonly UnavailableElevationService Instance = new();
+
+    private UnavailableElevationService()
+    {
+    }
+
+    public bool IsElevated => false;
+
+    public bool StartElevated(out string? error)
+    {
+        error = "Administrator restart is unavailable on this platform.";
+        return false;
+    }
+}
+
 /// <summary>Platform input injection abstraction. Normalized coordinates are 0..1 within the given display.</summary>
 public interface IInputSink
 {

@@ -1,17 +1,25 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <OutputType>WinExe</OutputType>
-    <TargetFramework>net11.0-windows</TargetFramework>
+    <!-- net11.0-windows is the Windows desktop app; net11.0 is the Linux Avalonia/headless build. -->
+    <TargetFrameworks>net11.0-windows;net11.0</TargetFrameworks>
     <RootNamespace>DrishtiRemote.App</RootNamespace>
     <AssemblyName>DrishtiRemote</AssemblyName>
-    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
-    <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationIcon>..\..\assets\branding\drishti.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
     <ApplicationTitle>Drishti Remote</ApplicationTitle>
     <!-- Windows that take a view model are created in code, never via the runtime XAML loader. -->
     <NoWarn>$(NoWarn);AVLN3001</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-windows'">
+    <OutputType>WinExe</OutputType>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\branding\drishti.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0'">
+    <OutputType>Exe</OutputType>
   </PropertyGroup>
 
   <ItemGroup>
@@ -29,9 +37,17 @@
     <InternalsVisibleTo Include="DrishtiRemote.Tests" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0-windows'">
+    <ProjectReference Include="..\DrishtiRemote.Platform.Windows\DrishtiRemote.Platform.Windows.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0'">
+    <Compile Remove="Services\WindowsServiceRunner.cs" />
+    <ProjectReference Include="..\DrishtiRemote.Platform.Linux\DrishtiRemote.Platform.Linux.csproj" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\DrishtiRemote.Core\DrishtiRemote.Core.csproj" />
-    <ProjectReference Include="..\DrishtiRemote.Platform.Windows\DrishtiRemote.Platform.Windows.csproj" />
   </ItemGroup>
 
 </Project>

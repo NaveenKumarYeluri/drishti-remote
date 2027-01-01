@@ -2,16 +2,16 @@ using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using DrishtiRemote.App.Services;
 using DrishtiRemote.Core.Net;
+using DrishtiRemote.Core.Platform;
 using DrishtiRemote.Core.Protocol;
 using DrishtiRemote.Core.Services;
 using DrishtiRemote.Core.Storage;
-using DrishtiRemote.Platform.Windows;
 
 namespace DrishtiRemote.App.ViewModels;
 
 public sealed class HomeViewModel : ObservableObject
 {
-    private static readonly WindowsClipboard Clipboard = new();
+    private static readonly IClipboardAccess Clipboard = AppPlatform.CreateClipboard();
 
     private readonly HostService _host;
     private readonly Action _goToConnect;

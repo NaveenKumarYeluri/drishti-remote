@@ -8,7 +8,6 @@ using DrishtiRemote.Core.Security;
 using DrishtiRemote.Core.Services;
 using DrishtiRemote.Core.Storage;
 using DrishtiRemote.Core.Transport;
-using DrishtiRemote.Platform.Windows;
 
 namespace DrishtiRemote.App.ViewModels;
 
@@ -53,7 +52,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 {
     private const int MaxClipboardCharsToSend = 512 * 1024;
 
-    private static readonly WindowsClipboard SystemClipboard = new();
+    private static readonly IClipboardAccess SystemClipboard = AppPlatform.CreateClipboard();
 
     private static readonly StreamPreset[] StreamPresets =
     [
@@ -179,7 +178,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         _recordingsDirectory = string.IsNullOrWhiteSpace(recordingsDirectory)
             ? SessionRecordingConstants.DefaultRecordingsDirectory
             : recordingsDirectory.Trim();
-        _audioPlayback = audioPlayback ?? new WindowsAudioPlayback();
+        _audioPlayback = audioPlayback ?? AppPlatform.CreateAudioPlayback();
         _reconnectAction = reconnectAction;
 
         HostName = info.HostName;

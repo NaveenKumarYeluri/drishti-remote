@@ -14,14 +14,14 @@
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
             <StackPanel Spacing="2">
               <TextBlock Text="Theme" FontWeight="SemiBold" />
-              <TextBlock Text="Choose a fixed dark or light look, or follow the Windows app theme." Classes="caption" />
+              <TextBlock Text="Choose a fixed dark or light look, or follow the system app theme." Classes="caption" />
             </StackPanel>
             <ComboBox Grid.Column="1" ItemsSource="{Binding Settings.Themes}" SelectedItem="{Binding Settings.SelectedTheme, Mode=TwoWay}" Width="160" VerticalAlignment="Center" />
           </Grid>
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
             <StackPanel Spacing="2">
-              <TextBlock Text="Start with Windows" FontWeight="SemiBold" />
-              <TextBlock Text="Launch Drishti Remote when you sign in to Windows (current user only, no admin required)." Classes="caption" />
+              <TextBlock Text="Start with the system" FontWeight="SemiBold" />
+              <TextBlock Text="Launch Drishti Remote when you sign in (Windows Run registry or Linux XDG autostart; current user only, no admin required)." Classes="caption" TextWrapping="Wrap" />
             </StackPanel>
             <ToggleSwitch Grid.Column="1" IsChecked="{Binding Settings.StartWithWindows, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
           </Grid>
@@ -35,7 +35,7 @@
         </StackPanel>
       </Border>
 
-      <Border Classes="card">
+      <Border Classes="card" IsVisible="{Binding Settings.IsElevationSupported}">
         <StackPanel Spacing="14">
           <TextBlock Text="Administrator elevation" Classes="h2" />
           <Border Classes="subtle">

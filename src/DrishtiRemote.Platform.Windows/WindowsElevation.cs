@@ -2,35 +2,9 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
 using System.Security.Principal;
+using DrishtiRemote.Core.Platform;
 
 namespace DrishtiRemote.Platform.Windows;
-
-/// <summary>Administrator elevation state and restart support for the desktop app.</summary>
-public interface IElevationService
-{
-    bool IsElevated { get; }
-
-    /// <summary>Starts an elevated copy waiting for this process to exit. Returns false with a user-facing error on failure.</summary>
-    bool StartElevated(out string? error);
-}
-
-/// <summary>Used by tests and builds where administrator restart is unavailable.</summary>
-public sealed class UnavailableElevationService : IElevationService
-{
-    public static readonly UnavailableElevationService Instance = new();
-
-    private UnavailableElevationService()
-    {
-    }
-
-    public bool IsElevated => false;
-
-    public bool StartElevated(out string? error)
-    {
-        error = "Administrator restart is unavailable in this build.";
-        return false;
-    }
-}
 
 /// <summary>Windows administrator elevation helpers using the UAC runas shell verb.</summary>
 public sealed class WindowsElevationService : IElevationService

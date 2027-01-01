@@ -50,7 +50,7 @@ public sealed record HostOptions
     public int LanDiscoveryPort { get; init; } = LanDiscoveryProtocol.DefaultUdpPort;
     public TimeSpan CodeRotationInterval { get; init; } = TimeSpan.FromMinutes(5);
     public TimeSpan ApprovalTimeout { get; init; } = TimeSpan.FromSeconds(60);
-    public string Platform { get; init; } = "windows";
+    public string Platform { get; init; } = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsLinux() ? "linux" : "unknown";
     public string Version { get; init; } = "0.1.0";
 
     /// <summary>Folder where controller-sent files are saved. Defaults to Downloads\DrishtiRemote; tests override it.</summary>

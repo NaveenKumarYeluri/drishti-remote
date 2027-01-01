@@ -60,7 +60,7 @@ jobs:
           Write-Host "App version: $version"
 
       - name: Publish app (self-contained)
-        run: dotnet publish src/DrishtiRemote.App/DrishtiRemote.App.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=false -p:Version=${{ env.APP_VERSION }} -o publish/app
+        run: dotnet publish src/DrishtiRemote.App/DrishtiRemote.App.csproj -c Release -f net11.0-windows -r win-x64 --self-contained true -p:PublishReadyToRun=false -p:Version=${{ env.APP_VERSION }} -o publish/app
 
       - name: Publish relay server beside app (framework-dependent)
         run: dotnet publish src/DrishtiRemote.Server/DrishtiRemote.Server.csproj -c Release -r win-x64 --self-contained false -p:PublishReadyToRun=false -p:UseAppHost=false -o publish/app/relay

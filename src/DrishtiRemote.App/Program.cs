@@ -1,8 +1,9 @@
 using Avalonia;
 using DrishtiRemote.App.Services;
-using DrishtiRemote.Core.Services;
 using DrishtiRemote.Core.Storage;
+#if WINDOWS
 using DrishtiRemote.Platform.Windows;
+#endif
 
 namespace DrishtiRemote.App;
 
@@ -30,7 +31,7 @@ internal static class Program
         {
             AppLog.Initialize(commandLine.LogDirectory);
         }
-        else if (commandLine.Mode == AppLaunchMode.WindowsService)
+        else if (commandLine.Mode == AppLaunchMode.WindowsService && OperatingSystem.IsWindows())
         {
             AppLog.Initialize(Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
@@ -49,7 +50,12 @@ internal static class Program
 
         if (commandLine.Mode == AppLaunchMode.WindowsService)
         {
+#if WINDOWS
             return RunWindowsService(commandLine);
+#else
+            AppLog.Error("Service", "Windows service mode (--service) is only supported on Windows.");
+            return 1;
+#endif
         }
 
         AppLog.Info("App", $"Starting {AppInfo.Name} {AppInfo.Version}.");
@@ -64,7 +70,7 @@ internal static class Program
             }
 
             // Physical pixels for capture, monitors, and SendInput on scaled displays.
-            WindowsPlatform.EnablePerMonitorDpiAwareness();
+            AppPlatform.InitializeDesktop();
             BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
             return 0;
         }
@@ -84,7 +90,7 @@ internal static class Program
         AppLog.Info("App", $"Starting headless host {AppInfo.Version}.");
         try
         {
-            WindowsPlatform.EnablePerMonitorDpiAwareness();
+            AppPlatform.InitializeDesktop();
             using var cts = new CancellationTokenSource();
             ConsoleCancelEventHandler onCancel = (_, e) =>
             {
@@ -95,11 +101,7 @@ internal static class Program
             try
             {
                 var store = new SettingsStore(commandLine.SettingsDirectory);
-                await using var host = new HostService(
-                    WindowsPlatform.CreateScreenCapture(),
-                    WindowsPlatform.CreateInputSink(),
-                    WindowsPlatform.CreateClipboard(),
-                    () => WindowsPlatform.CreateAudioCapture());
+                await using var host = AppPlatform.CreateHostService();
                 var runner = new UnattendedHostRunner(store, host, new NamedHostPresence(), AppInfo.Version);
                 return await runner.RunAsync(cts.Token, commandLine.ParentProcessId).ConfigureAwait(false);
             }
@@ -119,6 +121,7 @@ internal static class Program
         }
     }
 
+#if WINDOWS
     private static int RunWindowsService(AppCommandLine commandLine)
     {
         try
@@ -145,6 +148,7 @@ internal static class Program
             return 1;
         }
     }
+#endif
 
     private static void WaitForProcessExit(int pid, TimeSpan timeout)
     {

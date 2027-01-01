@@ -1,4 +1,5 @@
 using DrishtiRemote.App.ViewModels;
+using DrishtiRemote.Core.Platform;
 using DrishtiRemote.Core.Storage;
 using DrishtiRemote.Platform.Windows;
 

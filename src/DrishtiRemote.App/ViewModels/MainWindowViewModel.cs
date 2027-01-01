@@ -3,13 +3,13 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using DrishtiRemote.App.Services;
 using DrishtiRemote.Core.Net;
+using DrishtiRemote.Core.Platform;
 using DrishtiRemote.Core.Protocol;
 using DrishtiRemote.Core.Security;
 using DrishtiRemote.Core.Services;
 using DrishtiRemote.Core.Session;
 using DrishtiRemote.Core.Storage;
 using DrishtiRemote.Core.Transport;
-using DrishtiRemote.Platform.Windows;
 
 namespace DrishtiRemote.App.ViewModels;
 

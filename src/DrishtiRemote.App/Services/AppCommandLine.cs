@@ -125,8 +125,8 @@ public sealed record AppCommandLine
     public static string HelpText =>
         "Drishti Remote" + Environment.NewLine +
         "  (no arguments)              Start the desktop app (host + controller)" + Environment.NewLine +
-        "  --host                      Run a headless unattended host for this Windows session" + Environment.NewLine +
-        "  --service                   Run the Windows service supervisor (started by Service Control Manager)" + Environment.NewLine +
+        "  --host                      Run a headless unattended host for this session" + Environment.NewLine +
+        "  --service                   Run the Windows service supervisor (Windows only; started by Service Control Manager)" + Environment.NewLine +
         "  --service-name <name>       Windows service name (default: DrishtiRemoteHost)" + Environment.NewLine +
         "  --settings-directory <dir>  Override the settings folder" + Environment.NewLine +
         "  --log-directory <dir>       Override the rotating log folder" + Environment.NewLine +

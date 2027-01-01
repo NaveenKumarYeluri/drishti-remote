@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using DrishtiRemote.Core.Services;
 
 namespace DrishtiRemote.App.Services;
@@ -21,6 +23,7 @@ public sealed class NamedHostPresence : IHostPresence
     public const string DefaultName = @"Local\DrishtiRemoteHost-v1";
 
     private readonly string _name;
+    private readonly string? _unixLockPath;
 
     public NamedHostPresence(string? name = null)
     {
@@ -30,12 +33,21 @@ public sealed class NamedHostPresence : IHostPresence
         }
 
         _name = name;
+        if (!OperatingSystem.IsWindows())
+        {
+            _unixLockPath = BuildUnixLockPath(name);
+        }
     }
 
     public bool IsActive
     {
         get
         {
+            if (!OperatingSystem.IsWindows())
+            {
+                return IsUnixLockHeld(_unixLockPath!);
+            }
+
             try
             {
                 using var handle = EventWaitHandle.OpenExisting(_name);
@@ -60,6 +72,11 @@ public sealed class NamedHostPresence : IHostPresence
 
     public IDisposable? TryAcquire()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            return TryAcquireUnix();
+        }
+
         try
         {
             var handle = new EventWaitHandle(false, EventResetMode.ManualReset, _name, out var createdNew);
@@ -77,6 +94,81 @@ public sealed class NamedHostPresence : IHostPresence
         }
     }
 
+    private IDisposable? TryAcquireUnix()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return null;
+        }
+
+        try
+        {
+            var path = _unixLockPath!;
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            try
+            {
+                stream.SetLength(1);
+                stream.Lock(0, 1);
+            }
+            catch (IOException)
+            {
+                stream.Dispose();
+                return null;
+            }
+
+            return new UnixLease(stream);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool IsUnixLockHeld(string path)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return false;
+        }
+
+        try
+        {
+            using var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            try
+            {
+                stream.Lock(0, 1);
+                stream.Unlock(0, 1);
+                return false;
+            }
+            catch (IOException)
+            {
+                return true;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string BuildUnixLockPath(string name)
+    {
+        var directory = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            directory = Path.GetTempPath();
+        }
+
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..16];
+        return Path.Combine(directory, $"drishti-remote-host-{hash}.lock");
+    }
+
     private sealed class Lease(EventWaitHandle handle) : IDisposable
     {
         private int _disposed;
@@ -86,6 +178,31 @@ public sealed class NamedHostPresence : IHostPresence
             if (Interlocked.Exchange(ref _disposed, 1) == 0)
             {
                 handle.Dispose();
+            }
+        }
+    }
+
+    private sealed class UnixLease(FileStream stream) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                if (OperatingSystem.IsLinux())
+                {
+                    try
+                    {
+                        stream.Unlock(0, 1);
+                    }
+                    catch
+                    {
+                        // Best-effort unlock before close.
+                    }
+                }
+
+                stream.Dispose();
             }
         }
     }
