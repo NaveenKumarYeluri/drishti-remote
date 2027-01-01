@@ -4,7 +4,7 @@
 
 # Drishti Remote
 
-**दृष्टि** (Drishti) means *vision*. Drishti Remote is an open-source remote desktop application for Windows built with .NET 11 and Avalonia UI. It lets you view and control another PC over your local network or across the internet, with end-to-end encryption and an optional self-hosted relay server.
+**दृष्टि** (Drishti) means *vision*. Drishti Remote is an open-source remote desktop application for Windows, with an initial Linux build, built with .NET 11 and Avalonia UI. It lets you view and control another PC over your local network or across the internet, with end-to-end encryption and an optional self-hosted relay server.
 
 > **Status:** early preview (v0.1.0). The Windows app, relay server, and test suite are working and build in CI, but the project has not yet had an external security audit. Treat it as a promising preview rather than a production replacement for your current remote-access tool.
 
@@ -37,6 +37,7 @@
 - **Session recording** — record incoming viewer video locally from the viewer toolbar to a `.drishtirec` file, with a `REC` indicator visible in fullscreen too. Recording stays on the controller PC (no host notification or protocol change), works in view-only sessions, and saves automatically when you stop, disconnect, or close the viewer. The sidebar **Recordings** page lists the latest N recordings (choose 5, 10, or any custom limit; older files stay in the folder), opens them in a built-in player with play/pause and a seek slider, and can delete individual recordings after confirmation.
 - **Windows service / headless unattended host** — `DrishtiRemote.exe --host` runs a windowless host for the current interactive session, or install `service.ps1` (included in the release zip and repository `scripts\`) to run a LocalSystem supervisor that launches a per-user host helper in each active signed-in Windows session. The service itself stays in session 0 and never captures there, so desktop capture/input/clipboard run in the interactive session where they work. Unattended-password connections work; attended one-time-code requests and regular file prompts are declined because there is no approval window. Settings changes hot-reload and the desktop app detects an active external host instead of starting a second one.
 - **UAC elevation / secure-desktop awareness** — **Appearance & startup → Administrator elevation** offers **Restart as administrator** (Windows UAC `runas`, waiting for the old process to exit) so remote input can reach elevated apps. Windows still isolates the UAC secure desktop; when a non-default input desktop is active, the host pauses capture/input and shows a viewer notice, then resumes after it closes. Controlling the secure-desktop prompt itself is intentionally not enabled.
+- **Linux host + controller (initial support)** — the shared Avalonia UI and headless `--host` build for Linux (`net11.0`) and a `DrishtiRemote-linux-x64.tar.gz` release archive is produced alongside the Windows zip. X11 hosts use native Xlib screen capture and XTest input; Wayland hosts use `grim` capture and `/dev/uinput` input. Clipboard text uses `wl-clipboard`/`xclip`/`xsel`; XDG autostart replaces the Windows Run key. See [Linux (initial support)](#linux-initial-support) for requirements and current gaps.
 - **Open source** — licensed under **AGPL-3.0-or-later**.
 
 ## How connections work
@@ -105,6 +106,30 @@ For an unattended host without the desktop window, use either the current-sessio
 Windows UIPI blocks a standard-user process from injecting input into elevated windows. Open **Appearance & startup → Administrator elevation** and select **Restart as administrator** when you need to control elevated apps over a session; Windows shows its own UAC prompt and the elevated copy waits for the old window to exit before starting. The card shows whether the app is currently elevated.
 
 The UAC prompt itself is displayed on Windows' secure desktop (`Winlogon`), which a user-session process cannot capture or inject into even when elevated. When the active input desktop is not the normal `Default` desktop, Drishti Remote pauses screen capture and ignores remote input, and the viewer shows a notice that the Windows secure desktop is active. Capture/input resume when the normal desktop returns. Viewing or controlling the secure-desktop UAC prompt itself would require a SYSTEM desktop helper and is intentionally not enabled; use physical access or another remote management path for that UAC confirmation step.
+
+## Linux (initial support)
+
+The shared core and Avalonia UI now multi-target `net11.0` for Linux. Linux support is an initial implementation: the controller UI and headless host run from the same codebase, while Linux-specific capture/input has some compositor and feature limits.
+
+- **Build/run from source:** you need the .NET 11 SDK (plus the desktop libraries Avalonia uses, for example `libx11-6`, `libice6`, `libsm6`, `fontconfig`, `libfreetype6`):
+  ```bash
+  dotnet build src/DrishtiRemote.App/DrishtiRemote.App.csproj -c Release -f net11.0
+  dotnet run --project src/DrishtiRemote.App/DrishtiRemote.App.csproj -c Release -f net11.0
+  # Headless unattended host for the current graphical session:
+  dotnet run --project src/DrishtiRemote.App/DrishtiRemote.App.csproj -c Release -f net11.0 -- --host
+  ```
+  Release tags attach `DrishtiRemote-linux-x64.tar.gz` (self-contained app, framework-dependent `relay/`, and `packaging/linux/` helpers) with a `.sha256` file. Extract it and run `./DrishtiRemote`.
+- **X11 sessions (`XDG_SESSION_TYPE=x11` or `DISPLAY`):** host screen capture uses Xlib `XGetImage` on the root window (combined X screen as one display) and input uses the XTest extension via `libX11`/`libXtst`. Physical keys map the controller's Windows virtual-key codes to X11 keysyms; Unicode text is typed through a temporary free-keycode mapping. No extra host packages are needed when libX11/libXtst are installed (they are standard on X11 desktops).
+- **Wayland sessions (`XDG_SESSION_TYPE=wayland` or `WAYLAND_DISPLAY`):** capture shells out to `grim -t ppm -` (wlroots-compatible compositors such as Sway/Hyprland; install `grim`), and input uses a `/dev/uinput` virtual keyboard/mouse. To use uinput as a normal desktop user, install the udev rule and load the module:
+  ```bash
+  sudo cp packaging/linux/99-drishti-uinput.rules /etc/udev/rules.d/
+  sudo udevadm control --reload-rules && sudo udevadm trigger
+  sudo modprobe uinput
+  # sign out/in after adding your user to the input group (or run the host as root)
+  ```
+  `packaging/linux/drishti-remote-host.service` is a sample systemd **user** unit for `--host` (adjust `ExecStart` to your extraction folder). Wayland text input supports printable ASCII with a US layout; non-ASCII characters are skipped on uinput for now. GNOME/KDE Wayland without a wlroots `grim`-compatible path need the xdg-desktop-portal + PipeWire screencast backend, which is not implemented yet.
+- **Clipboard, audio, autostart, updates:** Linux clipboard sync is text-only through `wl-clipboard` (`wl-copy`/`wl-paste`) on Wayland or `xclip`/`xsel` on X11; clipboard images and copied-file batches are not implemented. Linux system-audio capture/playback is not implemented yet (host audio is not advertised; a Linux controller shows the one-time playback-unavailable notice if a Windows host offers audio). **Appearance & startup → Start with the system** writes `~/.config/autostart/drishti-remote.desktop`. Automatic in-app updates are Windows-only for now; download new Linux tarballs manually. The Windows `--service` and administrator-elevation features are Windows-only; use `--host` with the sample systemd user unit instead.
+- **Current Linux gaps:** xdg-desktop-portal/PipeWire Wayland capture (for GNOME/KDE and permission-based capture), per-monitor capture selection, Linux audio, clipboard images/files, Wayland non-ASCII text, and real-hardware Linux QA. CI builds/publishes the Linux app and smoke-tests `--help` and headless `--host` startup on Ubuntu; pure Linux backend logic (session detection, PPM parsing, X11 pixel conversion, key maps, uinput event encoding, XDG autostart) is unit-tested on Windows CI.
 
 ### In-app updates (Windows)
 
@@ -291,7 +316,7 @@ GitHub Actions is the authoritative full build. Releases are produced by `.githu
 - **Received files:** `%USERPROFILE%\Downloads\DrishtiRemote` by default for both host and controller (sanitized file names, automatic `(1)` suffixes on collisions; clipboard copied-file batches are limited to 8 files, 16 MB each and 32 MB total). Interrupted resumable transfers keep a staged partial in `.drishti-partials` inside that folder and resume when the same file is sent again; staged partials older than 14 days are removed automatically.
 - **In-app update staging:** `%LOCALAPPDATA%\DrishtiRemote\updates\<version>\` holds the downloaded zip, verified extracted payload, `apply-update.ps1` helper, and `apply-update.log`; older staged versions are cleaned up on startup.
 - **Windows service logs:** `%ProgramData%\DrishtiRemote\logs` for the LocalSystem service supervisor; headless host helpers and the desktop app log under the signed-in user's `%APPDATA%\DrishtiRemote\logs`.
-- **Session recordings:** `%USERPROFILE%\Videos\DrishtiRemote\Recordings\session-YYYYMMDD-HHMMSS.drishtirec` (video-only local recordings, unencrypted; written as `.part` until finalized).
+- **Session recordings:** `%USERPROFILE%\Videos\DrishtiRemote\Recordings\session-YYYYMMDD-HHMMSS.drishtirec` (video-only local recordings, unencrypted; written as `.part` until finalized). On Linux the same layout applies under the user's home folder (`~/.config/DrishtiRemote/settings.json`, `~/Downloads/DrishtiRemote`, `~/Videos/DrishtiRemote/Recordings`, `~/.config/DrishtiRemote/logs`).
 - **Relay server:** stateless; no database or persistent storage.
 
 ## Repository layout
@@ -303,6 +328,8 @@ src/
   DrishtiRemote.Platform.Windows/  Win32 screen capture (GDI BitBlt + SkiaSharp JPEG), SendInput injection,
                                    clipboard, Start with Windows, secure-desktop detection, UAC elevation,
                                    Windows service host and interactive-session helper launcher
+  DrishtiRemote.Platform.Linux/    Linux X11 capture (Xlib) + XTest input, Wayland grim capture + uinput input,
+                                   wl-clipboard/xclip text clipboard, XDG autostart, LSB/evdev key maps
   DrishtiRemote.Server/            ASP.NET Core relay/rendezvous server (WebSockets)
   DrishtiRemote.App/               Avalonia 12 desktop UI (net11.0-windows, AssemblyName DrishtiRemote)
 tests/
@@ -312,6 +339,7 @@ assets/branding/                   Canonical app/relay icon (SVG, multi-size ICO
 scripts/build.ps1                  Resource-capped local build helper
 scripts/relay.ps1                  One-command local relay server (foreground/background/status/stop)
 scripts/service.ps1                Windows service install/uninstall/start/stop/status helper
+packaging/linux/                   udev rule for /dev/uinput and a sample user systemd unit for --host
 Dockerfile, docker-compose.yml     Relay server container build
 deploy/Caddyfile.example           Reverse-proxy TLS example
 ```
@@ -332,7 +360,7 @@ Docker files: `Dockerfile`, `docker-compose.yml`, and `deploy/Caddyfile.example`
 
 Implemented: SRP-6a + AES-256-GCM end-to-end sessions, rotating OTP with host approval, unattended verifier, direct TCP with happy-eyeballs IPv6/IPv4 fallback, LAN discovery, self-hosted relay with optional UDP hole punching, direct P2P upgrade and mid-session relay failover, optional HTTP proxy for relay WebSockets, multi-monitor, adaptive JPEG streaming, clipboard sync (text, images, copied files), resumable file transfer in both directions, encrypted in-session chat, opt-in host system-audio forwarding with viewer mute, fullscreen, history, settings, theme, Windows capture/input, Windows service/headless unattended host, UAC elevation restart and secure-desktop pause/notice, opt-in in-app updates with verified downloads, local session recording with in-app playback.
 
-Planned: Android/Linux hosts, hardware video encoding, audio compression/bidirectional audio, code signing, SPAKE2/Noise and an external security audit. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Planned: Android host, Linux xdg-desktop-portal/PipeWire Wayland capture, Linux audio and clipboard images/files, hardware video encoding, audio compression/bidirectional audio, code signing, SPAKE2/Noise and an external security audit. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Future transport direction (libp2p)
 
