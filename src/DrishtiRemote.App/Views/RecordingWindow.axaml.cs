@@ -44,6 +44,31 @@ public partial class RecordingWindow : Window
         }
     }
 
+    private async void OnExportMovClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Export recording as MOV",
+                SuggestedFileName = Path.GetFileNameWithoutExtension(_viewModel.FilePath) + ".mov",
+                DefaultExtension = "mov",
+                FileTypeChoices = [new FilePickerFileType("QuickTime movie (MJPEG, variable frame rate)") { Patterns = ["*.mov"] }],
+            });
+            var destination = file?.TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(destination))
+            {
+                return;
+            }
+
+            await _viewModel.ExportMovAsync(destination);
+        }
+        catch (Exception ex)
+        {
+            _viewModel.ReportExportError($"Export failed: {ex.Message}");
+        }
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         if (!_disposed)

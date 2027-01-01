@@ -48,9 +48,19 @@
           <Button Grid.Column="0" Classes="primary" Content="{Binding PlayPauseButtonText}" Command="{Binding TogglePlayCommand}" MinWidth="84" />
           <Slider Grid.Column="1" Minimum="0" Maximum="{Binding DurationMs}" Value="{Binding PositionMs, Mode=TwoWay}" VerticalAlignment="Center" />
           <TextBlock Grid.Column="2" Text="{Binding PositionText}" Classes="mono" VerticalAlignment="Center" />
-          <Button Grid.Column="3" Classes="secondary" Content="{Binding ExportButtonText}"
-                  Click="OnExportClick" IsEnabled="{Binding CanExport}" MinWidth="120"
-                  ToolTip.Tip="Export this recording as a standard Motion JPEG AVI file" />
+          <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8">
+            <ComboBox ItemsSource="{Binding ExportResolutionOptions}"
+                      SelectedItem="{Binding SelectedExportResolution, Mode=TwoWay}"
+                      IsEnabled="{Binding CanExport}"
+                      Width="118" VerticalAlignment="Center"
+                      ToolTip.Tip="MOV export resolution (Original copies JPEG frames unchanged)" />
+            <Button Classes="secondary" Content="{Binding ExportButtonText}"
+                    Click="OnExportClick" IsEnabled="{Binding CanExport}" MinWidth="100"
+                    ToolTip.Tip="Export this recording as a constant-rate Motion JPEG AVI file" />
+            <Button Classes="secondary" Content="{Binding ExportMovButtonText}"
+                    Click="OnExportMovClick" IsEnabled="{Binding CanExport}" MinWidth="100"
+                    ToolTip.Tip="Export as a variable-frame-rate QuickTime MOV (MJPEG); choose a resolution to re-encode" />
+          </StackPanel>
         </Grid>
         <ProgressBar Minimum="0" Maximum="100" Value="{Binding ExportProgressPercent}" Height="6"
                      IsVisible="{Binding IsExportProgressVisible}" />

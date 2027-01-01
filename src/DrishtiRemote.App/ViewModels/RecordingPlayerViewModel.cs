@@ -27,6 +27,7 @@ public sealed class RecordingPlayerViewModel : ObservableObject, IDisposable
     private string _exportStatusMessage = string.Empty;
     private bool _isExportStatusSuccess;
     private bool _isExportStatusError;
+    private string _selectedExportResolution = "Original";
 
     public RecordingPlayerViewModel(string filePath)
     {
@@ -65,6 +66,7 @@ public sealed class RecordingPlayerViewModel : ObservableObject, IDisposable
             {
                 OnPropertyChanged(nameof(CanExport));
                 OnPropertyChanged(nameof(ExportButtonText));
+                OnPropertyChanged(nameof(ExportMovButtonText));
                 OnPropertyChanged(nameof(IsExportProgressVisible));
                 CancelExportCommand.RaiseCanExecuteChanged();
             }
@@ -74,6 +76,28 @@ public sealed class RecordingPlayerViewModel : ObservableObject, IDisposable
     public bool CanExport => !IsExporting && _recording.Frames.Count > 0;
 
     public string ExportButtonText => IsExporting ? "Exporting..." : "Export AVI";
+
+    public string ExportMovButtonText => IsExporting ? "Exporting..." : "Export MOV";
+
+    public IReadOnlyList<string> ExportResolutionOptions { get; } = ["Original", "1920 px", "1280 px", "720 px"];
+
+    /// <summary>Longest-side cap used when exporting MOV (Original copies JPEG frames unchanged).</summary>
+    public string SelectedExportResolution
+    {
+        get => _selectedExportResolution;
+        set => SetProperty(ref _selectedExportResolution, string.IsNullOrWhiteSpace(value) ? "Original" : value);
+    }
+
+    public RecordingExportOptions CurrentExportOptions() => new()
+    {
+        MaxDimension = SelectedExportResolution switch
+        {
+            "1920 px" => 1920,
+            "1280 px" => 1280,
+            "720 px" => 720,
+            _ => 0,
+        },
+    };
 
     public bool IsExportProgressVisible => IsExporting;
 
@@ -110,7 +134,22 @@ public sealed class RecordingPlayerViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Exports the recording to a standard MJPEG AVI file (temp .part then atomic move).</summary>
-    public async Task<RecordingExportResult> ExportAviAsync(string outputPath)
+    public Task<RecordingExportResult> ExportAviAsync(string outputPath) =>
+        RunExportAsync((progress, token) => Task.Run(
+            () => RecordingAviExporter.Export(_recording, outputPath, progress, token),
+            token));
+
+    /// <summary>
+    /// Exports the recording to a variable-framerate QuickTime MOV (MJPEG), optionally re-encoding
+    /// frames to a capped resolution with [RecordingExportOptions.MaxDimension].
+    /// </summary>
+    public Task<RecordingExportResult> ExportMovAsync(string outputPath, RecordingExportOptions? options = null) =>
+        RunExportAsync((progress, token) => Task.Run(
+            () => RecordingMovExporter.Export(_recording, outputPath, options ?? CurrentExportOptions(), progress, token),
+            token));
+
+    private async Task<RecordingExportResult> RunExportAsync(
+        Func<IProgress<double>, CancellationToken, Task<RecordingExportResult>> exportAsync)
     {
         if (Volatile.Read(ref _disposed) != 0)
         {
@@ -130,8 +169,7 @@ public sealed class RecordingPlayerViewModel : ObservableObject, IDisposable
         try
         {
             var progress = new DispatcherExportProgress(value => ExportProgressPercent = value);
-            var result = await Task.Run(
-                () => RecordingAviExporter.Export(_recording, outputPath, progress, cts.Token)).ConfigureAwait(true);
+            var result = await exportAsync(progress, cts.Token).ConfigureAwait(true);
             if (Volatile.Read(ref _disposed) != 0)
             {
                 return result;
