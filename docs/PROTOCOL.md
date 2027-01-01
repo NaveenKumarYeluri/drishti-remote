@@ -103,12 +103,13 @@ The same handshake runs over direct TCP and relayed sessions. `I` is the SRP ide
 ### 1. Controller → host: `hello`
 
 ```json
-{ "t": "hello", "v": 1, "auth": "code", "name": "Controller name", "viewOnly": false }
+{ "t": "hello", "v": 1, "auth": "code", "name": "Controller name", "viewOnly": false, "supportsAdpcmAudio": true }
 ```
 
 - `auth` is `"code"` (attended) or `"password"` (unattended).
 - `name` is trimmed to 64 characters; empty becomes `"Controller"`.
 - `viewOnly` is optional (default `false`). When `true`, the host requests a view-only session: no remote input, clipboard sync, or file transfer for the whole session. Older hosts ignore the unknown field.
+- `supportsAdpcmAudio` is optional (default `false`). New controllers send `true`; the host may then encode system audio with IMA ADPCM (packet kind 7, `session_info.audioCodec = "adpcm"`). Older hosts ignore the field and keep sending PCM.
 
 ### 2. Host → controller: `challenge`
 
@@ -221,9 +222,23 @@ Chunks travel in either direction (controller → host for controller-initiated 
 
 PNG image bytes: the payload must start with the 8-byte PNG signature and be at most 12 MiB (`ClipboardRules.MaxImageBytes`). Sent in either direction for clipboard image sync; invalid or oversized packets are ignored by the decoder. Older peers ignore unknown packet kinds, so text sync remains compatible.
 
-### Packet kind 6 — audio (host → controller)
+### Packet kind 6 — audio PCM (host → controller)
 
 Raw PCM: 48 kHz, 16-bit signed little-endian, 2 channels (4 bytes per stereo frame). The payload must be non-empty, aligned to whole stereo frames, and at most 16 KiB (`AudioRules.MaxChunkBytes`); normal capture chunks are 20 ms = 3840 bytes. Sent only by the host, only after `session_info` advertised `supportsAudio: true` (the host user enabled **Share system audio** and capture started), and only when the session is still active. Invalid, misaligned, empty, or oversized packets are dropped by the decoder. Audio remains available in view-only sessions; older peers ignore the unknown packet kind.
+
+### Packet kind 7 — audio ADPCM (host → controller)
+
+IMA ADPCM compressed audio is sent by the host only when the controller advertised `"supportsAdpcmAudio": true` in its pre-session `hello` and the host advertised `"audioCodec": "adpcm"` together with `"supportsAudio": true` in `session_info`. Otherwise the host sends legacy PCM (packet kind 6) for compatibility.
+
+Each packet is an independently decodable block of 1–4096 stereo frames (~4:1 vs PCM):
+
+- bytes 0–1: frame count (uint16 LE)
+- bytes 2–3: reserved (0)
+- bytes 4–7: channel 0 header: initial predictor (int16 LE), step index (uint8, 0–88), reserved (0)
+- bytes 8–11: channel 1 header (same layout)
+- then `frames / 2` nibble bytes for channel 0 followed by `frames / 2` nibble bytes for channel 1 (low nibble first; 4-bit IMA codes).
+
+Payload length must be `12 + 2 * (frames / 2)`; invalid frame counts, lengths, or step indices (> 88) are dropped by the decoder. The controller decodes each block to 48 kHz/16-bit/stereo PCM before raising `AudioReceived`, so playback is unchanged. A normal 20 ms stereo chunk (3840 PCM bytes) becomes 972 bytes. Legacy controllers ignore unknown packet kind 7, and new controllers ignore kind 7 unless `session_info.audioCodec` is `"adpcm"`. Audio remains available in view-only sessions.
 
 ## Control messages
 
@@ -256,7 +271,7 @@ Host → controller:
 
 | `type` | Fields | Meaning |
 |---|---|---|
-| `session_info` | `hostName`, `platform`, `version`, `displays[]`, `supportsClipboard`, `supportsFileTransfer`, `supportsAudio`, `viewOnly`, `protocolVersion` | Session metadata; video starts after this; may be re-sent during a session with an updated `displays` list when the display layout/rotation changes (controllers replace their display list live); `supportsAudio` is omitted/false unless the host enabled system-audio sharing and capture started |
+| `session_info` | `hostName`, `platform`, `version`, `displays[]`, `supportsClipboard`, `supportsFileTransfer`, `supportsAudio`, `audioCodec?`, `viewOnly`, `protocolVersion` | Session metadata; video starts after this; may be re-sent during a session with an updated `displays` list when the display layout/rotation changes (controllers replace their display list live); `supportsAudio` is omitted/false unless the host enabled system-audio sharing and capture started; `audioCodec` is `"adpcm"` only when compressed audio was negotiated, otherwise omitted (PCM) |
 | `accepted` | `viewOnly` | Approval succeeded (sent before `session_info`) |
 | `rejected` | `reason` | Approval denied/timed out (`rejected`, `approval_timeout`) |
 | `pong` | `id`, `hostTimeMs` | Latency response |
@@ -284,9 +299,9 @@ Clipboard sync runs in both directions and supports plain text, PNG images, and 
 
 ### Audio streaming (host → controller, opt-in)
 
-When the host user enables **Settings → Hosting & network → Share system audio** (off by default, `AppSettings.ShareAudio` / `HostOptions.ShareAudio`), the host captures the Windows default playback device (WASAPI loopback) for each session. `AudioPcmConverter` converts the device mix format (float or integer PCM at the device rate and channel count) to 48 kHz, 16-bit stereo little-endian PCM. Capture is cut into 20 ms chunks (`AudioRules.ChunkBytes` = 3840 bytes) and forwarded through a bounded 32-slot drop-oldest channel after `session_info` has been sent, as packet kind 6. Capture stops when the session ends or its task is cancelled; any start failure simply leaves `supportsAudio` false and the session continues without audio. There is no controller → host audio.
+When the host user enables **Settings → Hosting & network → Share system audio** (off by default, `AppSettings.ShareAudio` / `HostOptions.ShareAudio`), the host captures the Windows default playback device (WASAPI loopback) for each session. `AudioPcmConverter` converts the device mix format (float or integer PCM at the device rate and channel count) to 48 kHz, 16-bit stereo little-endian PCM. Capture is cut into 20 ms chunks (`AudioRules.ChunkBytes` = 3840 bytes) and forwarded through a bounded 32-slot drop-oldest channel after `session_info` has been sent. If the controller hello advertised `supportsAdpcmAudio: true`, the host sends each chunk as an IMA ADPCM block in packet kind 7 (~972 bytes for 20 ms) and advertises `audioCodec: "adpcm"` in `session_info`; otherwise it sends packet kind 6 PCM unchanged. Capture stops when the session ends or its task is cancelled; any start failure simply leaves `supportsAudio` false and the session continues without audio. There is no controller → host audio.
 
-`ControllerService` raises `AudioReceived` for valid audio packets only when the connected host advertised `supportsAudio: true`; a malformed packet is ignored by the decoder, and unadvertised audio from an older or misbehaving host is ignored after decoding. The viewer programs `WindowsAudioPlayback` (48 kHz/16-bit/stereo, 500 ms buffer) on the first valid chunk, starts at volume 80 (`AudioRules.DefaultVolume`), and the **Mute / Unmute** toolbar toggle switches volume between 0 and 80. If playback cannot start, the viewer shows `Audio playback is unavailable on this PC.` once and ignores further audio for that session. Playback stops when the session closes or the viewer is disposed. Audio is never written to session recordings or logs.
+`ControllerService` raises `AudioReceived` with PCM only when the connected host advertised `supportsAudio: true`; ADPCM blocks are decoded (`AudioAdpcmCodec`, max 4096 frames/block) and malformed packets are ignored, and unadvertised audio from an older or misbehaving host is ignored after decoding. Legacy controllers never advertise ADPCM and keep receiving PCM; new controllers ignore kind 7 unless `session_info.audioCodec` is `"adpcm"`. The viewer programs `WindowsAudioPlayback` (48 kHz/16-bit/stereo, 500 ms buffer) on the first valid chunk, starts at volume 80 (`AudioRules.DefaultVolume`), and the **Mute / Unmute** toolbar toggle switches volume between 0 and 80. If playback cannot start, the viewer shows `Audio playback is unavailable on this PC.` once and ignores further audio for that session. Playback stops when the session closes or the viewer is disposed. Audio is never written to session recordings or logs.
 
 ### In-session chat
 
