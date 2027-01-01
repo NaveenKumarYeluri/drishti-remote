@@ -91,6 +91,56 @@ jobs:
             artifacts/DrishtiRemote-win-x64.zip.sha256
           if-no-files-found: error
 
+  app-linux:
+    name: Publish Linux app (linux-x64)
+    needs: build-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Resolve app version
+        shell: bash
+        run: |
+          ref="${{ github.ref_name }}"
+          if [[ "$ref" == v* ]]; then version="${ref#v}"; else version="0.1.0-dev"; fi
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+          echo "App version: $version"
+
+      - name: Publish Linux app (self-contained)
+        run: dotnet publish src/DrishtiRemote.App/DrishtiRemote.App.csproj -c Release -f net11.0 -r linux-x64 --self-contained true -p:PublishReadyToRun=false -p:TargetFrameworks=net11.0 -p:Version=${{ env.APP_VERSION }} -o publish/linux
+
+      - name: Publish relay server beside app (framework-dependent)
+        run: dotnet publish src/DrishtiRemote.Server/DrishtiRemote.Server.csproj -c Release -r linux-x64 --self-contained false -p:PublishReadyToRun=false -p:UseAppHost=false -o publish/linux/relay
+
+      - name: Include Linux packaging helpers
+        run: |
+          mkdir -p publish/linux/packaging/linux
+          cp packaging/linux/99-drishti-uinput.rules publish/linux/packaging/linux/
+          cp packaging/linux/drishti-remote-host.service publish/linux/packaging/linux/
+
+      - name: Archive Linux app
+        run: |
+          mkdir -p artifacts
+          tar -czf artifacts/DrishtiRemote-linux-x64.tar.gz -C publish/linux .
+          hash=$(sha256sum artifacts/DrishtiRemote-linux-x64.tar.gz | awk '{print $1}')
+          echo "$hash  DrishtiRemote-linux-x64.tar.gz" > artifacts/DrishtiRemote-linux-x64.tar.gz.sha256
+          cat artifacts/DrishtiRemote-linux-x64.tar.gz.sha256
+
+      - name: Upload Linux app artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: DrishtiRemote-linux-x64
+          path: |
+            artifacts/DrishtiRemote-linux-x64.tar.gz
+            artifacts/DrishtiRemote-linux-x64.tar.gz.sha256
+          if-no-files-found: error
+
   server:
     name: Publish server (${{ matrix.rid }})
     needs: build-test
@@ -140,7 +190,7 @@ jobs:
   release:
     name: Create GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [app, server]
+    needs: [app, app-linux, server]
     runs-on: ubuntu-latest
     permissions:
       contents: write

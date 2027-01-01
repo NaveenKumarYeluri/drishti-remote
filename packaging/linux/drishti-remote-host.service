@@ -1,0 +1,14 @@
+[Unit]
+Description=Drishti Remote headless unattended host
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+# Adjust ExecStart to the folder where you extracted DrishtiRemote-linux-x64.tar.gz.
+ExecStart=%h/.local/share/DrishtiRemote/DrishtiRemote --host
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

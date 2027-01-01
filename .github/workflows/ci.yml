@@ -47,6 +47,51 @@ jobs:
           path: TestResults/*.trx
           if-no-files-found: ignore
 
+  linux-build:
+    name: Build Linux app (X11/Wayland backends)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+          cache: true
+          cache-dependency-path: |
+            **/*.csproj
+            global.json
+
+      - name: Restore Linux projects
+        run: |
+          dotnet restore src/DrishtiRemote.Platform.Linux/DrishtiRemote.Platform.Linux.csproj
+          dotnet restore src/DrishtiRemote.App/DrishtiRemote.App.csproj -p:TargetFrameworks=net11.0
+
+      - name: Build Linux platform and app
+        run: |
+          dotnet build src/DrishtiRemote.Platform.Linux/DrishtiRemote.Platform.Linux.csproj -c Release --no-restore -m:2 -p:UseSharedCompilation=false
+          dotnet build src/DrishtiRemote.App/DrishtiRemote.App.csproj -c Release -f net11.0 --no-restore -m:2 -p:UseSharedCompilation=false
+
+      - name: Publish Linux app
+        run: |
+          dotnet publish src/DrishtiRemote.App/DrishtiRemote.App.csproj -c Release -f net11.0 -r linux-x64 --self-contained false -p:PublishReadyToRun=false -p:TargetFrameworks=net11.0 -o publish/linux
+          dotnet publish src/DrishtiRemote.Server/DrishtiRemote.Server.csproj -c Release -r linux-x64 --self-contained false -p:UseAppHost=false -o publish/linux/relay
+
+      - name: Smoke test Linux help and headless host
+        run: |
+          dotnet publish/linux/DrishtiRemote.dll --help
+          tmp="$(mktemp -d)"
+          cat > "$tmp/settings.json" <<'JSON'
+          {"schemaVersion":1,"deviceId":"123456789","displayName":"CI Linux Host","enableRelay":false,"enableDirectListener":true,"enableLanDiscovery":false,"directPort":47821,"history":[],"savedDevices":[]}
+          JSON
+          dotnet publish/linux/DrishtiRemote.dll --host --settings-directory "$tmp" --log-directory "$tmp/logs" &
+          pid=$!
+          for i in $(seq 1 40); do grep -q "Headless unattended host started" "$tmp/logs/drishti.log" 2>/dev/null && break; sleep 0.5; done
+          grep "Headless unattended host started" "$tmp/logs/drishti.log"
+          kill "$pid" || true
+          wait "$pid" || true
+
   docker:
     name: Server Docker image
     runs-on: ubuntu-latest

@@ -1,0 +1,7 @@
+# Drishti Remote - allow local desktop users to inject input through /dev/uinput
+# on Wayland sessions. Install with:
+#   sudo cp 99-drishti-uinput.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+#   sudo modprobe uinput
+# Then sign out and back in (or run `newgrp input`) so the user picks up the input group.
+KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"
