@@ -1077,7 +1077,8 @@ public sealed class HostService : IAsyncDisposable
                 result.ViewOnly,
                 audioCapture,
                 result.ControllerName,
-                RequestFileOfferAsync);
+                RequestFileOfferAsync,
+                result.ControllerSupportsAdpcmAudio);
             runner.ChatMessageReceived += text => AddChatMessage(id, new HostChatMessage(true, text, DateTimeOffset.UtcNow));
             Action? onFailover = null;
             if (transport is FailoverTransport failoverTransport)

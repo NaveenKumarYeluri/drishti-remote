@@ -127,17 +127,96 @@ public class AudioTests
             Type = ControlTypes.SessionInfo,
             HostName = "Studio PC",
             SupportsAudio = true,
+            AudioCodec = AudioAdpcmCodec.CodecAdpcm,
         };
 
         var json = ControlMessageSerializer.Serialize(message);
         Assert.Contains("\"supportsAudio\":true", json);
+        Assert.Contains("\"audioCodec\":\"adpcm\"", json);
         var decoded = ControlMessageSerializer.Deserialize(json);
         Assert.NotNull(decoded);
         Assert.True(decoded!.SupportsAudio);
+        Assert.Equal(AudioAdpcmCodec.CodecAdpcm, decoded.AudioCodec);
 
         var legacy = ControlMessageSerializer.Deserialize("{\"type\":\"session_info\",\"hostName\":\"Old PC\"}");
         Assert.NotNull(legacy);
         Assert.Null(legacy!.SupportsAudio);
+        Assert.Null(legacy.AudioCodec);
+    }
+
+    [Fact]
+    public void AudioAdpcmCodec_KnownVectorEncodesAndDecodesIdentically()
+    {
+        var pcm = Convert.FromHexString("000018fce8030cfed0070000b80bf401d007e803e803dc050000d00718fcc409");
+        var expectedAdpcm = Convert.FromHexString("080000000000000018fc00007777e70e77777707");
+        var expectedDecoded = Convert.FromHexString("000018fc0b0023fc290041fc680080fcf00008fd15022dfef2ffa40027fcf105");
+
+        var encoded = AudioAdpcmCodec.EncodeChunk(pcm);
+        Assert.Equal(expectedAdpcm, encoded);
+        Assert.True(AudioAdpcmCodec.IsValidEncodedChunk(encoded));
+        Assert.Equal(expectedDecoded, AudioAdpcmCodec.DecodeChunk(encoded));
+    }
+
+    [Fact]
+    public void AudioAdpcmCodec_CompressesStereoChunkAndRoundTripsWithinError()
+    {
+        var pcm = new byte[AudioRules.ChunkBytes];
+        for (var frame = 0; frame < AudioRules.ChunkBytes / AudioRules.FrameBytes; frame++)
+        {
+            var left = (short)Math.Round(12000 * Math.Sin(2 * Math.PI * frame / 50));
+            var right = (short)Math.Round(9000 * Math.Cos(2 * Math.PI * frame / 80));
+            BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(frame * 4), left);
+            BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(frame * 4 + 2), right);
+        }
+
+        var encoded = AudioAdpcmCodec.EncodeChunk(pcm);
+        Assert.Equal(972, encoded.Length);
+        Assert.InRange(pcm.Length / (double)encoded.Length, 3.9, 4.1);
+        Assert.True(AudioAdpcmCodec.IsValidEncodedChunk(encoded));
+
+        var decoded = AudioAdpcmCodec.DecodeChunk(encoded);
+        Assert.NotNull(decoded);
+        Assert.Equal(pcm.Length, decoded!.Length);
+        long totalError = 0;
+        for (var i = 0; i < pcm.Length; i += 2)
+        {
+            var originalSample = BinaryPrimitives.ReadInt16LittleEndian(pcm.AsSpan(i));
+            var decodedSample = BinaryPrimitives.ReadInt16LittleEndian(decoded.AsSpan(i));
+            totalError += Math.Abs(originalSample - decodedSample);
+        }
+
+        var meanError = totalError / (pcm.Length / 2.0);
+        Assert.InRange(meanError, 0, 500);
+    }
+
+    [Fact]
+    public void AudioAdpcmPacket_RoundTripsAndRejectsInvalidBlocks()
+    {
+        var pcm = new byte[AudioRules.ChunkBytes];
+        for (var i = 0; i < pcm.Length; i += 2)
+        {
+            BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(i), (short)((i * 37) % 8000 - 4000));
+        }
+
+        var adpcm = AudioAdpcmCodec.EncodeChunk(pcm);
+        var packet = SessionPacketCodec.EncodeAudioAdpcm(adpcm);
+        Assert.Equal((byte)PacketKind.AudioAdpcm, packet[0]);
+        var decoded = Assert.IsType<SessionPacket.AudioAdpcm>(SessionPacketCodec.Decode(packet));
+        Assert.Equal(adpcm, decoded.Data);
+
+        Assert.Throws<ArgumentException>(() => AudioAdpcmCodec.EncodeChunk([]));
+        Assert.Throws<ArgumentException>(() => AudioAdpcmCodec.EncodeChunk(new byte[3]));
+        Assert.Throws<ArgumentException>(() => AudioAdpcmCodec.EncodeChunk(new byte[AudioRules.MaxChunkBytes + 4]));
+        Assert.Throws<ArgumentNullException>(() => SessionPacketCodec.EncodeAudioAdpcm(null!));
+        Assert.Throws<ArgumentException>(() => SessionPacketCodec.EncodeAudioAdpcm([1, 2, 3]));
+        Assert.Null(AudioAdpcmCodec.DecodeChunk([]));
+        Assert.Null(AudioAdpcmCodec.DecodeChunk(new byte[12]));
+        Assert.Null(SessionPacketCodec.Decode([(byte)PacketKind.AudioAdpcm, 1, 2, 3]));
+
+        var badStep = (byte[])adpcm.Clone();
+        badStep[6] = 99;
+        Assert.Null(AudioAdpcmCodec.DecodeChunk(badStep));
+        Assert.Null(SessionPacketCodec.Decode([(byte)PacketKind.AudioAdpcm, .. badStep]));
     }
 
     [Fact]

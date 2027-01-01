@@ -18,7 +18,7 @@ public sealed class HostAuthOptions
     public Func<string>? OneTimeCodeProvider { get; init; }
 }
 
-public sealed record AuthContext(string ControllerName, string AuthMode, TransportKind TransportKind, bool IsUnattended, bool ViewOnly = false);
+public sealed record AuthContext(string ControllerName, string AuthMode, TransportKind TransportKind, bool IsUnattended, bool ViewOnly = false, bool SupportsAdpcmAudio = false);
 
 public sealed record HostHandshakeResult
 {
@@ -30,6 +30,7 @@ public sealed record HostHandshakeResult
     public string ControllerName { get; init; } = "Controller";
     public bool IsUnattended { get; init; }
     public bool ViewOnly { get; init; }
+    public bool ControllerSupportsAdpcmAudio { get; init; }
 
     public static HostHandshakeResult Fail(string code, string? message = null, string authMode = ControlTypes.AuthCode, string controllerName = "Controller") =>
         new() { Success = false, ErrorCode = code, ErrorMessage = message ?? HandshakeErrors.ToUserMessage(code), AuthMode = authMode, ControllerName = controllerName };
@@ -133,6 +134,7 @@ public static class SessionHandshake
 
             controllerName = SanitizeName(GetString(helloDoc.RootElement, "name"));
             var requestedViewOnly = GetBool(helloDoc.RootElement, "viewOnly");
+            var supportsAdpcmAudio = GetBool(helloDoc.RootElement, "supportsAdpcmAudio");
             var requestedAuth = GetString(helloDoc.RootElement, "auth");
             if (requestedAuth != ControlTypes.AuthCode && requestedAuth != ControlTypes.AuthPassword)
             {
@@ -238,7 +240,7 @@ public static class SessionHandshake
                 approvalCts.CancelAfter(approvalTimeout ?? DefaultApprovalTimeout);
                 try
                 {
-                    var context = new AuthContext(controllerName, authMode, transport.Kind, IsUnattended: false, ViewOnly: requestedViewOnly);
+                    var context = new AuthContext(controllerName, authMode, transport.Kind, IsUnattended: false, ViewOnly: requestedViewOnly, SupportsAdpcmAudio: supportsAdpcmAudio);
                     approved = await approveAsync(context, approvalCts.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (approvalCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -290,6 +292,7 @@ public static class SessionHandshake
                 ControllerName = controllerName,
                 IsUnattended = isUnattended,
                 ViewOnly = requestedViewOnly,
+                ControllerSupportsAdpcmAudio = supportsAdpcmAudio,
             };
         }
         catch (OperationCanceledException) when (handshakeCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -310,7 +313,8 @@ public static class SessionHandshake
         CancellationToken cancellationToken = default,
         TimeSpan? handshakeTimeout = null,
         TimeSpan? approvalTimeout = null,
-        bool viewOnly = false)
+        bool viewOnly = false,
+        bool supportsAdpcmAudio = true)
     {
         ArgumentNullException.ThrowIfNull(transport);
         if (authMode != ControlTypes.AuthCode && authMode != ControlTypes.AuthPassword)
@@ -332,14 +336,20 @@ public static class SessionHandshake
         try
         {
             // 1. Say hello, ask for a challenge
-            await SendJsonAsync(transport, new Dictionary<string, object?>
+            var helloPayload = new Dictionary<string, object?>
             {
                 ["t"] = "hello",
                 ["v"] = ProtocolVersion,
                 ["auth"] = authMode,
                 ["name"] = controllerName,
                 ["viewOnly"] = viewOnly,
-            }, ct).ConfigureAwait(false);
+            };
+            if (supportsAdpcmAudio)
+            {
+                helloPayload["supportsAdpcmAudio"] = true;
+            }
+
+            await SendJsonAsync(transport, helloPayload, ct).ConfigureAwait(false);
 
             var challengeText = await ReceiveTextAsync(transport, ct).ConfigureAwait(false);
             if (challengeText is null)

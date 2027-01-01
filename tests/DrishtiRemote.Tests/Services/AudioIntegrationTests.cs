@@ -106,6 +106,8 @@ public class AudioIntegrationTests
 
         Assert.Equal(1, factoryCalls);
         Assert.True(controller.Info!.SupportsAudio);
+        Assert.True(controller.Info.SupportsAdpcmAudio);
+        Assert.Equal(AudioAdpcmCodec.CodecAdpcm, controller.Info.AudioCodec);
         Assert.True(controller.Info.SupportsClipboard);
         Assert.True(controller.Info.SupportsFileTransfer);
 
@@ -200,6 +202,86 @@ public class AudioIntegrationTests
         Assert.True(result.Success, result.ErrorMessage ?? result.ErrorCode);
         Assert.False(result.Info!.SupportsAudio);
         _ = await firstFrame.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Host_ControllerWithoutAdpcmSupport_FallsBackToPcmAudio()
+    {
+        var port = TestPorts.GetFreeTcpPort();
+        var audio = new FakeAudioCapture();
+        await using var host = await StartHostAsync(BaseOptions(port, shareAudio: true), () => audio);
+
+        var received = new ConcurrentQueue<byte[]>();
+        var firstChunk = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var controller = new ControllerService();
+        controller.VideoFrameReceived += _ => { };
+        controller.AudioReceived += pcm =>
+        {
+            received.Enqueue(pcm);
+            firstChunk.TrySetResult(pcm);
+        };
+        var result = await controller.ConnectAsync(new ControllerConnectRequest
+        {
+            Mode = ConnectionMode.Direct,
+            Target = $"127.0.0.1:{port}",
+            Secret = host.CurrentCode,
+            AuthMode = ControlTypes.AuthCode,
+            ControllerName = "Legacy PCM Controller",
+            EnableAudioAdpcm = false,
+        });
+        Assert.True(result.Success, result.ErrorMessage ?? result.ErrorCode);
+        await TestPorts.WaitUntilAsync(
+            () => host.Status.Sessions.Any(s => s.ControllerName == "Legacy PCM Controller"),
+            what: "host session for legacy PCM controller");
+
+        Assert.True(controller.Info!.SupportsAudio);
+        Assert.False(controller.Info.SupportsAdpcmAudio);
+        Assert.Equal(AudioAdpcmCodec.CodecPcm, controller.Info.AudioCodec);
+
+        var first = FakeAudioCapture.NewChunk(0x31);
+        audio.Emit(first);
+        var gotFirst = await firstChunk.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(first, gotFirst);
+
+        var second = FakeAudioCapture.NewChunk(0x62);
+        audio.Emit(second);
+        await TestPorts.WaitUntilAsync(() => received.Count >= 2, what: "second PCM audio chunk delivered");
+        Assert.Equal(second, received.Last());
+    }
+
+    [Fact]
+    public async Task Host_AdpcmController_ReceivesDecodedPcmAudio()
+    {
+        var port = TestPorts.GetFreeTcpPort();
+        var audio = new FakeAudioCapture();
+        await using var host = await StartHostAsync(BaseOptions(port, shareAudio: true), () => audio);
+
+        var received = new ConcurrentQueue<byte[]>();
+        var firstChunk = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var controller = await ConnectAsync(host, port, "ADPCM Audio Controller", received);
+        controller.AudioReceived += pcm => firstChunk.TrySetResult(pcm);
+        try
+        {
+            Assert.True(controller.Info!.SupportsAdpcmAudio);
+            var source = new byte[AudioRules.ChunkBytes];
+            for (var frame = 0; frame < AudioRules.ChunkBytes / AudioRules.FrameBytes; frame++)
+            {
+                var left = (short)Math.Round(10000 * Math.Sin(2 * Math.PI * frame / 40));
+                var right = (short)Math.Round(7000 * Math.Cos(2 * Math.PI * frame / 55));
+                System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(source.AsSpan(frame * 4), left);
+                System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(source.AsSpan(frame * 4 + 2), right);
+            }
+
+            audio.Emit(source);
+            var got = await firstChunk.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var expected = AudioAdpcmCodec.DecodeChunk(AudioAdpcmCodec.EncodeChunk(source));
+            Assert.NotNull(expected);
+            Assert.Equal(expected, got);
+        }
+        finally
+        {
+            await controller.DisposeAsync();
+        }
     }
 
     [Fact]

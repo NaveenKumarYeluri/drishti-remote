@@ -38,6 +38,7 @@ internal sealed class HostSessionRunner
     private readonly Func<HostFileOfferPrompt, CancellationToken, Task<bool>>? _requestFileOffer;
     private volatile bool _autoAcceptIncomingFiles;
     private bool _audioSupported;
+    private readonly bool _controllerSupportsAdpcmAudio;
     private readonly string _receiveDirectory;
     private readonly ConcurrentDictionary<Guid, IncomingFile> _incomingFiles = new();
     private readonly object _incomingOfferGate = new();
@@ -78,7 +79,8 @@ internal sealed class HostSessionRunner
         bool viewOnly = false,
         IAudioCapture? audioCapture = null,
         string controllerName = "",
-        Func<HostFileOfferPrompt, CancellationToken, Task<bool>>? requestFileOffer = null)
+        Func<HostFileOfferPrompt, CancellationToken, Task<bool>>? requestFileOffer = null,
+        bool controllerSupportsAdpcmAudio = false)
     {
         _session = session;
         _capture = capture;
@@ -86,6 +88,7 @@ internal sealed class HostSessionRunner
         _clipboard = clipboard;
         _audioCapture = audioCapture;
         _viewOnly = viewOnly;
+        _controllerSupportsAdpcmAudio = controllerSupportsAdpcmAudio;
         _controllerName = string.IsNullOrWhiteSpace(controllerName) ? "Controller" : controllerName.Trim();
         _requestFileOffer = requestFileOffer;
         _autoAcceptIncomingFiles = options.AutoAcceptFiles;
@@ -952,6 +955,7 @@ internal sealed class HostSessionRunner
             SupportsClipboard = !_viewOnly,
             SupportsFileTransfer = !_viewOnly,
             SupportsAudio = _audioSupported,
+            AudioCodec = _audioSupported && _controllerSupportsAdpcmAudio ? AudioAdpcmCodec.CodecAdpcm : null,
             Displays = displays,
         }, ct).ConfigureAwait(false);
         _infoSent.TrySetResult();
@@ -1045,7 +1049,14 @@ internal sealed class HostSessionRunner
                     continue;
                 }
 
-                await _session.SendAudioAsync(chunk, ct).ConfigureAwait(false);
+                if (_controllerSupportsAdpcmAudio)
+                {
+                    await _session.SendAudioAdpcmAsync(AudioAdpcmCodec.EncodeChunk(chunk), ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    await _session.SendAudioAsync(chunk, ct).ConfigureAwait(false);
+                }
             }
         }
         catch (OperationCanceledException)

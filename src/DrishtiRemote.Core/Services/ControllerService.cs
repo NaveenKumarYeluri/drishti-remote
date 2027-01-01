@@ -49,6 +49,9 @@ public sealed class ControllerConnectRequest
 
     /// <summary>Folder where files sent by the host are saved. Defaults to Downloads\DrishtiRemote; tests override it.</summary>
     public string? ReceivedFilesDirectory { get; init; }
+
+    /// <summary>Advertise IMA ADPCM audio support in the handshake so compatible hosts send compressed audio.</summary>
+    public bool EnableAudioAdpcm { get; init; } = true;
 }
 
 public sealed record ControllerSessionInfo
@@ -60,6 +63,8 @@ public sealed record ControllerSessionInfo
     public bool SupportsClipboard { get; init; } = true;
     public bool SupportsFileTransfer { get; init; }
     public bool SupportsAudio { get; init; }
+    public string AudioCodec { get; init; } = AudioAdpcmCodec.CodecPcm;
+    public bool SupportsAdpcmAudio => string.Equals(AudioCodec, AudioAdpcmCodec.CodecAdpcm, StringComparison.Ordinal);
     public TransportKind TransportKind { get; init; }
     public ConnectionMode Mode { get; init; }
     public string Target { get; init; } = string.Empty;
@@ -301,7 +306,8 @@ public sealed class ControllerService : IAsyncDisposable
                 controllerName,
                 cancellationToken,
                 approvalTimeout: request.ApprovalTimeout,
-                viewOnly: request.ViewOnly).ConfigureAwait(false);
+                viewOnly: request.ViewOnly,
+                supportsAdpcmAudio: request.EnableAudioAdpcm).ConfigureAwait(false);
 
             if (!handshake.Success || handshake.Session is null)
             {
@@ -375,6 +381,10 @@ public sealed class ControllerService : IAsyncDisposable
                     SupportsClipboard = !viewOnly && (sessionInfo.SupportsClipboard ?? true),
                     SupportsFileTransfer = !viewOnly && (sessionInfo.SupportsFileTransfer ?? false),
                     SupportsAudio = sessionInfo.SupportsAudio ?? false,
+                    AudioCodec = (sessionInfo.SupportsAudio ?? false) &&
+                                  string.Equals(sessionInfo.AudioCodec, AudioAdpcmCodec.CodecAdpcm, StringComparison.OrdinalIgnoreCase)
+                        ? AudioAdpcmCodec.CodecAdpcm
+                        : AudioAdpcmCodec.CodecPcm,
                     TransportKind = transport.Kind,
                     Mode = request.Mode,
                     Target = target,
@@ -543,6 +553,18 @@ public sealed class ControllerService : IAsyncDisposable
                         if (Info?.SupportsAudio == true)
                         {
                             RaiseAudio(audio.Pcm);
+                        }
+
+                        break;
+
+                    case SessionPacket.AudioAdpcm adpcm:
+                        if (Info?.SupportsAdpcmAudio == true)
+                        {
+                            var pcm = AudioAdpcmCodec.DecodeChunk(adpcm.Data);
+                            if (pcm is not null)
+                            {
+                                RaiseAudio(pcm);
+                            }
                         }
 
                         break;

@@ -11,6 +11,7 @@ public enum PacketKind : byte
     FileChunk = 4,
     ClipboardImage = 5,
     Audio = 6,
+    AudioAdpcm = 7,
 }
 
 public sealed record DisplayInfo
@@ -168,6 +169,7 @@ public abstract record SessionPacket
     public sealed record ClipboardText(string Text) : SessionPacket;
     public sealed record ClipboardImage(byte[] Png) : SessionPacket;
     public sealed record Audio(byte[] Pcm) : SessionPacket;
+    public sealed record AudioAdpcm(byte[] Data) : SessionPacket;
     public sealed record FileChunk(FileChunkPacket Chunk) : SessionPacket;
 }
 
@@ -228,6 +230,20 @@ public static class SessionPacketCodec
         return output;
     }
 
+    public static byte[] EncodeAudioAdpcm(byte[] adpcm)
+    {
+        ArgumentNullException.ThrowIfNull(adpcm);
+        if (!AudioAdpcmCodec.IsValidEncodedChunk(adpcm))
+        {
+            throw new ArgumentException("Audio ADPCM chunk is not a valid compressed block.", nameof(adpcm));
+        }
+
+        var output = new byte[1 + adpcm.Length];
+        output[0] = (byte)PacketKind.AudioAdpcm;
+        adpcm.CopyTo(output.AsSpan(1));
+        return output;
+    }
+
     public static byte[] Encode(VideoFramePacket frame)
     {
         ArgumentNullException.ThrowIfNull(frame);
@@ -277,6 +293,14 @@ public static class SessionPacketCodec
                 }
 
                 return new SessionPacket.Audio(payload.ToArray());
+
+            case PacketKind.AudioAdpcm:
+                if (!AudioAdpcmCodec.IsValidEncodedChunk(payload))
+                {
+                    return null;
+                }
+
+                return new SessionPacket.AudioAdpcm(payload.ToArray());
 
             case PacketKind.VideoFrame:
                 return VideoFramePacket.TryDecode(payload, out var frame) && frame is not null

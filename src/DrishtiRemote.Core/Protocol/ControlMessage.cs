@@ -83,6 +83,7 @@ public sealed class ControlMessage
     public bool? SupportsClipboard { get; set; }
     public bool? SupportsFileTransfer { get; set; }
     public bool? SupportsAudio { get; set; }
+    public string? AudioCodec { get; set; }
     public int? ProtocolVersion { get; set; }
 
     // display + stream control

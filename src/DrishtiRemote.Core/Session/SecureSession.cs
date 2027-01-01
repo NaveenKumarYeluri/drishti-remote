@@ -69,6 +69,14 @@ public sealed class SecureSession : IAsyncDisposable
         await SendPlaintextAsync(plaintext, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Sends one negotiated host-to-controller IMA ADPCM audio block.</summary>
+    public async Task SendAudioAdpcmAsync(byte[] adpcm, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(adpcm);
+        var plaintext = SessionPacketCodec.EncodeAudioAdpcm(adpcm);
+        await SendPlaintextAsync(plaintext, cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task SendPlaintextAsync(byte[] plaintext, CancellationToken cancellationToken)
     {
         if (Volatile.Read(ref _closed) != 0)
