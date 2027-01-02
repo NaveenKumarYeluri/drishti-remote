@@ -19,6 +19,7 @@ internal sealed class FailoverTransport : ITransport
     private const int HeaderSize = 14;
     private const int MaxReorderFrames = 512;
     private const int MaxUnackedFrames = 512;
+    private const int MaxInboundFrames = 2048;
     private const long MaxUnackedBytes = 64L * 1024 * 1024;
     private const int AckSendTimeoutMs = 750;
     private static ReadOnlySpan<byte> Magic => "DRF1"u8;
@@ -26,10 +27,11 @@ internal sealed class FailoverTransport : ITransport
     private readonly ITransport _primary;
     private readonly ITransport _fallback;
     private readonly long _failoverTimeoutMs;
-    private readonly Channel<TransportFrame> _inbound = Channel.CreateUnbounded<TransportFrame>(new UnboundedChannelOptions
+    private readonly Channel<TransportFrame> _inbound = Channel.CreateBounded<TransportFrame>(new BoundedChannelOptions(MaxInboundFrames)
     {
         SingleReader = true,
         SingleWriter = false,
+        FullMode = BoundedChannelFullMode.Wait,
         AllowSynchronousContinuations = false,
     });
 
@@ -549,6 +551,7 @@ internal sealed class FailoverTransport : ITransport
         }
 
         var shouldWakeAck = false;
+        var overflowed = false;
         lock (_gate)
         {
             if (_closed)
@@ -563,17 +566,31 @@ internal sealed class FailoverTransport : ITransport
             }
             else if (seq == _nextDeliverSeq)
             {
-                DeliverLocked(type, payload);
-                _nextDeliverSeq++;
-                while (_reorder.TryGetValue(_nextDeliverSeq, out var next))
+                if (!DeliverLocked(type, payload))
                 {
-                    _reorder.Remove(_nextDeliverSeq);
-                    _reorderBytes -= next.Payload.Length;
-                    DeliverLocked(next.Type, next.Payload);
-                    _nextDeliverSeq++;
+                    overflowed = true;
                 }
+                else
+                {
+                    _nextDeliverSeq++;
+                    while (_reorder.TryGetValue(_nextDeliverSeq, out var next))
+                    {
+                        _reorder.Remove(_nextDeliverSeq);
+                        _reorderBytes -= next.Payload.Length;
+                        if (!DeliverLocked(next.Type, next.Payload))
+                        {
+                            overflowed = true;
+                            break;
+                        }
 
-                shouldWakeAck = QueueAckLocked(_nextDeliverSeq, fromFallback);
+                        _nextDeliverSeq++;
+                    }
+
+                    if (!overflowed)
+                    {
+                        shouldWakeAck = QueueAckLocked(_nextDeliverSeq, fromFallback);
+                    }
+                }
             }
             else
             {
@@ -587,6 +604,12 @@ internal sealed class FailoverTransport : ITransport
                     _reorderBytes += payload.Length;
                 }
             }
+        }
+
+        if (overflowed)
+        {
+            FailSession(new IOException("Inbound frame queue overflowed."));
+            return;
         }
 
         if (shouldWakeAck)
@@ -604,16 +627,19 @@ internal sealed class FailoverTransport : ITransport
         return !wasPending;
     }
 
-    private void DeliverLocked(byte type, byte[] payload)
+    private bool DeliverLocked(byte type, byte[] payload)
     {
         if (type == FrameText)
         {
-            _inbound.Writer.TryWrite(new TransportFrame.Text(Encoding.UTF8.GetString(payload)));
+            return _inbound.Writer.TryWrite(new TransportFrame.Text(Encoding.UTF8.GetString(payload)));
         }
-        else if (type == FrameBinary)
+
+        if (type == FrameBinary)
         {
-            _inbound.Writer.TryWrite(new TransportFrame.Binary(payload));
+            return _inbound.Writer.TryWrite(new TransportFrame.Binary(payload));
         }
+
+        return true;
     }
 
     private void ProcessAck(ulong ackNext)

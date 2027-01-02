@@ -636,11 +636,14 @@ public sealed class RelayClient : IAsyncDisposable
 /// <summary>An <see cref="ITransport"/> for one relayed session, multiplexed over a <see cref="RelayClient"/> WebSocket.</summary>
 public sealed class RelaySessionTransport : ITransport
 {
+    public const int MaxInboundFrames = 2048;
+
     private readonly RelayClient _client;
-    private readonly Channel<TransportFrame> _inbound = Channel.CreateUnbounded<TransportFrame>(new UnboundedChannelOptions
+    private readonly Channel<TransportFrame> _inbound = Channel.CreateBounded<TransportFrame>(new BoundedChannelOptions(MaxInboundFrames)
     {
         SingleReader = true,
         SingleWriter = false,
+        FullMode = BoundedChannelFullMode.Wait,
         AllowSynchronousContinuations = false,
     });
 
@@ -709,17 +712,17 @@ public sealed class RelaySessionTransport : ITransport
 
     internal void EnqueueText(string text)
     {
-        if (!IsClosed)
+        if (!IsClosed && !_inbound.Writer.TryWrite(new TransportFrame.Text(text)))
         {
-            _inbound.Writer.TryWrite(new TransportFrame.Text(text));
+            CompleteFromPeer();
         }
     }
 
     internal void EnqueueBinary(byte[] data)
     {
-        if (!IsClosed)
+        if (!IsClosed && !_inbound.Writer.TryWrite(new TransportFrame.Binary(data)))
         {
-            _inbound.Writer.TryWrite(new TransportFrame.Binary(data));
+            CompleteFromPeer();
         }
     }
 

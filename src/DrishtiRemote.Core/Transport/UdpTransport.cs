@@ -96,6 +96,7 @@ public sealed class UdpTransport : ITransport
     public const int MaxInFlightFragments = 128;
     public const int MaxAheadMessages = 64;
     public const int MaxBufferedBytes = 32 * 1024 * 1024;
+    public const int MaxInboundFrames = 1024;
 
     private const int HeaderSize = 16;
     private const int DataHeaderSize = 28;
@@ -118,10 +119,11 @@ public sealed class UdpTransport : ITransport
     private readonly ulong _sessionToken;
     private readonly UdpTransportOptions _options;
     private readonly object _gate = new();
-    private readonly Channel<TransportFrame> _inbound = Channel.CreateUnbounded<TransportFrame>(new UnboundedChannelOptions
+    private readonly Channel<TransportFrame> _inbound = Channel.CreateBounded<TransportFrame>(new BoundedChannelOptions(MaxInboundFrames)
     {
         SingleReader = true,
         SingleWriter = false,
+        FullMode = BoundedChannelFullMode.Wait,
         AllowSynchronousContinuations = false,
     });
 
@@ -565,9 +567,10 @@ public sealed class UdpTransport : ITransport
 
                 var binary = (flags & FlagBinary) != 0;
                 bool shouldWakeAck = false;
+                bool overflowed = false;
                 lock (_gate)
                 {
-                    if (ProcessDataLocked(seq, messageId, fragmentIndex, fragmentCount, binary, payload))
+                    if (ProcessDataLocked(seq, messageId, fragmentIndex, fragmentCount, binary, payload, out overflowed))
                     {
                         if (!_pendingAck)
                         {
@@ -575,6 +578,13 @@ public sealed class UdpTransport : ITransport
                             shouldWakeAck = true;
                         }
                     }
+                }
+
+                if (overflowed)
+                {
+                    Interlocked.Exchange(ref _closed, 1);
+                    CompleteInbound();
+                    return false;
                 }
 
                 if (shouldWakeAck)
@@ -622,8 +632,9 @@ public sealed class UdpTransport : ITransport
         }
     }
 
-    private bool ProcessDataLocked(uint seq, uint messageId, ushort fragmentIndex, ushort fragmentCount, bool binary, ReadOnlySpan<byte> payload)
+    private bool ProcessDataLocked(uint seq, uint messageId, ushort fragmentIndex, ushort fragmentCount, bool binary, ReadOnlySpan<byte> payload, out bool overflowed)
     {
+        overflowed = false;
         // Fragments of already-delivered messages are acknowledged again so the sender stops retransmitting.
         if (messageId < _nextDeliverMessageId)
         {
@@ -677,14 +688,15 @@ public sealed class UdpTransport : ITransport
 
         if (!duplicateSeq)
         {
-            StoreFragmentLocked(messageId, fragmentIndex, fragmentCount, binary, payload);
+            StoreFragmentLocked(messageId, fragmentIndex, fragmentCount, binary, payload, out overflowed);
         }
 
-        return true;
+        return !overflowed;
     }
 
-    private void StoreFragmentLocked(uint messageId, ushort fragmentIndex, ushort fragmentCount, bool binary, ReadOnlySpan<byte> payload)
+    private void StoreFragmentLocked(uint messageId, ushort fragmentIndex, ushort fragmentCount, bool binary, ReadOnlySpan<byte> payload, out bool overflowed)
     {
+        overflowed = false;
         if (!_assemblies.TryGetValue(messageId, out var assembly))
         {
             assembly = new MessageAssembly(fragmentCount, binary);
@@ -728,6 +740,7 @@ public sealed class UdpTransport : ITransport
                     ? new TransportFrame.Binary(completed.Data)
                     : new TransportFrame.Text(Encoding.UTF8.GetString(completed.Data))))
             {
+                overflowed = true;
                 break;
             }
 

@@ -11,6 +11,11 @@ namespace DrishtiRemote.Server;
 /// </summary>
 public sealed class RelayUdpReflector : IDisposable
 {
+    public const int MaxRequestsPerIpPerSecond = 60;
+    private const int MaxTrackedIps = 4096;
+    private const long RateWindowMs = 1000;
+    private const long SweepIntervalMs = 10_000;
+
     private readonly Socket _socket;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _loop;
@@ -104,6 +109,8 @@ public sealed class RelayUdpReflector : IDisposable
     private async Task LoopAsync()
     {
         var receiveBuffer = new byte[512];
+        var rateLimits = new Dictionary<IPAddress, RateEntry>();
+        var lastSweepMs = Environment.TickCount64;
         try
         {
             while (!_cts.IsCancellationRequested)
@@ -153,6 +160,11 @@ public sealed class RelayUdpReflector : IDisposable
                     address = address.MapToIPv4();
                 }
 
+                if (!AllowRequest(rateLimits, address, ref lastSweepMs))
+                {
+                    continue;
+                }
+
                 try
                 {
                     var response = UdpReflection.BuildResponse(nonce, address, remoteEndPoint.Port);
@@ -175,6 +187,54 @@ public sealed class RelayUdpReflector : IDisposable
             // Reflection is best-effort and must never crash the server.
         }
     }
+
+    private static bool AllowRequest(Dictionary<IPAddress, RateEntry> limits, IPAddress address, ref long lastSweepMs)
+    {
+        var now = Environment.TickCount64;
+        if (now - lastSweepMs >= SweepIntervalMs)
+        {
+            lastSweepMs = now;
+            List<IPAddress>? expired = null;
+            foreach (var (ip, entry) in limits)
+            {
+                if (now - entry.WindowStartMs >= RateWindowMs * 2)
+                {
+                    (expired ??= []).Add(ip);
+                }
+            }
+
+            if (expired is not null)
+            {
+                foreach (var ip in expired)
+                {
+                    limits.Remove(ip);
+                }
+            }
+        }
+
+        if (limits.TryGetValue(address, out var current))
+        {
+            if (now - current.WindowStartMs < RateWindowMs)
+            {
+                if (current.Count >= MaxRequestsPerIpPerSecond)
+                {
+                    return false;
+                }
+
+                limits[address] = current with { Count = current.Count + 1 };
+                return true;
+            }
+        }
+        else if (limits.Count >= MaxTrackedIps)
+        {
+            return false;
+        }
+
+        limits[address] = new RateEntry(now, 1);
+        return true;
+    }
+
+    private readonly record struct RateEntry(long WindowStartMs, int Count);
 
     public void Dispose()
     {
