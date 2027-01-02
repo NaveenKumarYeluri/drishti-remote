@@ -222,7 +222,7 @@ public sealed class UdpTransport : ITransport, IRekeyableUdpTransport
 
         lock (_gate)
         {
-            _outgoing.Enqueue(new OutgoingMessage(binary, payload));
+            _outgoing.Enqueue(new OutgoingMessage(binary, payload, _sessionToken));
         }
 
         _wake.Release();
@@ -464,6 +464,7 @@ public sealed class UdpTransport : ITransport, IRekeyableUdpTransport
                             _currentFragmentIndex,
                             _currentFragCount,
                             _currentMessage.Binary,
+                            _currentMessage.Token,
                             _currentMessage.Payload.AsSpan(offset, length));
                         _inFlight.Add(new InFlightFragment(seq, datagram, retryAt));
                         (packets ??= []).Add(datagram);
@@ -822,10 +823,10 @@ public sealed class UdpTransport : ITransport, IRekeyableUdpTransport
         }
     }
 
-    private byte[] BuildDataPacket(uint seq, uint messageId, ushort fragmentIndex, ushort fragmentCount, bool binary, ReadOnlySpan<byte> payload)
+    private byte[] BuildDataPacket(uint seq, uint messageId, ushort fragmentIndex, ushort fragmentCount, bool binary, ulong token, ReadOnlySpan<byte> payload)
     {
         var packet = new byte[DataHeaderSize + payload.Length];
-        WriteHeader(packet, PacketDataType, binary ? FlagBinary : (byte)0);
+        WriteHeader(packet, PacketDataType, binary ? FlagBinary : (byte)0, token);
         BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(16, 4), seq);
         BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(20, 4), messageId);
         BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(24, 2), fragmentIndex);
@@ -853,17 +854,22 @@ public sealed class UdpTransport : ITransport, IRekeyableUdpTransport
 
     private void WriteHeader(byte[] packet, byte type, byte flags)
     {
-        Magic.CopyTo(packet);
-        packet[4] = type;
-        packet[5] = flags;
-        packet[6] = 0;
-        packet[7] = 0;
         ulong token;
         lock (_gate)
         {
             token = _sessionToken;
         }
 
+        WriteHeader(packet, type, flags, token);
+    }
+
+    private static void WriteHeader(byte[] packet, byte type, byte flags, ulong token)
+    {
+        Magic.CopyTo(packet);
+        packet[4] = type;
+        packet[5] = flags;
+        packet[6] = 0;
+        packet[7] = 0;
         BinaryPrimitives.WriteUInt64BigEndian(packet.AsSpan(8, 8), token);
     }
 
@@ -896,7 +902,7 @@ public sealed class UdpTransport : ITransport, IRekeyableUdpTransport
         _socket.Dispose();
     }
 
-    private sealed record OutgoingMessage(bool Binary, byte[] Payload);
+    private sealed record OutgoingMessage(bool Binary, byte[] Payload, ulong Token);
 
     private sealed class InFlightFragment
     {
