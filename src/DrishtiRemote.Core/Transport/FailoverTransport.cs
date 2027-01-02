@@ -53,6 +53,9 @@ internal sealed class FailoverTransport : ITransport
     private bool _fallbackEnded;
     private bool _closed;
     private bool _closing;
+    private bool _pendingAck;
+    private ulong _pendingAckSeq;
+    private bool _pendingAckViaFallback;
     private long _reorderBytes;
     private Task? _sendLoop;
     private Task? _monitorLoop;
@@ -299,12 +302,23 @@ internal sealed class FailoverTransport : ITransport
             {
                 OutgoingFrame? frame = null;
                 var useFallback = false;
+                var sendAck = false;
+                ulong ackNext = 0;
+                var ackViaFallback = false;
                 CancellationToken attemptToken;
                 lock (_gate)
                 {
                     if (_closed)
                     {
                         break;
+                    }
+
+                    if (_pendingAck)
+                    {
+                        _pendingAck = false;
+                        sendAck = true;
+                        ackNext = _pendingAckSeq;
+                        ackViaFallback = _pendingAckViaFallback || _usingFallbackFlag != 0;
                     }
 
                     if (_nextWriteSeq < _lastAckedNext)
@@ -324,6 +338,11 @@ internal sealed class FailoverTransport : ITransport
                     }
 
                     attemptToken = _attemptCts.Token;
+                }
+
+                if (sendAck)
+                {
+                    await SendAckBestEffortAsync(ackNext, ackViaFallback).ConfigureAwait(false);
                 }
 
                 if (frame is null)
@@ -529,8 +548,7 @@ internal sealed class FailoverTransport : ITransport
             return;
         }
 
-        var sendAck = false;
-        ulong ackSeq = 0;
+        var shouldWakeAck = false;
         lock (_gate)
         {
             if (_closed)
@@ -541,8 +559,7 @@ internal sealed class FailoverTransport : ITransport
             if (seq < _nextDeliverSeq)
             {
                 // Duplicate delivery (e.g. resent over the relay after failover): re-ack current state.
-                sendAck = true;
-                ackSeq = _nextDeliverSeq;
+                shouldWakeAck = QueueAckLocked(_nextDeliverSeq, fromFallback);
             }
             else if (seq == _nextDeliverSeq)
             {
@@ -556,8 +573,7 @@ internal sealed class FailoverTransport : ITransport
                     _nextDeliverSeq++;
                 }
 
-                sendAck = true;
-                ackSeq = _nextDeliverSeq;
+                shouldWakeAck = QueueAckLocked(_nextDeliverSeq, fromFallback);
             }
             else
             {
@@ -573,10 +589,19 @@ internal sealed class FailoverTransport : ITransport
             }
         }
 
-        if (sendAck)
+        if (shouldWakeAck)
         {
-            _ = SendAckBestEffortAsync(ackSeq, fromFallback);
+            SignalSend();
         }
+    }
+
+    private bool QueueAckLocked(ulong ackSeq, bool viaFallback)
+    {
+        var wasPending = _pendingAck;
+        _pendingAck = true;
+        _pendingAckSeq = ackSeq;
+        _pendingAckViaFallback = viaFallback || _usingFallbackFlag != 0;
+        return !wasPending;
     }
 
     private void DeliverLocked(byte type, byte[] payload)

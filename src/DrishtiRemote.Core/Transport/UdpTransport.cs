@@ -139,6 +139,7 @@ public sealed class UdpTransport : ITransport
     private ushort _currentFragmentIndex;
     private ushort _currentFragCount;
     private uint _currentMessageId;
+    private bool _pendingAck;
     private uint _nextMessageId;
     private uint _nextSeq;
     private uint _receiveNextSeq;
@@ -386,6 +387,7 @@ public sealed class UdpTransport : ITransport
             {
                 var now = Environment.TickCount64;
                 List<byte[]>? packets = null;
+                byte[]? ackPacket = null;
                 var releaseSlots = 0;
                 long nextDue = long.MaxValue;
 
@@ -394,6 +396,13 @@ public sealed class UdpTransport : ITransport
                     if (Volatile.Read(ref _closed) != 0)
                     {
                         break;
+                    }
+
+                    if (_pendingAck)
+                    {
+                        _pendingAck = false;
+                        ComputeAckLocked(out var ackSeq, out var sackLow, out var sackHigh);
+                        ackPacket = BuildAckPacket(ackSeq, sackLow, sackHigh);
                     }
 
                     foreach (var fragment in _inFlight)
@@ -474,6 +483,18 @@ public sealed class UdpTransport : ITransport
                     _outgoingSlots.Release(releaseSlots);
                 }
 
+                if (ackPacket is not null)
+                {
+                    try
+                    {
+                        await SendDatagramRawAsync(ackPacket, _lifetime.Token).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // ACK loss is recovered by retransmission.
+                    }
+                }
+
                 if (packets is not null)
                 {
                     foreach (var packet in packets)
@@ -543,19 +564,22 @@ public sealed class UdpTransport : ITransport
                 }
 
                 var binary = (flags & FlagBinary) != 0;
-                bool shouldAck;
-                uint ackSeq;
-                ulong sackLow;
-                ulong sackHigh;
+                bool shouldWakeAck = false;
                 lock (_gate)
                 {
-                    shouldAck = ProcessDataLocked(seq, messageId, fragmentIndex, fragmentCount, binary, payload);
-                    ComputeAckLocked(out ackSeq, out sackLow, out sackHigh);
+                    if (ProcessDataLocked(seq, messageId, fragmentIndex, fragmentCount, binary, payload))
+                    {
+                        if (!_pendingAck)
+                        {
+                            _pendingAck = true;
+                            shouldWakeAck = true;
+                        }
+                    }
                 }
 
-                if (shouldAck)
+                if (shouldWakeAck)
                 {
-                    _ = SendAckBestEffortAsync(BuildAckPacket(ackSeq, sackLow, sackHigh));
+                    _wake.Release();
                 }
 
                 return true;
@@ -800,18 +824,6 @@ public sealed class UdpTransport : ITransport
         packet[6] = 0;
         packet[7] = 0;
         BinaryPrimitives.WriteUInt64BigEndian(packet.AsSpan(8, 8), _sessionToken);
-    }
-
-    private async Task SendAckBestEffortAsync(byte[] packet)
-    {
-        try
-        {
-            await SendDatagramRawAsync(packet, _lifetime.Token).ConfigureAwait(false);
-        }
-        catch
-        {
-            // ACK loss is recovered by retransmission.
-        }
     }
 
     private async Task SendDatagramRawAsync(byte[] packet, CancellationToken cancellationToken)
