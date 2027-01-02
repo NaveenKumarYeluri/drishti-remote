@@ -62,6 +62,8 @@ public sealed class HomeViewModel : ObservableObject
     private int _directPort = AppSettings.DefaultDirectPort;
     private int _addressRefreshTicks;
     private bool _isManagedExternally;
+    private string? _relayUrl;
+    private string _displayName = string.Empty;
     private readonly object _collectionGate = new();
 
     public HomeViewModel(
@@ -128,6 +130,7 @@ public sealed class HomeViewModel : ObservableObject
             if (SetProperty(ref _deviceId, value))
             {
                 OnPropertyChanged(nameof(FormattedDeviceId));
+                OnPropertyChanged(nameof(CanShowQr));
             }
         }
     }
@@ -361,6 +364,7 @@ public sealed class HomeViewModel : ObservableObject
             if (SetProperty(ref _isManagedExternally, value))
             {
                 OnPropertyChanged(nameof(ExternalHostMessage));
+                OnPropertyChanged(nameof(CanShowQr));
                 UpdateCountdown();
             }
         }
@@ -384,12 +388,63 @@ public sealed class HomeViewModel : ObservableObject
 
     public bool HasLocalDirectAddresses => DirectOnline && LocalDirectAddresses.Count > 0;
 
+    public bool CanShowQr => !IsManagedExternally && (AppSettings.IsValidDeviceId(DeviceId) || HasLocalDirectAddresses);
+
+    /// <summary>Builds pairing metadata for the QR dialog or copy-paste sharing. Never includes unattended passwords.</summary>
+    public PairingInfo BuildPairingInfo(bool includeCode)
+    {
+        var firstDirect = HasLocalDirectAddresses ? LocalDirectAddresses[0] : null;
+        return new PairingInfo
+        {
+            DeviceId = AppSettings.IsValidDeviceId(DeviceId) ? DeviceId : null,
+            Name = string.IsNullOrWhiteSpace(_displayName) ? null : _displayName,
+            RelayUrl = string.IsNullOrWhiteSpace(_relayUrl) ? null : _relayUrl,
+            DirectAddress = firstDirect,
+            Code = includeCode ? SecurityCode : null,
+        };
+    }
+
+    /// <summary>Builds a <c>drishti-pair://v1</c> link, or null when no valid device ID or direct address is available.</summary>
+    public string? BuildPairingLink(bool includeCode)
+    {
+        try
+        {
+            return PairingLink.Build(BuildPairingInfo(includeCode), includeCode);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    public bool CopyPairingLink(bool includeCode)
+    {
+        var link = BuildPairingLink(includeCode);
+        if (link is null)
+        {
+            Notice = "No device ID or direct address is ready to share yet.";
+            return false;
+        }
+
+        if (CopyToClipboard(link))
+        {
+            Notice = includeCode
+                ? "Pairing link (including one-time code) copied to clipboard."
+                : "Pairing link copied to clipboard.";
+            return true;
+        }
+
+        return false;
+    }
+
     /// <summary>Updates every host-derived property. Must be called on the UI thread.</summary>
-    public void Refresh(HostStatus status, bool allowIncoming, bool unattendedEnabled)
+    public void Refresh(HostStatus status, bool allowIncoming, bool unattendedEnabled, string? relayUrl = null)
     {
         _syncing = true;
         try
         {
+            _relayUrl = string.IsNullOrWhiteSpace(relayUrl) ? null : relayUrl.Trim();
+            _displayName = status.DisplayName ?? string.Empty;
             DeviceId = status.DeviceId;
             SecurityCode = status.SecurityCode;
             _codeExpiresAtUtc = status.SecurityCodeExpiresAtUtc;
@@ -827,6 +882,7 @@ public sealed class HomeViewModel : ObservableObject
         var endpoints = EndpointParser.FormatDirectEndpoints(localAddresses, _directPort);
         SyncCollection(LocalDirectAddresses, endpoints);
         OnPropertyChanged(nameof(HasLocalDirectAddresses));
+        OnPropertyChanged(nameof(CanShowQr));
     }
 
     private void UpdateCountdown()

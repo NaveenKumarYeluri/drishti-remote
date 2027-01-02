@@ -13,6 +13,24 @@ public partial class HomePage : UserControl
         InitializeComponent();
     }
 
+    private async void OnShowQrClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not HomeViewModel viewModel || !viewModel.CanShowQr)
+        {
+            return;
+        }
+
+        var dialog = new QrPairingDialog(viewModel);
+        if (TopLevel.GetTopLevel(this) is Window owner)
+        {
+            await dialog.ShowDialog(owner);
+        }
+        else
+        {
+            dialog.Show();
+        }
+    }
+
     private void OnTogglePauseFileSendClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is HomeViewModel viewModel)

@@ -5,10 +5,19 @@
   <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Margin="30,26,30,30" Spacing="18" MaxWidth="960">
 
-      <StackPanel Spacing="4">
-        <TextBlock Text="Connect" Classes="h1" />
-        <TextBlock Text="Control another computer running Drishti Remote. Choose how to reach it, then enter its security code." Classes="subtitle" />
-      </StackPanel>
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+        <StackPanel Spacing="4">
+          <TextBlock Text="Connect" Classes="h1" />
+          <TextBlock Text="Control another computer running Drishti Remote. Choose how to reach it, then enter its security code." Classes="subtitle" />
+        </StackPanel>
+        <Button Grid.Column="1" Classes="secondary" Click="OnPastePairingLinkClick" VerticalAlignment="Center"
+                ToolTip.Tip="Paste a drishti-pair://v1 link from the clipboard">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBlock Text="&#xE77F;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
+            <TextBlock Text="Paste pairing link" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+      </Grid>
 
       <!-- Connection form -->
       <Border Classes="card">

@@ -1,0 +1,61 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="clr-namespace:DrishtiRemote.App.Views"
+        x:Class="DrishtiRemote.App.Views.QrPairingDialog"
+        Title="Pairing QR code"
+        Icon="avares://DrishtiRemote/Assets/drishti.ico"
+        Width="420"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        Background="{DynamicResource SurfaceBrush}">
+  <StackPanel Margin="24" Spacing="14">
+    <StackPanel Spacing="2">
+      <TextBlock Text="Pairing QR code" FontSize="20" FontWeight="Bold" />
+      <TextBlock Text="Scan with Drishti Remote on another device to fill in connection details."
+                 Classes="caption" TextWrapping="Wrap" />
+    </StackPanel>
+
+    <Border Background="White"
+            CornerRadius="12"
+            Padding="12"
+            HorizontalAlignment="Center"
+            BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="1">
+      <views:QrCodeView x:Name="QrView" Width="240" Height="240" />
+    </Border>
+
+    <Border Classes="subtle" Padding="14,10">
+      <StackPanel Spacing="4">
+        <TextBlock x:Name="DeviceIdText" Classes="mono" FontWeight="SemiBold" />
+        <TextBlock x:Name="RelayText" Classes="caption" TextWrapping="Wrap" />
+        <TextBlock x:Name="DirectText" Classes="caption" TextWrapping="Wrap" />
+      </StackPanel>
+    </Border>
+
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+      <StackPanel Spacing="1" VerticalAlignment="Center">
+        <TextBlock Text="Include one-time code" FontWeight="SemiBold" />
+        <TextBlock Text="Off by default. Unattended passwords are never included."
+                   Classes="caption" TextWrapping="Wrap" />
+      </StackPanel>
+      <ToggleSwitch x:Name="IncludeCodeToggle"
+                    Grid.Column="1"
+                    IsChecked="False"
+                    OnContent="" OffContent=""
+                    IsCheckedChanged="OnIncludeCodeChanged"
+                    VerticalAlignment="Center" />
+    </Grid>
+
+    <TextBlock x:Name="StatusText" Classes="caption" TextWrapping="Wrap" IsVisible="False" />
+
+    <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+      <Button Grid.Column="0" Classes="secondary" Content="Copy pairing link"
+              Click="OnCopyLinkClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+      <Button Grid.Column="1" Classes="primary" Content="Close"
+              Click="OnCloseClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+    </Grid>
+  </StackPanel>
+</Window>

@@ -72,6 +72,12 @@
                   <TextBlock Text="Copy ID" VerticalAlignment="Center" />
                 </StackPanel>
               </Button>
+              <Button Classes="secondary" Click="OnShowQrClick" IsEnabled="{Binding CanShowQr}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Text="&#xED14;" Classes="glyph" FontSize="13" VerticalAlignment="Center" />
+                  <TextBlock Text="Show QR" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
               <Button Classes="ghost" Content="How do I connect?" Command="{Binding GoToConnectCommand}" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">

@@ -162,6 +162,8 @@ public sealed class ConnectViewModel : ObservableObject
     private string _savedDeviceSearch = string.Empty;
     private string _groupFilter = AllGroupFilter;
     private int _savedDeviceTotal;
+    private string? _pairingRelayTarget;
+    private string? _pairingRelayOverride;
 
     public ConnectViewModel(
         Func<AppSettings> getSettings,
@@ -256,6 +258,11 @@ public sealed class ConnectViewModel : ObservableObject
         {
             if (SetProperty(ref _isRelayMode, value))
             {
+                if (!value)
+                {
+                    ClearPairingRelayOverride();
+                }
+
                 OnPropertyChanged(nameof(IsDirectMode));
                 OnPropertyChanged(nameof(TargetLabel));
                 OnPropertyChanged(nameof(TargetWatermark));
@@ -283,6 +290,13 @@ public sealed class ConnectViewModel : ObservableObject
         {
             if (SetProperty(ref _target, value))
             {
+                var trimmed = (value ?? string.Empty).Trim();
+                if (_pairingRelayTarget is not null &&
+                    !string.Equals(trimmed, _pairingRelayTarget, StringComparison.Ordinal))
+                {
+                    ClearPairingRelayOverride();
+                }
+
                 Error = string.Empty;
                 OnPropertyChanged(nameof(RelayRouteHint));
                 OnPropertyChanged(nameof(HasRelayRouteHint));
@@ -290,7 +304,7 @@ public sealed class ConnectViewModel : ObservableObject
         }
     }
 
-    /// <summary>Shown when a relay device ID has a saved per-device relay server URL override.</summary>
+    /// <summary>Shown when a relay device ID has a saved or pairing-link relay server URL override.</summary>
     public string RelayRouteHint
     {
         get
@@ -304,6 +318,12 @@ public sealed class ConnectViewModel : ObservableObject
             if (target.Length == 0)
             {
                 return string.Empty;
+            }
+
+            if (_pairingRelayOverride is not null &&
+                string.Equals(target, _pairingRelayTarget, StringComparison.Ordinal))
+            {
+                return $"Uses the relay from this pairing link: {_pairingRelayOverride}";
             }
 
             var saved = FindRelayOverride(_getSettings(), target);
@@ -589,10 +609,69 @@ public sealed class ConnectViewModel : ObservableObject
 
     public void PrefillDirect(string address)
     {
+        ClearPairingRelayOverride();
         IsRelayMode = false;
         Target = address;
         Secret = string.Empty;
         Error = string.Empty;
+    }
+
+    /// <summary>
+    /// Parses a <c>drishti-pair://v1?...</c> pairing link and populates the Connect form.
+    /// Does not modify global settings or start a connection automatically.
+    /// </summary>
+    public bool ApplyPairingLink(string? raw)
+    {
+        if (!PairingLink.TryParse(raw, out var info) || info is null)
+        {
+            Error = "Clipboard does not contain a valid drishti-pair://v1 pairing link.";
+            StatusText = string.Empty;
+            return false;
+        }
+
+        ClearPairingRelayOverride();
+        var settings = _getSettings();
+        if (!string.IsNullOrEmpty(info.DeviceId))
+        {
+            IsRelayMode = true;
+            Target = info.DeviceId;
+            if (!string.IsNullOrWhiteSpace(info.RelayUrl) &&
+                !string.Equals(info.RelayUrl.TrimEnd('/'), (settings.RelayUrl ?? string.Empty).TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+            {
+                _pairingRelayTarget = info.DeviceId;
+                _pairingRelayOverride = info.RelayUrl;
+                OnPropertyChanged(nameof(RelayRouteHint));
+                OnPropertyChanged(nameof(HasRelayRouteHint));
+            }
+        }
+        else if (!string.IsNullOrEmpty(info.DirectAddress))
+        {
+            IsRelayMode = false;
+            Target = info.DirectAddress;
+        }
+
+        if (!string.IsNullOrEmpty(info.Code))
+        {
+            UsePassword = false;
+            Secret = OneTimeCode.Format(info.Code);
+        }
+        else
+        {
+            Secret = string.Empty;
+        }
+
+        Error = string.Empty;
+        var label = !string.IsNullOrWhiteSpace(info.Name) ? info.Name : Target;
+        StatusText = !string.IsNullOrEmpty(info.Code)
+            ? $"Pairing link loaded for {label} (one-time code filled)."
+            : $"Pairing link loaded for {label}. Enter the one-time code or password to connect.";
+        return true;
+    }
+
+    private void ClearPairingRelayOverride()
+    {
+        _pairingRelayTarget = null;
+        _pairingRelayOverride = null;
     }
 
     private void UseSavedDevice(SavedDeviceRow row)
@@ -718,8 +797,16 @@ public sealed class ConnectViewModel : ObservableObject
         return saved?.RelayUrl?.Trim();
     }
 
-    private static string ResolveRelayUrl(AppSettings settings, string target) =>
-        FindRelayOverride(settings, target) ?? settings.RelayUrl;
+    private string ResolveRelayUrl(AppSettings settings, string target)
+    {
+        if (_pairingRelayOverride is not null &&
+            string.Equals(target, _pairingRelayTarget, StringComparison.Ordinal))
+        {
+            return _pairingRelayOverride;
+        }
+
+        return FindRelayOverride(settings, target) ?? settings.RelayUrl;
+    }
 
     private async Task ConnectAsync()
     {
@@ -796,6 +883,7 @@ public sealed class ConnectViewModel : ObservableObject
 
             Target = target;
             Secret = string.Empty;
+            ClearPairingRelayOverride();
             SaveSuccessfulDevice(request, result.Info);
             StatusText = "Connected.";
             _onConnected(controller, result.Info, request);

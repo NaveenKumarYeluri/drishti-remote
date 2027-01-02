@@ -747,7 +747,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
         var unattended = _settings.UnattendedEnabled && _settings.GetUnattendedVerifier() is not null;
         Home.SetExternalHostState(_externalHostActive);
-        Home.Refresh(status, _settings.AllowIncoming, unattended);
+        var shareRelayUrl = !_externalHostActive && _settings.EnableRelay ? _settings.RelayUrl : null;
+        Home.Refresh(status, _settings.AllowIncoming, unattended, shareRelayUrl);
 
         var sessions = status.Sessions;
         if (_chatNoticeSessionId is Guid chatNoticeSession &&
