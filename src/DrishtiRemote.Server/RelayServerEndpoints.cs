@@ -117,7 +117,7 @@ public static class RelayServerEndpoints
 
             var hub = context.RequestServices.GetRequiredService<RelayHub>();
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
-            await hub.HandleHostAsync(socket, context.RequestAborted);
+            await hub.HandleHostAsync(socket, context.RequestAborted, context.Connection.RemoteIpAddress);
         });
 
         app.Map("/ws/control", async context =>
@@ -131,7 +131,7 @@ public static class RelayServerEndpoints
 
             var hub = context.RequestServices.GetRequiredService<RelayHub>();
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
-            await hub.HandleControllerAsync(socket, context.RequestAborted);
+            await hub.HandleControllerAsync(socket, context.RequestAborted, context.Connection.RemoteIpAddress);
         });
     }
 

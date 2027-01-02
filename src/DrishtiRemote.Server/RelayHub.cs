@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using DrishtiRemote.Core.Protocol;
@@ -13,16 +14,23 @@ namespace DrishtiRemote.Server;
 public sealed class RelayHub
 {
     public const int MaxSessionsPerHost = 8;
+    public const int MaxOnlineHosts = 10_000;
+    public const int MaxTotalSessions = 5_000;
     public const int MaxWebSocketMessageBytes = 16 * 1024 * 1024;
     public const int MaxTextRelayCharacters = 2 * 1024 * 1024;
     public const int MaxPendingConnectsPerMinute = 30;
+    public const int MaxConnectsPerIpPerMinute = 60;
+    private const int MaxTrackedRateLimitIps = 10_000;
     private const int ReceiveBufferSize = 32 * 1024;
+    private static readonly TimeSpan RegistrationTimeout = TimeSpan.FromSeconds(15);
 
     private readonly ConcurrentDictionary<string, HostConnection> _hosts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Guid, RelaySession> _sessions = new();
+    private readonly ConcurrentDictionary<string, IpConnectWindow> _ipConnects = new(StringComparer.Ordinal);
     private readonly ILogger<RelayHub> _logger;
     private int _paused;
     private int _udpReflectorPort;
+    private long _lastIpCleanupTick;
 
     public RelayHub(ILogger<RelayHub> logger)
     {
@@ -47,13 +55,20 @@ public sealed class RelayHub
         set => Volatile.Write(ref _udpReflectorPort, value);
     }
 
-    public async Task HandleHostAsync(WebSocket socket, CancellationToken cancellationToken)
+    public async Task HandleHostAsync(WebSocket socket, CancellationToken cancellationToken, IPAddress? remoteAddress = null)
     {
-        var peer = new PeerConnection(socket);
+        var peer = new PeerConnection(socket, remoteAddress);
+        var receiveBuffer = new byte[ReceiveBufferSize];
         HostConnection? host = null;
         try
         {
-            var first = await ReceiveAsync(socket, cancellationToken).ConfigureAwait(false);
+            InboundMessage first;
+            using (var registerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                registerCts.CancelAfter(RegistrationTimeout);
+                first = await ReceiveAsync(socket, receiveBuffer, registerCts.Token).ConfigureAwait(false);
+            }
+
             if (first.Closed)
             {
                 return;
@@ -91,6 +106,18 @@ public sealed class RelayHub
                 return;
             }
 
+            if (_hosts.Count >= MaxOnlineHosts)
+            {
+                await SendAndCloseAsync(peer, Json(new SignalMessage
+                {
+                    Type = SignalTypes.RegisterFailed,
+                    Code = SignalTypes.ErrServerBusy,
+                    Message = "The relay server is at capacity. Try again later.",
+                    DeviceId = deviceId,
+                }), cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
             host = new HostConnection(peer, deviceId, Sanitize(register.Name, "Windows PC", 64), Sanitize(register.Platform, "windows", 32), Sanitize(register.Version, "0.0.0", 32), register.SupportsP2P == true);
             if (!_hosts.TryAdd(deviceId, host))
             {
@@ -117,7 +144,7 @@ public sealed class RelayHub
 
             while (!cancellationToken.IsCancellationRequested && socket.State == WebSocketState.Open)
             {
-                var inbound = await ReceiveAsync(socket, cancellationToken).ConfigureAwait(false);
+                var inbound = await ReceiveAsync(socket, receiveBuffer, cancellationToken).ConfigureAwait(false);
                 if (inbound.Closed)
                 {
                     break;
@@ -155,20 +182,21 @@ public sealed class RelayHub
         {
             if (host is not null)
             {
-                RemoveHost(host);
+                await RemoveHostAsync(host).ConfigureAwait(false);
             }
         }
     }
 
-    public async Task HandleControllerAsync(WebSocket socket, CancellationToken cancellationToken)
+    public async Task HandleControllerAsync(WebSocket socket, CancellationToken cancellationToken, IPAddress? remoteAddress = null)
     {
-        var peer = new PeerConnection(socket);
+        var peer = new PeerConnection(socket, remoteAddress);
+        var receiveBuffer = new byte[ReceiveBufferSize];
         var connects = new Queue<DateTime>();
         try
         {
             while (!cancellationToken.IsCancellationRequested && socket.State == WebSocketState.Open)
             {
-                var inbound = await ReceiveAsync(socket, cancellationToken).ConfigureAwait(false);
+                var inbound = await ReceiveAsync(socket, receiveBuffer, cancellationToken).ConfigureAwait(false);
                 if (inbound.Closed)
                 {
                     break;
@@ -256,7 +284,7 @@ public sealed class RelayHub
             connects.Dequeue();
         }
 
-        if (connects.Count > MaxPendingConnectsPerMinute)
+        if (connects.Count > MaxPendingConnectsPerMinute || !TryConsumeIpConnect(controller.RemoteAddress, now))
         {
             await SendConnectFailedAsync(controller, requestId, SignalTypes.ErrRateLimited, "Too many connection attempts. Wait a minute and try again.").ConfigureAwait(false);
             return;
@@ -274,26 +302,46 @@ public sealed class RelayHub
             return;
         }
 
+        if (_sessions.Count >= MaxTotalSessions)
+        {
+            await SendConnectFailedAsync(controller, requestId, SignalTypes.ErrServerBusy, "The relay server is at capacity. Try again shortly.").ConfigureAwait(false);
+            return;
+        }
+
         if (!_hosts.TryGetValue(targetId, out var host))
         {
             await SendConnectFailedAsync(controller, requestId, SignalTypes.ErrOffline, "That device is offline or does not exist on this relay.").ConfigureAwait(false);
             return;
         }
 
-        if (host.Sessions.Count >= MaxSessionsPerHost)
+        var session = new RelaySession(Guid.NewGuid(), host, controller, targetId, Sanitize(message.ControllerName, "Controller", 64));
+        var reserved = false;
+        lock (host.SessionGate)
+        {
+            if (host.Sessions.Count < MaxSessionsPerHost)
+            {
+                host.Sessions[session.Id] = 0;
+                reserved = true;
+            }
+        }
+
+        if (!reserved)
         {
             await SendConnectFailedAsync(controller, requestId, SignalTypes.ErrHostBusy, "The remote device already has the maximum number of active sessions.").ConfigureAwait(false);
             return;
         }
 
-        var session = new RelaySession(Guid.NewGuid(), host, controller, targetId, Sanitize(message.ControllerName, "Controller", 64));
         if (!_sessions.TryAdd(session.Id, session))
         {
+            lock (host.SessionGate)
+            {
+                host.Sessions.TryRemove(session.Id, out _);
+            }
+
             await SendConnectFailedAsync(controller, requestId, SignalTypes.ErrServerBusy, "Could not allocate a session. Try again.").ConfigureAwait(false);
             return;
         }
 
-        host.Sessions[session.Id] = 0;
         controller.Sessions[session.Id] = 0;
 
         var udpPort = UdpReflectorPort > 0 ? UdpReflectorPort : (int?)null;
@@ -308,9 +356,13 @@ public sealed class RelayHub
             UdpPort = udpPort,
         })).ConfigureAwait(false);
 
-        if (!notified || host.Sessions.Count > MaxSessionsPerHost)
+        if (!notified)
         {
-            host.Sessions.TryRemove(session.Id, out _);
+            lock (host.SessionGate)
+            {
+                host.Sessions.TryRemove(session.Id, out _);
+            }
+
             controller.Sessions.TryRemove(session.Id, out _);
             _sessions.TryRemove(session.Id, out _);
             await SendConnectFailedAsync(controller, requestId, SignalTypes.ErrHostUnreachable, "The remote device could not be reached.").ConfigureAwait(false);
@@ -467,7 +519,11 @@ public sealed class RelayHub
             return;
         }
 
-        session.Host.Sessions.TryRemove(sessionId, out _);
+        lock (session.Host.SessionGate)
+        {
+            session.Host.Sessions.TryRemove(sessionId, out _);
+        }
+
         session.Controller.Sessions.TryRemove(sessionId, out _);
 
         var other = ReferenceEquals(initiator, session.Host.Peer) ? session.Controller : session.Host.Peer;
@@ -479,17 +535,58 @@ public sealed class RelayHub
         })).ConfigureAwait(false);
     }
 
-    private void RemoveHost(HostConnection host)
+    private async Task RemoveHostAsync(HostConnection host)
     {
         ((System.Collections.Generic.ICollection<KeyValuePair<string, HostConnection>>)_hosts).Remove(new KeyValuePair<string, HostConnection>(host.DeviceId, host));
 
-        foreach (var sid in host.Sessions.Keys.ToArray())
+        Guid[] sessionIds;
+        lock (host.SessionGate)
         {
-            // Closing synchronously here is safe: notifications are best-effort and never block on this host.
-            CloseSessionAsync(sid, "host_disconnected", host.Peer).GetAwaiter().GetResult();
+            sessionIds = host.Sessions.Keys.ToArray();
+        }
+
+        foreach (var sid in sessionIds)
+        {
+            await CloseSessionAsync(sid, "host_disconnected", host.Peer).ConfigureAwait(false);
         }
 
         _logger.LogInformation("Host {DeviceId} unregistered", host.DeviceId);
+    }
+
+    private bool TryConsumeIpConnect(IPAddress? remoteAddress, DateTime now)
+    {
+        if (remoteAddress is null)
+        {
+            return true;
+        }
+
+        if (remoteAddress.IsIPv4MappedToIPv6)
+        {
+            remoteAddress = remoteAddress.MapToIPv4();
+        }
+
+        var nowTick = Environment.TickCount64;
+        var lastTick = Volatile.Read(ref _lastIpCleanupTick);
+        if (nowTick - lastTick >= 60_000 && Interlocked.CompareExchange(ref _lastIpCleanupTick, nowTick, lastTick) == lastTick)
+        {
+            var cutoff = now - TimeSpan.FromMinutes(1);
+            foreach (var kvp in _ipConnects)
+            {
+                if (kvp.Value.IsStale(cutoff))
+                {
+                    _ipConnects.TryRemove(kvp.Key, out _);
+                }
+            }
+        }
+
+        var key = remoteAddress.ToString();
+        if (!_ipConnects.ContainsKey(key) && _ipConnects.Count >= MaxTrackedRateLimitIps)
+        {
+            return false;
+        }
+
+        var window = _ipConnects.GetOrAdd(key, static _ => new IpConnectWindow());
+        return window.TryConsume(now, MaxConnectsPerIpPerMinute);
     }
 
     private static Task SendConnectFailedAsync(PeerConnection controller, string requestId, string code, string message) =>
@@ -530,9 +627,29 @@ public sealed class RelayHub
             return fallback;
         }
 
-        var trimmed = value.Trim();
-        return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
+        var builder = new StringBuilder(Math.Min(value.Length, maxLength));
+        foreach (var ch in value)
+        {
+            if (char.IsControl(ch) || IsBidiControl(ch))
+            {
+                continue;
+            }
+
+            builder.Append(ch);
+            if (builder.Length >= maxLength)
+            {
+                break;
+            }
+        }
+
+        var trimmed = builder.ToString().Trim();
+        return trimmed.Length == 0 ? fallback : trimmed;
     }
+
+    private static bool IsBidiControl(char ch) =>
+        ch is '\u061C' or '\u200E' or '\u200F'
+            or (>= '\u202A' and <= '\u202E')
+            or (>= '\u2066' and <= '\u2069');
 
     private static async Task SendAndCloseAsync(PeerConnection peer, string json, CancellationToken cancellationToken)
     {
@@ -540,9 +657,8 @@ public sealed class RelayHub
         await peer.CloseOutputAsync("Rejected", cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<InboundMessage> ReceiveAsync(WebSocket socket, CancellationToken cancellationToken)
+    private static async Task<InboundMessage> ReceiveAsync(WebSocket socket, byte[] buffer, CancellationToken cancellationToken)
     {
-        var buffer = new byte[ReceiveBufferSize];
         using var stream = new MemoryStream();
         WebSocketMessageType? messageType = null;
 
@@ -621,7 +737,42 @@ public sealed class RelayHub
         public string Platform { get; }
         public string Version { get; }
         public bool SupportsP2P { get; }
+        public object SessionGate { get; } = new();
         public ConcurrentDictionary<Guid, byte> Sessions { get; } = new();
+    }
+
+    private sealed class IpConnectWindow
+    {
+        private readonly object _lock = new();
+        private readonly Queue<DateTime> _timestamps = new();
+
+        public bool TryConsume(DateTime now, int limit)
+        {
+            lock (_lock)
+            {
+                _timestamps.Enqueue(now);
+                var cutoff = now - TimeSpan.FromMinutes(1);
+                while (_timestamps.Count > 0 && _timestamps.Peek() < cutoff)
+                {
+                    _timestamps.Dequeue();
+                }
+
+                return _timestamps.Count <= limit;
+            }
+        }
+
+        public bool IsStale(DateTime cutoff)
+        {
+            lock (_lock)
+            {
+                while (_timestamps.Count > 0 && _timestamps.Peek() < cutoff)
+                {
+                    _timestamps.Dequeue();
+                }
+
+                return _timestamps.Count == 0;
+            }
+        }
     }
 
     private sealed record RelaySession(Guid Id, HostConnection Host, PeerConnection Controller, string HostDeviceId, string ControllerName);
@@ -631,17 +782,20 @@ public sealed class RelayHub
         private readonly SemaphoreSlim _sendLock = new(1, 1);
         private readonly WebSocket _socket;
 
-        public PeerConnection(WebSocket socket)
+        public PeerConnection(WebSocket socket, IPAddress? remoteAddress)
         {
             _socket = socket;
+            RemoteAddress = remoteAddress;
             Id = Guid.NewGuid().ToString("N")[..8];
         }
 
         public string Id { get; }
 
+        public IPAddress? RemoteAddress { get; }
+
         public ConcurrentDictionary<Guid, byte> Sessions { get; } = new();
 
-        public string Remote => _socket.CloseStatusDescription ?? "remote";
+        public string Remote => RemoteAddress?.ToString() ?? "remote";
 
         public async Task<bool> SendTextAsync(string json, CancellationToken cancellationToken = default)
         {

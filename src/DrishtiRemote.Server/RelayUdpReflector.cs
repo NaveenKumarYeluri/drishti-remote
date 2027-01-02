@@ -74,6 +74,18 @@ public sealed class RelayUdpReflector : IDisposable
         var socket = new Socket(family, SocketType.Dgram, ProtocolType.Udp);
         try
         {
+            if (OperatingSystem.IsWindows())
+            {
+                try
+                {
+                    socket.IOControl(unchecked((int)0x9800000C), new byte[4], null);
+                }
+                catch
+                {
+                    // Best effort; receive loop also ignores transient reset errors.
+                }
+            }
+
             if (family == AddressFamily.InterNetworkV6)
             {
                 socket.DualMode = dualMode;
