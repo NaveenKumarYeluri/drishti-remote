@@ -62,6 +62,7 @@ public sealed class HomeViewModel : ObservableObject
     private int _directPort = AppSettings.DefaultDirectPort;
     private int _addressRefreshTicks;
     private bool _isManagedExternally;
+    private readonly object _collectionGate = new();
 
     public HomeViewModel(
         HostService host,
@@ -496,31 +497,34 @@ public sealed class HomeViewModel : ObservableObject
         EndAllSessionsCommand.RaiseCanExecuteChanged();
     }
 
-    private static void SyncCollection<T>(ObservableCollection<T> target, IReadOnlyList<T> source)
+    private void SyncCollection<T>(ObservableCollection<T> target, IReadOnlyList<T> source)
     {
-        // Rebuild only when the sequence actually differs so the UI does not flicker on every tick.
-        if (target.Count == source.Count)
+        lock (_collectionGate)
         {
-            var same = true;
-            for (var i = 0; i < source.Count; i++)
+            // Rebuild only when the sequence actually differs so the UI does not flicker on every tick.
+            if (target.Count == source.Count)
             {
-                if (!EqualityComparer<T>.Default.Equals(target[i], source[i]))
+                var same = true;
+                for (var i = 0; i < source.Count; i++)
                 {
-                    same = false;
-                    break;
+                    if (!EqualityComparer<T>.Default.Equals(target[i], source[i]))
+                    {
+                        same = false;
+                        break;
+                    }
+                }
+
+                if (same)
+                {
+                    return;
                 }
             }
 
-            if (same)
+            target.Clear();
+            foreach (var item in source)
             {
-                return;
+                target.Add(item);
             }
-        }
-
-        target.Clear();
-        foreach (var item in source)
-        {
-            target.Add(item);
         }
     }
 
