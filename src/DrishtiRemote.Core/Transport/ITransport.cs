@@ -29,3 +29,9 @@ public interface ITransport : IAsyncDisposable
     /// <summary>Closes the transport. Safe to call multiple times.</summary>
     Task CloseAsync();
 }
+
+/// <summary>UDP-backed transport whose packet token can be rotated to an SRP-derived token after authentication.</summary>
+public interface IRekeyableUdpTransport
+{
+    void RekeySessionToken(byte[] srpSessionKey);
+}

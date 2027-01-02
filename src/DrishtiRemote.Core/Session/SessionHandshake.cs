@@ -135,6 +135,7 @@ public static class SessionHandshake
             controllerName = SanitizeName(GetString(helloDoc.RootElement, "name"));
             var requestedViewOnly = GetBool(helloDoc.RootElement, "viewOnly");
             var supportsAdpcmAudio = GetBool(helloDoc.RootElement, "supportsAdpcmAudio");
+            var supportsP2PRekey = GetBool(helloDoc.RootElement, "supportsP2PRekey");
             var supportedKdfs = GetStringArray(helloDoc.RootElement, "supportedKdfs");
             var requestedAuth = GetString(helloDoc.RootElement, "auth");
             if (requestedAuth != ControlTypes.AuthCode && requestedAuth != ControlTypes.AuthPassword)
@@ -230,13 +231,26 @@ public static class SessionHandshake
             }
 
             // 4. Send host proof and switch to encrypted session packets
-            await SendJsonAsync(transport, new Dictionary<string, object?>
+            var shouldRekeyP2P = supportsP2PRekey && transport is IRekeyableUdpTransport;
+            var okPayload = new Dictionary<string, object?>
             {
                 ["t"] = "ok",
                 ["m2"] = Convert.ToBase64String(hostSrp.HostEvidence),
-            }, ct).ConfigureAwait(false);
+            };
+            if (shouldRekeyP2P)
+            {
+                okPayload["p2pRekey"] = true;
+            }
 
-            var (c2h, h2c) = Srp.DeriveSessionKeys(hostSrp.SessionKey);
+            await SendJsonAsync(transport, okPayload, ct).ConfigureAwait(false);
+
+            var srpKey = hostSrp.SessionKey;
+            if (shouldRekeyP2P && transport is IRekeyableUdpTransport hostRekeyable)
+            {
+                hostRekeyable.RekeySessionToken(srpKey);
+            }
+
+            var (c2h, h2c) = Srp.DeriveSessionKeys(srpKey);
             var hostChannel = new SecureChannel(h2c, c2h);
             var session = new SecureSession(transport, hostChannel);
 
@@ -356,6 +370,7 @@ public static class SessionHandshake
                 ["auth"] = authMode,
                 ["name"] = controllerName,
                 ["viewOnly"] = viewOnly,
+                ["supportsP2PRekey"] = true,
                 ["supportedKdfs"] = Srp.SupportedKdfs,
             };
             if (supportsAdpcmAudio)
@@ -447,7 +462,13 @@ public static class SessionHandshake
                 return ControllerHandshakeResult.Fail(HandshakeErrors.AuthFailed);
             }
 
-            var (c2h, h2c) = Srp.DeriveSessionKeys(clientSrp.SessionKey);
+            var srpKey = clientSrp.SessionKey;
+            if (GetBool(okDoc.RootElement, "p2pRekey") && transport is IRekeyableUdpTransport controllerRekeyable)
+            {
+                controllerRekeyable.RekeySessionToken(srpKey);
+            }
+
+            var (c2h, h2c) = Srp.DeriveSessionKeys(srpKey);
             var controllerChannel = new SecureChannel(c2h, h2c);
             var session = new SecureSession(transport, controllerChannel);
 

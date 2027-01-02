@@ -89,7 +89,7 @@ internal sealed class SocketDatagramSocket : IUdpDatagramSocket
 /// duplicate suppression, message-order delivery, keepalives, and idle timeout. A random 64-bit
 /// session token in every packet rejects stray or spoofed datagrams.
 /// </summary>
-public sealed class UdpTransport : ITransport
+public sealed class UdpTransport : ITransport, IRekeyableUdpTransport
 {
     public const int MaxDatagramBytes = 1200;
     public const int MaxFrameBytes = TcpTransport.MaxFrameBytes;
@@ -116,7 +116,8 @@ public sealed class UdpTransport : ITransport
 
     private readonly IUdpDatagramSocket _socket;
     private readonly IPEndPoint _remoteEndPoint;
-    private readonly ulong _sessionToken;
+    private ulong _sessionToken;
+    private ulong? _previousSessionToken;
     private readonly UdpTransportOptions _options;
     private readonly object _gate = new();
     private readonly Channel<TransportFrame> _inbound = Channel.CreateBounded<TransportFrame>(new BoundedChannelOptions(MaxInboundFrames)
@@ -156,6 +157,17 @@ public sealed class UdpTransport : ITransport
     private int _peerClosedGracefully;
 
     public bool PeerClosedGracefully => Volatile.Read(ref _peerClosedGracefully) != 0;
+
+    public void RekeySessionToken(byte[] srpSessionKey)
+    {
+        ArgumentNullException.ThrowIfNull(srpSessionKey);
+        lock (_gate)
+        {
+            var oldToken = _sessionToken;
+            _previousSessionToken = oldToken;
+            _sessionToken = Security.Srp.DeriveP2PToken(srpSessionKey, oldToken);
+        }
+    }
 
     public UdpTransport(Socket socket, IPEndPoint remoteEndPoint, ulong sessionToken, UdpTransportOptions? options = null)
         : this(new SocketDatagramSocket(socket), remoteEndPoint, sessionToken, options)
@@ -536,13 +548,23 @@ public sealed class UdpTransport : ITransport
             return false;
         }
 
-        if (BinaryPrimitives.ReadUInt64BigEndian(span.Slice(8, 8)) != _sessionToken)
-        {
-            return false;
-        }
-
+        var packetToken = BinaryPrimitives.ReadUInt64BigEndian(span.Slice(8, 8));
         var type = span[4];
         var flags = span[5];
+        lock (_gate)
+        {
+            if (packetToken == _sessionToken)
+            {
+                if (_previousSessionToken.HasValue)
+                {
+                    _previousSessionToken = null;
+                }
+            }
+            else if (!_previousSessionToken.HasValue || packetToken != _previousSessionToken.Value || type == PacketByeType)
+            {
+                return false;
+            }
+        }
         switch (type)
         {
             case PacketDataType:
@@ -836,7 +858,13 @@ public sealed class UdpTransport : ITransport
         packet[5] = flags;
         packet[6] = 0;
         packet[7] = 0;
-        BinaryPrimitives.WriteUInt64BigEndian(packet.AsSpan(8, 8), _sessionToken);
+        ulong token;
+        lock (_gate)
+        {
+            token = _sessionToken;
+        }
+
+        BinaryPrimitives.WriteUInt64BigEndian(packet.AsSpan(8, 8), token);
     }
 
     private async Task SendDatagramRawAsync(byte[] packet, CancellationToken cancellationToken)

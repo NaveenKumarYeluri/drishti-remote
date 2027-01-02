@@ -11,7 +11,7 @@ namespace DrishtiRemote.Core.Transport;
 /// relay and duplicate deliveries are dropped, keeping the encrypted session counters aligned.
 /// Only enabled when both peers advertise failover support in P2P negotiation.
 /// </summary>
-internal sealed class FailoverTransport : ITransport
+internal sealed class FailoverTransport : ITransport, IRekeyableUdpTransport
 {
     private const byte FrameText = 1;
     private const byte FrameBinary = 2;
@@ -89,6 +89,14 @@ internal sealed class FailoverTransport : ITransport
     public bool IsUsingFallback => Volatile.Read(ref _usingFallbackFlag) != 0;
 
     internal ITransport PrimaryTransport => _primary;
+
+    public void RekeySessionToken(byte[] srpSessionKey)
+    {
+        if (_primary is IRekeyableUdpTransport rekeyable)
+        {
+            rekeyable.RekeySessionToken(srpSessionKey);
+        }
+    }
 
     public TransportKind Kind => IsUsingFallback ? TransportKind.Relay : _primary.Kind;
 

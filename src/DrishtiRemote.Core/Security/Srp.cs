@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Numerics;
 using System.Security.Cryptography;
@@ -155,6 +156,18 @@ public static class Srp
         var c2h = HKDF.DeriveKey(HashAlgorithmName.SHA256, srpKey, 32, salt: null, info: Encoding.UTF8.GetBytes("drishti/c2h/v1"));
         var h2c = HKDF.DeriveKey(HashAlgorithmName.SHA256, srpKey, 32, salt: null, info: Encoding.UTF8.GetBytes("drishti/h2c/v1"));
         return (c2h, h2c);
+    }
+
+    /// <summary>Derives a post-SRP 64-bit UDP P2P session token bound to the SRP session key and initial relay token.</summary>
+    public static ulong DeriveP2PToken(byte[] srpKey, ulong previousToken)
+    {
+        ArgumentNullException.ThrowIfNull(srpKey);
+        var prefix = "drishti/p2p-token/v1"u8;
+        var info = new byte[prefix.Length + 8];
+        prefix.CopyTo(info);
+        BinaryPrimitives.WriteUInt64BigEndian(info.AsSpan(prefix.Length, 8), previousToken);
+        var derived = HKDF.DeriveKey(HashAlgorithmName.SHA256, srpKey, 8, salt: null, info: info);
+        return BinaryPrimitives.ReadUInt64BigEndian(derived);
     }
 
     internal static BigInteger ComputeX(string identity, string secret, byte[] salt, string kdf = KdfSha256V1, int kdfIterations = 0)
