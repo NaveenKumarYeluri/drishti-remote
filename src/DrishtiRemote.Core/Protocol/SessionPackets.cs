@@ -54,16 +54,32 @@ public sealed record VideoFramePacket
         }
 
         var output = new byte[HeaderSize + Data.Length];
-        var span = output.AsSpan();
-        BinaryPrimitives.WriteInt32LittleEndian(span[0..], Width);
-        BinaryPrimitives.WriteInt32LittleEndian(span[4..], Height);
-        BinaryPrimitives.WriteInt32LittleEndian(span[8..], X);
-        BinaryPrimitives.WriteInt32LittleEndian(span[12..], Y);
-        span[16] = Format;
-        BinaryPrimitives.WriteInt32LittleEndian(span[17..], FrameId);
-        BinaryPrimitives.WriteInt64LittleEndian(span[21..], TimestampMs);
-        Data.CopyTo(span[HeaderSize..]);
+        WriteTo(output);
         return output;
+    }
+
+    internal int EncodedLength => HeaderSize + Data.Length;
+
+    internal void WriteTo(Span<byte> destination)
+    {
+        if (Width <= 0 || Height <= 0)
+        {
+            throw new ArgumentException("Frame dimensions must be positive.");
+        }
+
+        if (Format != FormatJpeg)
+        {
+            throw new NotSupportedException($"Unsupported frame format {Format}.");
+        }
+
+        BinaryPrimitives.WriteInt32LittleEndian(destination[0..], Width);
+        BinaryPrimitives.WriteInt32LittleEndian(destination[4..], Height);
+        BinaryPrimitives.WriteInt32LittleEndian(destination[8..], X);
+        BinaryPrimitives.WriteInt32LittleEndian(destination[12..], Y);
+        destination[16] = Format;
+        BinaryPrimitives.WriteInt32LittleEndian(destination[17..], FrameId);
+        BinaryPrimitives.WriteInt64LittleEndian(destination[21..], TimestampMs);
+        Data.CopyTo(destination[HeaderSize..]);
     }
 
     public static bool TryDecode(ReadOnlySpan<byte> payload, out VideoFramePacket? frame)
@@ -129,11 +145,27 @@ public sealed record FileChunkPacket
         }
 
         var output = new byte[HeaderSize + Data.Length];
-        var span = output.AsSpan();
-        TransferId.TryWriteBytes(span[..16]);
-        BinaryPrimitives.WriteInt64LittleEndian(span[16..], Offset);
-        Data.CopyTo(span[HeaderSize..]);
+        WriteTo(output);
         return output;
+    }
+
+    internal int EncodedLength => HeaderSize + Data.Length;
+
+    internal void WriteTo(Span<byte> destination)
+    {
+        if (TransferId == Guid.Empty)
+        {
+            throw new ArgumentException("Transfer id must not be empty.");
+        }
+
+        if (Offset < 0)
+        {
+            throw new ArgumentException("Offset must not be negative.");
+        }
+
+        TransferId.TryWriteBytes(destination[..16]);
+        BinaryPrimitives.WriteInt64LittleEndian(destination[16..], Offset);
+        Data.CopyTo(destination[HeaderSize..]);
     }
 
     public static bool TryDecode(ReadOnlySpan<byte> payload, out FileChunkPacket? chunk)
@@ -252,20 +284,18 @@ public static class SessionPacketCodec
     public static byte[] Encode(VideoFramePacket frame)
     {
         ArgumentNullException.ThrowIfNull(frame);
-        var payload = frame.Encode();
-        var output = new byte[1 + payload.Length];
+        var output = new byte[1 + frame.EncodedLength];
         output[0] = (byte)PacketKind.VideoFrame;
-        payload.CopyTo(output.AsSpan(1));
+        frame.WriteTo(output.AsSpan(1));
         return output;
     }
 
     public static byte[] Encode(FileChunkPacket chunk)
     {
         ArgumentNullException.ThrowIfNull(chunk);
-        var payload = chunk.Encode();
-        var output = new byte[1 + payload.Length];
+        var output = new byte[1 + chunk.EncodedLength];
         output[0] = (byte)PacketKind.FileChunk;
-        payload.CopyTo(output.AsSpan(1));
+        chunk.WriteTo(output.AsSpan(1));
         return output;
     }
 

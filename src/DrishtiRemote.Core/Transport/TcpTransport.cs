@@ -23,6 +23,7 @@ public sealed class TcpTransport : ITransport
     private readonly TcpClient _client;
     private readonly NetworkStream _stream;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
+    private readonly byte[] _sendHeader = new byte[HeaderSize];
     private readonly byte[] _receiveHeader = new byte[HeaderSize];
     private int _closed;
 
@@ -233,10 +234,6 @@ public sealed class TcpTransport : ITransport
             throw new ObjectDisposedException(nameof(TcpTransport));
         }
 
-        var header = new byte[HeaderSize];
-        header[0] = kind;
-        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(1), payload.Length);
-
         await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -245,7 +242,9 @@ public sealed class TcpTransport : ITransport
                 throw new ObjectDisposedException(nameof(TcpTransport));
             }
 
-            await _stream.WriteAsync(header, cancellationToken).ConfigureAwait(false);
+            _sendHeader[0] = kind;
+            BinaryPrimitives.WriteInt32BigEndian(_sendHeader.AsSpan(1), payload.Length);
+            await _stream.WriteAsync(_sendHeader, cancellationToken).ConfigureAwait(false);
             if (!payload.IsEmpty)
             {
                 await _stream.WriteAsync(payload, cancellationToken).ConfigureAwait(false);

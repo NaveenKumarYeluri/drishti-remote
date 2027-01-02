@@ -100,10 +100,10 @@ internal sealed class FailoverTransport : ITransport
             throw new InvalidOperationException($"Frame of {data.Length} bytes exceeds the failover transport limit.");
         }
 
-        return SendFrameAsync(FrameBinary, data.ToArray(), cancellationToken);
+        return SendFrameAsync(FrameBinary, data, cancellationToken);
     }
 
-    private async Task SendFrameAsync(byte type, byte[] payload, CancellationToken cancellationToken)
+    private async Task SendFrameAsync(byte type, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
     {
         if (payload.Length > TcpTransport.MaxFrameBytes - HeaderSize)
         {
@@ -120,7 +120,7 @@ internal sealed class FailoverTransport : ITransport
             }
 
             var seq = _nextSendSeq++;
-            frame = new OutgoingFrame(seq, BuildFrame(type, seq, payload), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+            frame = new OutgoingFrame(seq, BuildFrame(type, seq, payload.Span), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
             _unacked[seq] = frame;
             _unackedBytes += payload.Length;
             if (_unacked.Count == 1)
