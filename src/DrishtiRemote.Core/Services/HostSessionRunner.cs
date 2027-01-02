@@ -18,6 +18,7 @@ internal sealed class HostSessionRunner
 {
     private const int MaxClipboardChars = 1024 * 1024;
     private const int MaxTextInputChars = 4096;
+    private const int MaxPendingClipboardGroups = 8;
     private static readonly TimeSpan IncomingFileOfferTimeout = TimeSpan.FromSeconds(60);
 
     internal const string SecureDesktopActiveNotice =
@@ -1606,6 +1607,10 @@ internal sealed class HostSessionRunner
                         groupError = $"Clipboard sync skips more than {ClipboardRules.MaxFilesTotalBytes / (1024 * 1024)} MB of files at a time.";
                     }
                 }
+                else if (_clipboardFileGroups.Count >= MaxPendingClipboardGroups)
+                {
+                    groupError = "Too many clipboard file batches are already in progress.";
+                }
             }
 
             if (groupError is not null)
@@ -1883,6 +1888,17 @@ internal sealed class HostSessionRunner
             await incoming.Stream.DisposeAsync().ConfigureAwait(false);
             if (incoming.ResumeKey is not null)
             {
+                var partialPath = incoming.PartialPath ?? FileTransferRules.GetPartialPath(_receiveDirectory, incoming.ResumeKey);
+                if (!await FileTransferRules.VerifyResumeKeyAsync(partialPath, incoming.ResumeKey, ct).ConfigureAwait(false))
+                {
+                    FileTransferRules.DiscardResumablePartial(_receiveDirectory, incoming.ResumeKey);
+                    incoming.MarkClosed();
+                    ClearIncomingClipboardGroup(incoming.ClipboardGroup);
+                    _incomingFiles.TryRemove(transferId, out _);
+                    await SendFileErrorAsync(transferId, "The file contents did not match the resume checksum.", ct).ConfigureAwait(false);
+                    return;
+                }
+
                 var (savedName, savedPath) = FileTransferRules.FinalizeResumablePartial(
                     _receiveDirectory,
                     incoming.ResumeKey,

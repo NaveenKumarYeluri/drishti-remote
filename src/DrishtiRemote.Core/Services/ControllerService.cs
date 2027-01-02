@@ -117,6 +117,7 @@ public static class ControllerErrors
 /// </summary>
 public sealed class ControllerService : IAsyncDisposable
 {
+    private const int MaxPendingClipboardGroups = 8;
     private static readonly TimeSpan HostFileOfferTimeout = TimeSpan.FromSeconds(60);
 
     private readonly CancellationTokenSource _cts = new();
@@ -328,7 +329,7 @@ public sealed class ControllerService : IAsyncDisposable
                     Type = ControlTypes.Hello,
                     Name = controllerName,
                     Version = "0.1.0",
-                    Platform = "windows",
+                    Platform = OperatingSystem.IsLinux() ? "linux" : "windows",
                 }, infoCts.Token).ConfigureAwait(false);
 
                 ControlMessage? sessionInfo = null;
@@ -1283,6 +1284,10 @@ public sealed class ControllerService : IAsyncDisposable
                         groupError = $"Clipboard sync skips more than {ClipboardRules.MaxFilesTotalBytes / (1024 * 1024)} MB of files at a time.";
                     }
                 }
+                else if (_hostClipboardGroups.Count >= MaxPendingClipboardGroups)
+                {
+                    groupError = "Too many clipboard file batches are already in progress.";
+                }
             }
 
             if (groupError is not null)
@@ -1574,6 +1579,26 @@ public sealed class ControllerService : IAsyncDisposable
             await incoming.Stream.DisposeAsync().ConfigureAwait(false);
             if (incoming.ResumeKey is not null)
             {
+                var partialPath = incoming.PartialPath ?? FileTransferRules.GetPartialPath(_receivedFilesDirectory, incoming.ResumeKey);
+                if (!await FileTransferRules.VerifyResumeKeyAsync(partialPath, incoming.ResumeKey, ct).ConfigureAwait(false))
+                {
+                    FileTransferRules.DiscardResumablePartial(_receivedFilesDirectory, incoming.ResumeKey);
+                    incoming.MarkClosed();
+                    ClearHostClipboardGroup(incoming.ClipboardGroup);
+                    await SendControlAsync(new ControlMessage
+                    {
+                        Type = ControlTypes.HostFileError,
+                        TransferId = transferId.ToString("D"),
+                        Message = "The file contents did not match the resume checksum.",
+                    }, ct).ConfigureAwait(false);
+                    if (incoming.ClipboardGroup is null)
+                    {
+                        RaiseHostFileCompleted(FileTransferResult.Fail("The received file did not match its checksum."));
+                    }
+
+                    return;
+                }
+
                 var (savedName, savedPath) = FileTransferRules.FinalizeResumablePartial(
                     _receivedFilesDirectory,
                     incoming.ResumeKey,

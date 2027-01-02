@@ -84,6 +84,40 @@ public class FileTransferIntegrationTests
     }
 
     [Fact]
+    public async Task DirectSession_MismatchedResumedPartial_IsRejectedAndDiscarded()
+    {
+        var port = TestPorts.GetFreeTcpPort();
+        var receiveDir = Path.Combine(Path.GetTempPath(), "drishti-test-badresume-" + Guid.NewGuid().ToString("N"));
+        var sourceFile = Path.Combine(Path.GetTempPath(), "drishti-src-badresume-" + Guid.NewGuid().ToString("N") + ".bin");
+        Directory.CreateDirectory(receiveDir);
+        var payload = new byte[100_000];
+        Random.Shared.NextBytes(payload);
+        await File.WriteAllBytesAsync(sourceFile, payload);
+        try
+        {
+            var resumeKey = await FileTransferRules.ComputeResumeKeyAsync(sourceFile);
+            var partialPath = FileTransferRules.GetPartialPath(receiveDir, resumeKey);
+            Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+            var corruptedPrefix = new byte[20_000];
+            Array.Fill(corruptedPrefix, (byte)0xAA);
+            await File.WriteAllBytesAsync(partialPath, corruptedPrefix);
+
+            await using var host = await StartHostAsync(BaseOptions(port, receiveDir));
+            await using var controller = await ConnectAsync(host, port);
+            var result = await controller.SendFileAsync(sourceFile);
+
+            Assert.False(result.Success);
+            Assert.False(File.Exists(partialPath));
+            Assert.Empty(Directory.GetFiles(receiveDir));
+        }
+        finally
+        {
+            try { Directory.Delete(receiveDir, true); } catch { }
+            try { File.Delete(sourceFile); } catch { }
+        }
+    }
+
+    [Fact]
     public async Task DirectSession_SendsFiles_SavesSanitizedUniqueNamesAndReportsProgress()
     {
         var root = Path.Combine(Path.GetTempPath(), "drishti-file-test-" + Guid.NewGuid().ToString("N"));
