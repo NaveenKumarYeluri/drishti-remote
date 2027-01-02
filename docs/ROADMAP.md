@@ -89,15 +89,11 @@ Ordered plan for the remaining cross-platform work. **Microphone capture is inte
    - **Compressed audio and variable frame rate (2027-01-01):** Windows/Android host audio adds negotiated **IMA ADPCM** (`AudioAdpcmCodec`, packet kind 7, ~4:1 vs PCM, 12-byte block header, step-index validation, legacy PCM fallback via hello `supportsAdpcmAudio` + `session_info.audioCodec`); controller playback still receives decoded 48 kHz stereo PCM. Recording export adds **Export MOV** (`RecordingMovExporter`: variable-frame-rate QuickTime MJPEG preserving per-frame timestamps via `stts`, `.part` atomic move/cancel, optional re-encoding to a capped resolution with SkiaSharp JPEG quality 85) and Android MP4 export gains variable timing and 1920/1280/720 px resolution options; VLC/Windows Shell validated a 185-frame 864x1920 MOV and a 720 px re-encoded MOV. AVI remains constant-rate (inherent AVI stream timing) and raw copy; MP4/MOV cover variable frame timing.
    - **Remaining:** modern codecs such as Opus; H.264/AV1 hardware video encoding for streaming; WebRTC transport option; variable-framerate AVI (inherently constant-rate; VFR is offered in MP4/MOV) and further re-encode presets/bitrates.
 6. **Security and release hardening**
-   - External security audit.
-   - SPAKE2/Noise upgrade path and post-quantum key-exchange exploration.
-   - Code-sign Windows binaries/update packages and verify signatures; pin GitHub Actions by commit SHA; dependency review; fuzzing for protocol parsers/relay server.
+   - **Done (2027-01-02):** pinned all GitHub Actions across `ci.yml`, `release.yml`, and `dependency-review.yml` to commit SHAs; added `.github/workflows/dependency-review.yml` and `.github/dependabot.yml` (GitHub Actions + NuGet); added deterministic seeded protocol parser fuzz/property tests (`ProtocolFuzzTests` covering `SessionPacketCodec`, `VideoFramePacket`, `FileChunkPacket`, `AudioAdpcmCodec`, `UdpReflection`, `ControlMessageSerializer`, `SignalMessageSerializer`, `ChatRules`, `PairingLink`, `EndpointParser`, and `ProxyRules`).
+   - **Remaining:** external security audit; SPAKE2/Noise upgrade path and post-quantum key-exchange exploration; code-sign Windows binaries/update packages and verify signatures.
 7. **UX and platform extras**
-   - QR-code pairing from host screen.
-   - Controller-to-controller sessions / multi-viewer polish.
-   - Custom themes and localization.
-   - Window-level Avalonia UI tests where supported (drag/drop, focus isolation, fullscreen restore).
-   - Remaining Android storage polish (MediaStore-pending staging for resumable receives to avoid temporary disk doubling), accessibility and large-screen/font polish.
+   - **Done (2027-01-02):** **QR-code pairing from host screen** using shared `drishti-pair://v1?...` URIs (`PairingLink`) and a dependency-free ISO/IEC 18004 QR encoder (`QrCodeEncoder`, byte mode, ECC M, versions 1–10, up to 213 bytes) with full Reed-Solomon zero-syndrome + decode round-trip tests; host **Show QR** dialog (`QrPairingDialog`, one-time code opt-in off by default, never includes unattended passwords) and Connect **Paste pairing link** button (preserves global relay settings via a transient per-target relay override). Android mirrors the encoder, URI format, Host QR dialog, Connect paste button, and adds a `drishti-pair://v1` deep-link intent filter.
+   - **Remaining:** controller-to-controller sessions / multi-viewer polish; custom themes and localization; window-level Avalonia UI tests where supported (drag/drop, focus isolation, fullscreen restore); remaining Android storage polish (MediaStore-pending staging for resumable receives to avoid temporary disk doubling), accessibility and large-screen/font polish.
 8. **Microphone capture (final milestone)**
    - **Android host microphone → Windows controller** (opt-in, off by default).
    - Explicit microphone consent + Android `microphone` foreground-service type and privacy indicator.
