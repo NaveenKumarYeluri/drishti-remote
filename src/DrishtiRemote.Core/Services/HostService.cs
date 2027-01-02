@@ -22,6 +22,7 @@ public sealed class HostService : IAsyncDisposable
     private const int MaxActiveSessions = 16;
     private const int MaxAuthFailuresPerWindow = 5;
     private const int AttendedFailuresBeforeOtpRotate = 3;
+    private const int MaxTrackedAuthSources = 512;
     private static readonly TimeSpan AuthFailureWindow = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan AuthLockoutDuration = TimeSpan.FromSeconds(30);
 
@@ -37,8 +38,7 @@ public sealed class HostService : IAsyncDisposable
     private readonly object _chatGate = new();
     private readonly Dictionary<Guid, List<HostChatMessage>> _chatHistory = new();
     private readonly Dictionary<Guid, int> _unreadChat = new();
-    private readonly Queue<DateTimeOffset> _authFailures = new();
-    private DateTimeOffset _authLockedUntilUtc = DateTimeOffset.MinValue;
+    private readonly Dictionary<string, AuthFailureBucket> _authFailureBuckets = new(StringComparer.Ordinal);
     private int _consecutiveAttendedFailures;
 
     private HostOptions _options = new();
@@ -188,8 +188,7 @@ public sealed class HostService : IAsyncDisposable
                 _relayAttemptGeneration++;
                 _lanActive = false;
                 _lanDevices = [];
-                _authFailures.Clear();
-                _authLockedUntilUtc = DateTimeOffset.MinValue;
+                _authFailureBuckets.Clear();
                 _consecutiveAttendedFailures = 0;
             }
 
@@ -980,7 +979,8 @@ public sealed class HostService : IAsyncDisposable
                 return;
             }
 
-            if (IsAuthLockedOut() || _sessions.Count >= MaxActiveSessions)
+            var authSourceKey = GetAuthSourceKey(transport);
+            if (IsAuthLockedOut(authSourceKey) || _sessions.Count >= MaxActiveSessions)
             {
                 return;
             }
@@ -1029,7 +1029,7 @@ public sealed class HostService : IAsyncDisposable
             {
                 if (result.ErrorCode == HandshakeErrors.AuthFailed)
                 {
-                    RecordAuthFailure(result.AuthMode);
+                    RecordAuthFailure(authSourceKey, result.AuthMode);
                 }
 
                 if (!string.IsNullOrEmpty(result.ErrorCode) &&
@@ -1042,7 +1042,7 @@ public sealed class HostService : IAsyncDisposable
                 return;
             }
 
-            ResetAuthFailures();
+            ResetAuthFailures(authSourceKey);
 
             if (result.AuthMode == ControlTypes.AuthCode)
             {
@@ -1244,30 +1244,96 @@ public sealed class HostService : IAsyncDisposable
         }
     }
 
-    private bool IsAuthLockedOut()
+    private static string GetAuthSourceKey(ITransport transport)
+    {
+        if (transport is RelaySessionTransport)
+        {
+            return "relay";
+        }
+
+        if (transport is TcpTransport tcp && !string.IsNullOrWhiteSpace(tcp.RemoteEndPoint))
+        {
+            if (IPEndPoint.TryParse(tcp.RemoteEndPoint, out var ep))
+            {
+                var ip = ep.Address.IsIPv4MappedToIPv6 ? ep.Address.MapToIPv4() : ep.Address;
+                return "tcp:" + ip;
+            }
+        }
+
+        if (transport is UdpTransport udp)
+        {
+            var ip = udp.RemoteEndPoint.Address.IsIPv4MappedToIPv6
+                ? udp.RemoteEndPoint.Address.MapToIPv4()
+                : udp.RemoteEndPoint.Address;
+            return "udp:" + ip;
+        }
+
+        if (transport is FailoverTransport failover)
+        {
+            return GetAuthSourceKey(failover.PrimaryTransport);
+        }
+
+        return "unknown";
+    }
+
+    private bool IsAuthLockedOut(string sourceKey)
     {
         lock (_gate)
         {
-            return DateTimeOffset.UtcNow < _authLockedUntilUtc;
+            if (!_authFailureBuckets.TryGetValue(sourceKey, out var bucket))
+            {
+                return false;
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            if (now < bucket.LockedUntilUtc)
+            {
+                return true;
+            }
+
+            bucket.Prune(now - AuthFailureWindow);
+            if (bucket.Failures.Count == 0 && bucket.LockedUntilUtc <= now)
+            {
+                _authFailureBuckets.Remove(sourceKey);
+            }
+
+            return false;
         }
     }
 
-    private void RecordAuthFailure(string authMode)
+    private void RecordAuthFailure(string sourceKey, string authMode)
     {
         var rotateCode = false;
         lock (_gate)
         {
             var now = DateTimeOffset.UtcNow;
-            _authFailures.Enqueue(now);
-            while (_authFailures.Count > 0 && now - _authFailures.Peek() > AuthFailureWindow)
+            PruneAuthBucketsLocked(now);
+
+            if (!_authFailureBuckets.TryGetValue(sourceKey, out var bucket))
             {
-                _authFailures.Dequeue();
+                if (_authFailureBuckets.Count >= MaxTrackedAuthSources)
+                {
+                    var oldestKey = _authFailureBuckets
+                        .OrderBy(kvp => kvp.Value.LastActivityUtc)
+                        .Select(kvp => kvp.Key)
+                        .FirstOrDefault();
+                    if (oldestKey is not null)
+                    {
+                        _authFailureBuckets.Remove(oldestKey);
+                    }
+                }
+
+                bucket = new AuthFailureBucket();
+                _authFailureBuckets[sourceKey] = bucket;
             }
 
-            if (_authFailures.Count >= MaxAuthFailuresPerWindow)
+            bucket.LastActivityUtc = now;
+            bucket.Failures.Enqueue(now);
+            bucket.Prune(now - AuthFailureWindow);
+            if (bucket.Failures.Count >= MaxAuthFailuresPerWindow)
             {
-                _authLockedUntilUtc = now + AuthLockoutDuration;
-                _authFailures.Clear();
+                bucket.LockedUntilUtc = now + AuthLockoutDuration;
+                bucket.Failures.Clear();
             }
 
             if (authMode == ControlTypes.AuthCode)
@@ -1289,13 +1355,54 @@ public sealed class HostService : IAsyncDisposable
         }
     }
 
-    private void ResetAuthFailures()
+    private void ResetAuthFailures(string sourceKey)
     {
         lock (_gate)
         {
-            _authFailures.Clear();
-            _authLockedUntilUtc = DateTimeOffset.MinValue;
+            _authFailureBuckets.Remove(sourceKey);
             _consecutiveAttendedFailures = 0;
+        }
+    }
+
+    private void PruneAuthBucketsLocked(DateTimeOffset now)
+    {
+        if (_authFailureBuckets.Count < MaxTrackedAuthSources / 2)
+        {
+            return;
+        }
+
+        var cutoff = now - AuthFailureWindow;
+        List<string>? remove = null;
+        foreach (var (key, bucket) in _authFailureBuckets)
+        {
+            bucket.Prune(cutoff);
+            if (bucket.Failures.Count == 0 && bucket.LockedUntilUtc <= now)
+            {
+                (remove ??= []).Add(key);
+            }
+        }
+
+        if (remove is not null)
+        {
+            foreach (var key in remove)
+            {
+                _authFailureBuckets.Remove(key);
+            }
+        }
+    }
+
+    private sealed class AuthFailureBucket
+    {
+        public Queue<DateTimeOffset> Failures { get; } = new();
+        public DateTimeOffset LockedUntilUtc { get; set; } = DateTimeOffset.MinValue;
+        public DateTimeOffset LastActivityUtc { get; set; } = DateTimeOffset.MinValue;
+
+        public void Prune(DateTimeOffset cutoff)
+        {
+            while (Failures.Count > 0 && Failures.Peek() < cutoff)
+            {
+                Failures.Dequeue();
+            }
         }
     }
 
