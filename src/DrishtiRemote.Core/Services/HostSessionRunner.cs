@@ -1286,6 +1286,7 @@ internal sealed class HostSessionRunner
 
         try
         {
+            var lastChangeToken = _clipboard.ChangeToken;
             var initial = ClipboardRules.Read(_clipboard);
             if (initial is not null)
             {
@@ -1299,20 +1300,29 @@ internal sealed class HostSessionRunner
             {
                 await Task.Delay(700, ct).ConfigureAwait(false);
 
-                var content = ClipboardRules.Read(_clipboard);
-                if (content is null)
+                var currentToken = _clipboard.ChangeToken;
+                if (currentToken is long token && lastChangeToken == token)
                 {
                     continue;
                 }
 
+                var content = ClipboardRules.Read(_clipboard);
+                if (content is null)
+                {
+                    lastChangeToken = currentToken;
+                    continue;
+                }
+
                 var shouldSend = false;
+                var deferred = false;
                 lock (_clipboardGate)
                 {
                     if (content.Signature != _clipboardSignature)
                     {
                         if (Environment.TickCount64 - _clipboardAppliedAtMs <= 1500)
                         {
-                            // A stale read racing with a controller clipboard apply; ignore it.
+                            // A stale read racing with a controller clipboard apply; ignore it and retry after the window.
+                            deferred = true;
                         }
                         else
                         {
@@ -1320,6 +1330,11 @@ internal sealed class HostSessionRunner
                             shouldSend = true;
                         }
                     }
+                }
+
+                if (!deferred)
+                {
+                    lastChangeToken = currentToken;
                 }
 
                 if (shouldSend && !await SendLocalClipboardAsync(content, ct).ConfigureAwait(false))

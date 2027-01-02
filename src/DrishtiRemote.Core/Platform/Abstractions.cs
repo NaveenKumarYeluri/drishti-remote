@@ -79,6 +79,12 @@ public interface IInputSink
 /// <summary>Clipboard abstraction: plain text, PNG images, and copied file paths.</summary>
 public interface IClipboardAccess
 {
+    /// <summary>
+    /// Optional monotonically/change-sensitive token (for example Win32 clipboard sequence number).
+    /// When non-null and unchanged since the previous poll, callers may skip reading expensive payloads.
+    /// </summary>
+    long? ChangeToken => null;
+
     string? GetText();
 
     bool SetText(string text);

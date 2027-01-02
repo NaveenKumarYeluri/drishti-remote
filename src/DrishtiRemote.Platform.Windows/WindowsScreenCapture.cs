@@ -13,6 +13,15 @@ namespace DrishtiRemote.Platform.Windows;
 /// </summary>
 public sealed class WindowsScreenCapture : IScreenCapture, ISecureDesktopState
 {
+    private readonly object _captureGate = new();
+    private IntPtr _memDc;
+    private IntPtr _dib;
+    private IntPtr _oldObject;
+    private IntPtr _bits;
+    private int _bufferWidth;
+    private int _bufferHeight;
+    private bool _disposed;
+
     public bool IsSecureDesktopActive => WindowsDesktopState.IsSecureDesktopActive();
 
     public IReadOnlyList<DisplayInfo> GetDisplays() => DisplayEnumerator.GetDisplays();
@@ -30,136 +39,179 @@ public sealed class WindowsScreenCapture : IScreenCapture, ISecureDesktopState
 
         var width = display.Width;
         var height = display.Height;
-        var screenDc = NativeMethods.GetDC(IntPtr.Zero);
-        if (screenDc == IntPtr.Zero)
+        var imageBytes = (long)width * height * 4;
+        if (imageBytes <= 0 || imageBytes > uint.MaxValue)
         {
             return null;
         }
 
-        IntPtr memDc = IntPtr.Zero;
-        IntPtr dib = IntPtr.Zero;
-        IntPtr oldObject = IntPtr.Zero;
-        try
+        lock (_captureGate)
         {
-            memDc = NativeMethods.CreateCompatibleDC(screenDc);
-            if (memDc == IntPtr.Zero)
+            if (_disposed)
             {
                 return null;
             }
 
-            var imageBytes = (long)width * height * 4;
-            if (imageBytes <= 0 || imageBytes > uint.MaxValue)
+            var screenDc = NativeMethods.GetDC(IntPtr.Zero);
+            if (screenDc == IntPtr.Zero)
             {
                 return null;
             }
 
-            var bmi = new NativeMethods.BITMAPINFO
-            {
-                bmiHeader = new NativeMethods.BITMAPINFOHEADER
-                {
-                    biSize = (uint)Marshal.SizeOf<NativeMethods.BITMAPINFOHEADER>(),
-                    biWidth = width,
-                    biHeight = -height, // Top-down DIB: first row is the top row.
-                    biPlanes = 1,
-                    biBitCount = 32,
-                    biCompression = NativeMethods.BI_RGB,
-                    biSizeImage = (uint)imageBytes,
-                },
-            };
-
-            dib = NativeMethods.CreateDIBSection(screenDc, ref bmi, NativeMethods.DIB_RGB_COLORS, out var bits, IntPtr.Zero, 0);
-            if (dib == IntPtr.Zero || bits == IntPtr.Zero)
-            {
-                return null;
-            }
-
-            oldObject = NativeMethods.SelectObject(memDc, dib);
-
-            var copied = NativeMethods.BitBlt(
-                memDc, 0, 0, width, height, screenDc, display.X, display.Y,
-                NativeMethods.SRCCOPY | NativeMethods.CAPTUREBLT);
-            if (!copied)
-            {
-                copied = NativeMethods.BitBlt(memDc, 0, 0, width, height, screenDc, display.X, display.Y, NativeMethods.SRCCOPY);
-            }
-
-            if (!copied)
-            {
-                return null;
-            }
-
-            if (includeCursor)
-            {
-                DrawCursor(memDc, display);
-            }
-
-            var frameHash = HashPixels(bits, (long)width * height * 4);
-
-            var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
-            using var full = new SKBitmap();
-            if (!full.InstallPixels(info, bits, width * 4))
-            {
-                return null;
-            }
-
-            var targetWidth = Math.Max(1, (int)Math.Round(width * scale));
-            var targetHeight = Math.Max(1, (int)Math.Round(height * scale));
-            SKBitmap? resized = null;
             try
             {
-                SKBitmap? encodedSource = full;
-                if (targetWidth != width || targetHeight != height)
-                {
-                    resized = full.Resize(
-                        new SKImageInfo(targetWidth, targetHeight, SKColorType.Bgra8888, SKAlphaType.Opaque),
-                        new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
-                    if (resized is not null)
-                    {
-                        encodedSource = resized;
-                    }
-                }
-
-                using var image = SKImage.FromBitmap(encodedSource);
-                using var data = image.Encode(SKEncodedImageFormat.Jpeg, quality);
-                if (data is null || data.Size == 0)
+                if (!EnsureBufferLocked(screenDc, width, height, (uint)imageBytes))
                 {
                     return null;
                 }
 
-                return new CapturedScreen
+                var copied = NativeMethods.BitBlt(
+                    _memDc, 0, 0, width, height, screenDc, display.X, display.Y,
+                    NativeMethods.SRCCOPY | NativeMethods.CAPTUREBLT);
+                if (!copied)
                 {
-                    Width = encodedSource.Width,
-                    Height = encodedSource.Height,
-                    X = display.X,
-                    Y = display.Y,
-                    Jpeg = data.ToArray(),
-                    FrameHash = frameHash,
-                };
+                    copied = NativeMethods.BitBlt(_memDc, 0, 0, width, height, screenDc, display.X, display.Y, NativeMethods.SRCCOPY);
+                }
+
+                if (!copied)
+                {
+                    return null;
+                }
+
+                if (includeCursor)
+                {
+                    DrawCursor(_memDc, display);
+                }
+
+                var frameHash = HashPixels(_bits, imageBytes);
+
+                var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+                using var full = new SKBitmap();
+                if (!full.InstallPixels(info, _bits, width * 4))
+                {
+                    return null;
+                }
+
+                var targetWidth = Math.Max(1, (int)Math.Round(width * scale));
+                var targetHeight = Math.Max(1, (int)Math.Round(height * scale));
+                SKBitmap? resized = null;
+                try
+                {
+                    SKBitmap? encodedSource = full;
+                    if (targetWidth != width || targetHeight != height)
+                    {
+                        resized = full.Resize(
+                            new SKImageInfo(targetWidth, targetHeight, SKColorType.Bgra8888, SKAlphaType.Opaque),
+                            new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+                        if (resized is not null)
+                        {
+                            encodedSource = resized;
+                        }
+                    }
+
+                    using var image = SKImage.FromBitmap(encodedSource);
+                    using var data = image.Encode(SKEncodedImageFormat.Jpeg, quality);
+                    if (data is null || data.Size == 0)
+                    {
+                        return null;
+                    }
+
+                    return new CapturedScreen
+                    {
+                        Width = encodedSource.Width,
+                        Height = encodedSource.Height,
+                        X = display.X,
+                        Y = display.Y,
+                        Jpeg = data.ToArray(),
+                        FrameHash = frameHash,
+                    };
+                }
+                finally
+                {
+                    resized?.Dispose();
+                }
             }
             finally
             {
-                resized?.Dispose();
+                NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
             }
         }
-        finally
-        {
-            if (memDc != IntPtr.Zero && oldObject != IntPtr.Zero)
-            {
-                NativeMethods.SelectObject(memDc, oldObject);
-            }
+    }
 
+    private bool EnsureBufferLocked(IntPtr screenDc, int width, int height, uint imageBytes)
+    {
+        if (_memDc != IntPtr.Zero && _dib != IntPtr.Zero && _bits != IntPtr.Zero &&
+            _bufferWidth == width && _bufferHeight == height)
+        {
+            return true;
+        }
+
+        ReleaseBufferLocked();
+
+        var memDc = NativeMethods.CreateCompatibleDC(screenDc);
+        if (memDc == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        var bmi = new NativeMethods.BITMAPINFO
+        {
+            bmiHeader = new NativeMethods.BITMAPINFOHEADER
+            {
+                biSize = (uint)Marshal.SizeOf<NativeMethods.BITMAPINFOHEADER>(),
+                biWidth = width,
+                biHeight = -height, // Top-down DIB: first row is the top row.
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = NativeMethods.BI_RGB,
+                biSizeImage = imageBytes,
+            },
+        };
+
+        var dib = NativeMethods.CreateDIBSection(screenDc, ref bmi, NativeMethods.DIB_RGB_COLORS, out var bits, IntPtr.Zero, 0);
+        if (dib == IntPtr.Zero || bits == IntPtr.Zero)
+        {
             if (dib != IntPtr.Zero)
             {
                 NativeMethods.DeleteObject(dib);
             }
 
-            if (memDc != IntPtr.Zero)
-            {
-                NativeMethods.DeleteDC(memDc);
-            }
-
-            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+            NativeMethods.DeleteDC(memDc);
+            return false;
         }
+
+        _oldObject = NativeMethods.SelectObject(memDc, dib);
+        _memDc = memDc;
+        _dib = dib;
+        _bits = bits;
+        _bufferWidth = width;
+        _bufferHeight = height;
+        return true;
+    }
+
+    private void ReleaseBufferLocked()
+    {
+        if (_memDc != IntPtr.Zero && _oldObject != IntPtr.Zero)
+        {
+            NativeMethods.SelectObject(_memDc, _oldObject);
+            _oldObject = IntPtr.Zero;
+        }
+
+        if (_dib != IntPtr.Zero)
+        {
+            NativeMethods.DeleteObject(_dib);
+            _dib = IntPtr.Zero;
+        }
+
+        if (_memDc != IntPtr.Zero)
+        {
+            NativeMethods.DeleteDC(_memDc);
+            _memDc = IntPtr.Zero;
+        }
+
+        _bits = IntPtr.Zero;
+        _bufferWidth = 0;
+        _bufferHeight = 0;
     }
 
     private static void DrawCursor(IntPtr hdc, DisplayInfo display)
@@ -229,6 +281,15 @@ public sealed class WindowsScreenCapture : IScreenCapture, ISecureDesktopState
 
     public void Dispose()
     {
-        // No persistent native resources; the DIB/DC are created per capture.
+        lock (_captureGate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            ReleaseBufferLocked();
+        }
     }
 }

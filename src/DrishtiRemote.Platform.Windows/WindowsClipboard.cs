@@ -21,6 +21,8 @@ public sealed class WindowsClipboard : IClipboardAccess
     private const int OpenAttempts = 8;
     private const int RetryDelayMs = 15;
 
+    public long? ChangeToken => NativeMethods.GetClipboardSequenceNumber();
+
     public string? GetText()
     {
         var opened = false;

@@ -123,6 +123,9 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern bool OpenClipboard(IntPtr hWndNewOwner);
 
+    [DllImport("user32.dll")]
+    internal static extern uint GetClipboardSequenceNumber();
+
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern bool CloseClipboard();
 

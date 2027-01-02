@@ -105,6 +105,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private int _pendingPingId = -1;
     private long _pingSentAtTicks;
     private string? _lastClipboardSignature;
+    private long? _lastClipboardChangeToken;
     private string? _appliedFromHostSignature;
     private long _clipboardAppliedTick;
     private bool _clipboardFilesSyncing;
@@ -659,6 +660,7 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
         if (!IsViewOnly)
         {
             // Snapshot the local clipboard so connecting does not immediately overwrite the host's clipboard.
+            _lastClipboardChangeToken = _clipboard.ChangeToken;
             _lastClipboardSignature = ClipboardRules.Read(_clipboard)?.Signature;
         }
 
@@ -1795,19 +1797,28 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
+        var currentToken = _clipboard.ChangeToken;
+        if (currentToken is long token && _lastClipboardChangeToken == token)
+        {
+            return;
+        }
+
         var content = ClipboardRules.Read(_clipboard);
         if (content is null)
         {
+            _lastClipboardChangeToken = currentToken;
             return;
         }
 
         if (content.Text is not null && content.Text.Length > MaxClipboardCharsToSend)
         {
+            _lastClipboardChangeToken = currentToken;
             return;
         }
 
         if (content.Signature == _lastClipboardSignature || content.Signature == _appliedFromHostSignature)
         {
+            _lastClipboardChangeToken = currentToken;
             return;
         }
 
@@ -1818,11 +1829,13 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
                 return;
             }
 
+            _lastClipboardChangeToken = currentToken;
             _lastClipboardSignature = content.Signature;
             _ = SyncClipboardFilesAsync(content.Files);
             return;
         }
 
+        _lastClipboardChangeToken = currentToken;
         _lastClipboardSignature = content.Signature;
         if (content.ImagePng is not null)
         {
