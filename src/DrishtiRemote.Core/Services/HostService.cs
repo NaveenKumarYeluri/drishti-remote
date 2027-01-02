@@ -19,6 +19,11 @@ namespace DrishtiRemote.Core.Services;
 public sealed class HostService : IAsyncDisposable
 {
     private const int MaxConcurrentHandshakes = 16;
+    private const int MaxActiveSessions = 16;
+    private const int MaxAuthFailuresPerWindow = 5;
+    private const int AttendedFailuresBeforeOtpRotate = 3;
+    private static readonly TimeSpan AuthFailureWindow = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan AuthLockoutDuration = TimeSpan.FromSeconds(30);
 
     private readonly IScreenCapture _capture;
     private readonly IInputSink _input;
@@ -32,6 +37,9 @@ public sealed class HostService : IAsyncDisposable
     private readonly object _chatGate = new();
     private readonly Dictionary<Guid, List<HostChatMessage>> _chatHistory = new();
     private readonly Dictionary<Guid, int> _unreadChat = new();
+    private readonly Queue<DateTimeOffset> _authFailures = new();
+    private DateTimeOffset _authLockedUntilUtc = DateTimeOffset.MinValue;
+    private int _consecutiveAttendedFailures;
 
     private HostOptions _options = new();
     private CancellationTokenSource? _cts;
@@ -180,6 +188,9 @@ public sealed class HostService : IAsyncDisposable
                 _relayAttemptGeneration++;
                 _lanActive = false;
                 _lanDevices = [];
+                _authFailures.Clear();
+                _authLockedUntilUtc = DateTimeOffset.MinValue;
+                _consecutiveAttendedFailures = 0;
             }
 
             if (options.AllowIncoming)
@@ -969,6 +980,11 @@ public sealed class HostService : IAsyncDisposable
                 return;
             }
 
+            if (IsAuthLockedOut() || _sessions.Count >= MaxActiveSessions)
+            {
+                return;
+            }
+
             if (transport is RelaySessionTransport relayTransport &&
                 options.EnableP2P &&
                 relayTransport.SupportsP2P &&
@@ -1011,6 +1027,11 @@ public sealed class HostService : IAsyncDisposable
 
             if (!result.Success || result.Session is null)
             {
+                if (result.ErrorCode == HandshakeErrors.AuthFailed)
+                {
+                    RecordAuthFailure(result.AuthMode);
+                }
+
                 if (!string.IsNullOrEmpty(result.ErrorCode) &&
                     result.ErrorCode is not (HandshakeErrors.ConnectionClosed or HandshakeErrors.Timeout))
                 {
@@ -1021,10 +1042,19 @@ public sealed class HostService : IAsyncDisposable
                 return;
             }
 
+            ResetAuthFailures();
+
             if (result.AuthMode == ControlTypes.AuthCode)
             {
                 // A successful attended session consumes the current one-time code.
                 RotateCodeInternal();
+            }
+
+            if (_sessions.Count >= MaxActiveSessions)
+            {
+                await SafeDisposeAsync(result.Session).ConfigureAwait(false);
+                await SafeDisposeAsync(transport).ConfigureAwait(false);
+                return;
             }
 
             await RunHostSessionAsync(transport, result.Session, result, options, serviceToken).ConfigureAwait(false);
@@ -1211,6 +1241,61 @@ public sealed class HostService : IAsyncDisposable
         catch
         {
             // History listeners must not disrupt session cleanup.
+        }
+    }
+
+    private bool IsAuthLockedOut()
+    {
+        lock (_gate)
+        {
+            return DateTimeOffset.UtcNow < _authLockedUntilUtc;
+        }
+    }
+
+    private void RecordAuthFailure(string authMode)
+    {
+        var rotateCode = false;
+        lock (_gate)
+        {
+            var now = DateTimeOffset.UtcNow;
+            _authFailures.Enqueue(now);
+            while (_authFailures.Count > 0 && now - _authFailures.Peek() > AuthFailureWindow)
+            {
+                _authFailures.Dequeue();
+            }
+
+            if (_authFailures.Count >= MaxAuthFailuresPerWindow)
+            {
+                _authLockedUntilUtc = now + AuthLockoutDuration;
+                _authFailures.Clear();
+            }
+
+            if (authMode == ControlTypes.AuthCode)
+            {
+                _consecutiveAttendedFailures++;
+                if (_consecutiveAttendedFailures >= AttendedFailuresBeforeOtpRotate)
+                {
+                    _consecutiveAttendedFailures = 0;
+                    _code = OneTimeCode.Generate();
+                    _codeExpiresAtUtc = now + _options.CodeRotationInterval;
+                    rotateCode = true;
+                }
+            }
+        }
+
+        if (rotateCode)
+        {
+            NotifyStateChanged();
+        }
+    }
+
+    private void ResetAuthFailures()
+    {
+        lock (_gate)
+        {
+            _authFailures.Clear();
+            _authLockedUntilUtc = DateTimeOffset.MinValue;
+            _consecutiveAttendedFailures = 0;
         }
     }
 

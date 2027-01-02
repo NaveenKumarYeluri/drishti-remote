@@ -56,6 +56,34 @@ public class FileTransferIntegrationTests
     }
 
     [Fact]
+    public async Task DirectSession_WithoutOfferHandlerAndAutoAcceptOff_DeclinesIncomingFile()
+    {
+        var port = TestPorts.GetFreeTcpPort();
+        var receiveDir = Path.Combine(Path.GetTempPath(), "drishti-test-unhandled-" + Guid.NewGuid().ToString("N"));
+        var sourceFile = Path.Combine(Path.GetTempPath(), "drishti-src-unhandled-" + Guid.NewGuid().ToString("N") + ".txt");
+        Directory.CreateDirectory(receiveDir);
+        await File.WriteAllTextAsync(sourceFile, "must not auto-save");
+        try
+        {
+            await using var host = new HostService(new FakeScreenCapture(), new FakeInputSink(), new FakeClipboard());
+            host.ConsentRequested += prompt => prompt.Allow();
+            await host.StartAsync(BaseOptions(port, receiveDir) with { AutoAcceptFiles = false });
+            await TestPorts.WaitUntilAsync(() => host.Status.DirectListening, what: "direct listener started");
+
+            await using var controller = await ConnectAsync(host, port);
+            var sendResult = await controller.SendFileAsync(sourceFile);
+
+            Assert.False(sendResult.Success);
+            Assert.Empty(Directory.GetFiles(receiveDir));
+        }
+        finally
+        {
+            try { Directory.Delete(receiveDir, true); } catch { }
+            try { File.Delete(sourceFile); } catch { }
+        }
+    }
+
+    [Fact]
     public async Task DirectSession_SendsFiles_SavesSanitizedUniqueNamesAndReportsProgress()
     {
         var root = Path.Combine(Path.GetTempPath(), "drishti-file-test-" + Guid.NewGuid().ToString("N"));

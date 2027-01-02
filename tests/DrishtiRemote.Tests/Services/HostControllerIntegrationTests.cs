@@ -708,4 +708,29 @@ public class HostControllerIntegrationTests
         settings.UnattendedEnabled = false;
         Assert.Null(HostOptions.FromSettings(settings).UnattendedVerifier);
     }
+
+    [Fact]
+    public async Task AttendedFailures_RotateOtpAfterThreeAttempts()
+    {
+        var port = TestPorts.GetFreeTcpPort();
+        var (host, _, _, _, _, _, _) = await StartHostAsync(BaseOptions(port));
+        await using var _host = host;
+        var initialCode = host.CurrentCode;
+
+        for (var i = 0; i < 3; i++)
+        {
+            await using var wrong = new ControllerService();
+            var res = await wrong.ConnectAsync(new ControllerConnectRequest
+            {
+                Mode = ConnectionMode.Direct,
+                Target = $"127.0.0.1:{port}",
+                Secret = "WRONG234",
+                AuthMode = ControlTypes.AuthCode,
+            });
+            Assert.False(res.Success);
+            Assert.Equal(HandshakeErrors.AuthFailed, res.ErrorCode);
+        }
+
+        Assert.NotEqual(initialCode, host.CurrentCode);
+    }
 }

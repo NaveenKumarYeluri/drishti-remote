@@ -1210,7 +1210,7 @@ internal sealed class HostSessionRunner
                     lastRevision = revision;
                 }
 
-                var stopwatch = Stopwatch.StartNew();
+                var frameStart = Stopwatch.GetTimestamp();
                 CapturedScreen? captured = null;
                 try
                 {
@@ -1254,7 +1254,7 @@ internal sealed class HostSessionRunner
                 }
 
                 var interval = TimeSpan.FromMilliseconds(1000.0 / Math.Clamp(maxFps, 1, 30));
-                var remaining = interval - stopwatch.Elapsed;
+                var remaining = interval - Stopwatch.GetElapsedTime(frameStart);
                 if (remaining > TimeSpan.FromMilliseconds(4))
                 {
                     await Task.Delay(remaining, ct).ConfigureAwait(false);
@@ -1615,8 +1615,14 @@ internal sealed class HostSessionRunner
             }
         }
 
-        if (clipboardGroup is null && !_autoAcceptIncomingFiles && _requestFileOffer is not null)
+        if (clipboardGroup is null && !_autoAcceptIncomingFiles)
         {
+            if (_requestFileOffer is null)
+            {
+                await SendFileErrorAsync(transferId, "Incoming file transfers require approval on the host.", ct).ConfigureAwait(false);
+                return;
+            }
+
             long resumeOffset = 0;
             if (resumeKey is not null)
             {
@@ -1760,6 +1766,8 @@ internal sealed class HostSessionRunner
                     _pendingIncomingOffer = null;
                 }
             }
+
+            pending.DisposeCancellation();
         }
     }
 
@@ -1946,7 +1954,7 @@ internal sealed class HostSessionRunner
 
         if (pending is not null)
         {
-            pending.Cancellation.Cancel();
+            pending.TryCancel();
             pending.Prompt.Cancel();
             lock (_incomingOfferGate)
             {
@@ -1996,7 +2004,7 @@ internal sealed class HostSessionRunner
 
         if (pending is not null)
         {
-            pending.Cancellation.Cancel();
+            pending.TryCancel();
             pending.Prompt.Cancel();
         }
 
@@ -2033,6 +2041,9 @@ internal sealed class HostSessionRunner
 
     private sealed class PendingIncomingOffer
     {
+        private readonly object _cancelGate = new();
+        private bool _disposed;
+
         public required Guid Id { get; init; }
         public required string SafeName { get; init; }
         public required long Size { get; init; }
@@ -2041,6 +2052,29 @@ internal sealed class HostSessionRunner
         public bool ClipboardLast { get; init; }
         public required HostFileOfferPrompt Prompt { get; init; }
         public CancellationTokenSource Cancellation { get; } = new();
+
+        public void TryCancel()
+        {
+            lock (_cancelGate)
+            {
+                if (!_disposed)
+                {
+                    Cancellation.Cancel();
+                }
+            }
+        }
+
+        public void DisposeCancellation()
+        {
+            lock (_cancelGate)
+            {
+                if (!_disposed)
+                {
+                    _disposed = true;
+                    Cancellation.Dispose();
+                }
+            }
+        }
     }
 
     private sealed class IncomingFile
