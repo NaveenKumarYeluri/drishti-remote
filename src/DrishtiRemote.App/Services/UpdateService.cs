@@ -69,6 +69,7 @@ public sealed class GitHubUpdateService : IUpdateService
 {
     private const int MaxZipEntries = 50_000;
     private const int MaxChecksumChars = 512;
+    private const int MaxReleasesApiBytes = 16 * 1024 * 1024;
 
     private const string ApplyUpdateScript = """
         param(
@@ -185,8 +186,27 @@ public sealed class GitHubUpdateService : IUpdateService
             }
 
             await using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
+            using var bounded = new MemoryStream();
+            var jsonBuffer = new byte[16 * 1024];
+            while (true)
+            {
+                var read = await stream.ReadAsync(jsonBuffer, timeoutCts.Token).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                if (bounded.Length + read > MaxReleasesApiBytes)
+                {
+                    return UpdateCheckResult.Failed("GitHub returned an unexpectedly large update response.");
+                }
+
+                bounded.Write(jsonBuffer, 0, read);
+            }
+
+            bounded.Position = 0;
             using var document = await JsonDocument
-                .ParseAsync(stream, cancellationToken: timeoutCts.Token)
+                .ParseAsync(bounded, cancellationToken: timeoutCts.Token)
                 .ConfigureAwait(false);
             if (document.RootElement.ValueKind != JsonValueKind.Array)
             {
@@ -420,7 +440,9 @@ public sealed class GitHubUpdateService : IUpdateService
             }
 
             var actualHash = await ComputeSha256Async(partPath, cancellationToken).ConfigureAwait(false);
-            if (!string.Equals(actualHash, checksum, StringComparison.OrdinalIgnoreCase))
+            if (!CryptographicOperations.FixedTimeEquals(
+                    Encoding.ASCII.GetBytes(actualHash.ToLowerInvariant()),
+                    Encoding.ASCII.GetBytes(checksum.ToLowerInvariant())))
             {
                 TryDeleteFile(partPath);
                 return UpdateStageResult.Fail("The downloaded update failed its SHA-256 checksum and was discarded.");
@@ -509,6 +531,12 @@ public sealed class GitHubUpdateService : IUpdateService
         }
 
         var payloadPath = Path.GetFullPath(staged.PayloadDirectory);
+        var updatesRootPrefix = _updatesRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!payloadPath.StartsWith(updatesRootPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return UpdateInstallResult.Fail("The staged update location is not valid.");
+        }
+
         if (!Directory.Exists(payloadPath) ||
             !File.Exists(Path.Combine(payloadPath, UpdateConstants.ExecutableName)))
         {
@@ -705,10 +733,10 @@ public sealed class GitHubUpdateService : IUpdateService
                 throw new InvalidDataException("The update package contains an invalid entry.");
             }
 
-            totalBytes += entry.Length;
-            if (totalBytes > UpdateConstants.MaxExtractedBytes)
+            // Reject Unix symlink entries (S_IFLNK = 0xA000).
+            if (((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000)
             {
-                throw new InvalidDataException("The update package is too large.");
+                throw new InvalidDataException("The update package contains an unsupported link entry.");
             }
 
             var targetPath = Path.GetFullPath(
@@ -719,7 +747,20 @@ public sealed class GitHubUpdateService : IUpdateService
             }
 
             Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
-            entry.ExtractToFile(targetPath, overwrite: true);
+            using var entryStream = entry.Open();
+            using var outputStream = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920);
+            var copyBuffer = new byte[81920];
+            int read;
+            while ((read = entryStream.Read(copyBuffer, 0, copyBuffer.Length)) > 0)
+            {
+                totalBytes += read;
+                if (totalBytes > UpdateConstants.MaxExtractedBytes)
+                {
+                    throw new InvalidDataException("The update package is too large.");
+                }
+
+                outputStream.Write(copyBuffer, 0, read);
+            }
         }
     }
 
@@ -727,7 +768,8 @@ public sealed class GitHubUpdateService : IUpdateService
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
             !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-            !uri.IsDefaultPort)
+            !uri.IsDefaultPort ||
+            uri.UserInfo.Length > 0)
         {
             return false;
         }

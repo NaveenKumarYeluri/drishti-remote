@@ -234,7 +234,7 @@ public sealed class LocalRelayService : ILocalRelayService
             Process? process = null;
             try
             {
-                process = CreateRelayProcess(prepared.HostPath, prepared.ServerAssemblyPath, port, token, output);
+                process = CreateRelayProcess(prepared.HostPath, prepared.ServerAssemblyPath, port, prepared.RelayUrl, token, output);
                 lock (_sync)
                 {
                     _process = process;
@@ -629,7 +629,7 @@ public sealed class LocalRelayService : ILocalRelayService
         IsError = false,
     };
 
-    private Process CreateRelayProcess(string hostPath, string serverAssemblyPath, int port, string token, RelayOutputBuffer output)
+    private Process CreateRelayProcess(string hostPath, string serverAssemblyPath, int port, string relayUrl, string token, RelayOutputBuffer output)
     {
         var startInfo = new ProcessStartInfo(hostPath)
         {
@@ -641,7 +641,7 @@ public sealed class LocalRelayService : ILocalRelayService
         };
         startInfo.ArgumentList.Add(serverAssemblyPath);
         startInfo.Environment[RelayControl.TokenEnvironmentVariable] = token;
-        startInfo.Environment["DRISHTI_URLS"] = $"http://0.0.0.0:{port}";
+        startInfo.Environment["DRISHTI_URLS"] = ResolveListenUrl(relayUrl, port);
 
         var process = _processStarter(startInfo) ?? throw new InvalidOperationException("The .NET host did not start.");
         process.EnableRaisingEvents = true;
@@ -852,6 +852,21 @@ public sealed class LocalRelayService : ILocalRelayService
     private static string BuildRunningMessage(int port, bool paused) => paused
         ? $"The local relay is paused on port {port}. New registrations and connection requests are refused; existing sessions continue."
         : $"The local relay is running on port {port} and accepting connections.";
+
+    internal static string ResolveListenUrl(string relayUrl, int port)
+    {
+        if (Uri.TryCreate(relayUrl, UriKind.Absolute, out var uri))
+        {
+            var host = uri.Host;
+            if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+                (IPAddress.TryParse(host, out var ip) && IPAddress.IsLoopback(ip)))
+            {
+                return $"http://127.0.0.1:{port}";
+            }
+        }
+
+        return $"http://0.0.0.0:{port}";
+    }
 
     private static bool IsTcpPortAvailable(int port)
     {

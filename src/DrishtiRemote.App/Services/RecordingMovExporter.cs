@@ -153,8 +153,21 @@ public static class RecordingMovExporter
 
     private static int MakeEven(int value) => value & ~1;
 
+    private const long MaxDecodePixels = 16_000_000;
+
     private static byte[] ReencodeFrame(byte[] data, int targetWidth, int targetHeight, int quality)
     {
+        using (var codec = SKCodec.Create(new MemoryStream(data, writable: false)))
+        {
+            if (codec is null ||
+                codec.Info.Width <= 0 ||
+                codec.Info.Height <= 0 ||
+                (long)codec.Info.Width * codec.Info.Height > MaxDecodePixels)
+            {
+                throw new InvalidDataException("A recording frame has invalid or oversized dimensions.");
+            }
+        }
+
         using var source = SKBitmap.Decode(data)
             ?? throw new InvalidDataException("A recording frame is not a valid JPEG image.");
         using var target = new SKBitmap(new SKImageInfo(targetWidth, targetHeight, SKColorType.Bgra8888, SKAlphaType.Unpremul));

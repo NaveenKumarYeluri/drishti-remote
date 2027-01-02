@@ -88,9 +88,40 @@ public sealed class SettingsStore
     {
         Directory.CreateDirectory(DirectoryPath);
         var json = JsonSerializer.Serialize(settings, JsonOptions);
-        var tempPath = FilePath + ".tmp";
-        File.WriteAllText(tempPath, json);
-        File.Move(tempPath, FilePath, overwrite: true);
+        var tempPath = $"{FilePath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(tempPath, json);
+            if (!OperatingSystem.IsWindows())
+            {
+                try
+                {
+                    File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                }
+                catch
+                {
+                    // Best effort on filesystems without POSIX modes.
+                }
+            }
+
+            File.Move(tempPath, FilePath, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch
+            {
+                // Best effort cleanup.
+            }
+
+            throw;
+        }
     }
 
     private void TryBackupCorruptFile()
