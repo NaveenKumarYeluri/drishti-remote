@@ -503,6 +503,17 @@ public sealed class WindowsClipboard : IClipboardAccess
 
     private static byte[]? BuildOpaqueDib24(byte[] png)
     {
+        using (var codec = SKCodec.Create(new MemoryStream(png, writable: false)))
+        {
+            if (codec is null ||
+                codec.Info.Width <= 0 ||
+                codec.Info.Height <= 0 ||
+                (long)codec.Info.Width * codec.Info.Height > MaxDibPixels)
+            {
+                return null;
+            }
+        }
+
         using var decoded = SKBitmap.Decode(png);
         if (decoded is null || decoded.Width <= 0 || decoded.Height <= 0)
         {

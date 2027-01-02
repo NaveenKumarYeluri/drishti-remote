@@ -47,6 +47,12 @@ public sealed class WindowsScreenCapture : IScreenCapture, ISecureDesktopState
                 return null;
             }
 
+            var imageBytes = (long)width * height * 4;
+            if (imageBytes <= 0 || imageBytes > uint.MaxValue)
+            {
+                return null;
+            }
+
             var bmi = new NativeMethods.BITMAPINFO
             {
                 bmiHeader = new NativeMethods.BITMAPINFOHEADER
@@ -57,7 +63,7 @@ public sealed class WindowsScreenCapture : IScreenCapture, ISecureDesktopState
                     biPlanes = 1,
                     biBitCount = 32,
                     biCompression = NativeMethods.BI_RGB,
-                    biSizeImage = (uint)(width * height * 4),
+                    biSizeImage = (uint)imageBytes,
                 },
             };
 

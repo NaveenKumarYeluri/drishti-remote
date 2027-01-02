@@ -99,7 +99,8 @@ switch ($Action) {
             exit 0
         }
         $service | Format-List Name, DisplayName, Status, StartType
-        $config = Get-CimInstance Win32_Service -Filter "Name='$ServiceName'" -ErrorAction SilentlyContinue
+        $escapedServiceName = $ServiceName.Replace('\', '\\').Replace("'", "''")
+        $config = Get-CimInstance Win32_Service -Filter "Name='$escapedServiceName'" -ErrorAction SilentlyContinue
         if ($config) {
             Write-Host ("Binary: " + $config.PathName)
             Write-Host ("State:  " + $config.State)

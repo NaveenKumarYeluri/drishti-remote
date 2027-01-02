@@ -113,14 +113,15 @@ public static class LinuxStartupManager
 
     private static string QuoteDesktopExec(string path)
     {
-        if (!path.Any(c => char.IsWhiteSpace(c) || c is '"' or '`' or '$' or '\\'))
+        var cleaned = new string(path.Where(ch => !char.IsControl(ch)).ToArray()).Replace("%", "%%", StringComparison.Ordinal);
+        if (!cleaned.Any(c => char.IsWhiteSpace(c) || c is '"' or '`' or '$' or '\\'))
         {
-            return path;
+            return cleaned;
         }
 
         var builder = new StringBuilder();
         builder.Append('"');
-        foreach (var ch in path)
+        foreach (var ch in cleaned)
         {
             if (ch is '"' or '`' or '$' or '\\')
             {

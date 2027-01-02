@@ -110,6 +110,10 @@ public sealed class LinuxClipboard : IClipboardAccess
                 return false;
             }
 
+            using var output = new MemoryStream();
+            var stdoutTask = CopyBoundedAsync(process.StandardOutput.BaseStream, output, MaxTextBytes);
+            var stderrTask = DrainBoundedAsync(process.StandardError.BaseStream);
+
             if (stdin is not null)
             {
                 var input = Encoding.UTF8.GetBytes(stdin);
@@ -117,9 +121,6 @@ public sealed class LinuxClipboard : IClipboardAccess
                 process.StandardInput.Close();
             }
 
-            using var output = new MemoryStream();
-            var stdoutTask = process.StandardOutput.BaseStream.CopyToAsync(output);
-            var stderrTask = process.StandardError.ReadToEndAsync();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
             try
             {
@@ -159,6 +160,32 @@ public sealed class LinuxClipboard : IClipboardAccess
         catch
         {
             return false;
+        }
+    }
+
+    private static async Task CopyBoundedAsync(Stream source, MemoryStream destination, int maxBytes)
+    {
+        var buffer = new byte[16 * 1024];
+        var total = 0;
+        int read;
+        while ((read = await source.ReadAsync(buffer).ConfigureAwait(false)) > 0)
+        {
+            var remaining = maxBytes - total;
+            if (remaining > 0)
+            {
+                var toWrite = Math.Min(remaining, read);
+                destination.Write(buffer, 0, toWrite);
+                total += toWrite;
+            }
+        }
+    }
+
+    private static async Task DrainBoundedAsync(Stream source)
+    {
+        var buffer = new byte[4096];
+        while (await source.ReadAsync(buffer).ConfigureAwait(false) > 0)
+        {
+            // Discard stderr without buffering unbounded output so the child never blocks on a full pipe.
         }
     }
 }
