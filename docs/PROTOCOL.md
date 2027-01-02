@@ -86,6 +86,10 @@ When both offers carry `"failover": true` (version 3), the relay session is **no
 
 The existing SRP handshake, host approval, `hello`/`session_info`, encryption, and all session packets run unchanged over the selected transport (`TransportKind` `DirectUdp`, shown as **Direct P2P**). The server cannot read the session even if it helps with reflection/signaling.
 
+#### Post-SRP P2P session token re-keying
+
+When the controller sends `"supportsP2PRekey": true` in SRP `hello` and the session runs over a UDP-backed transport (`UdpTransport` / `FailoverTransport`), the host echoes `"p2pRekey": true` in `ok` and both peers rotate the 64-bit `DRU1` session token to `uint64_be(HKDF-SHA256(ikm=K, salt=32 zero bytes, info="drishti/p2p-token/v1" || uint64_be(oldToken), len=8))`. In-flight `DATA`, `ACK`, and `KEEP_ALIVE` packets bearing the previous token remain accepted until the first packet bearing the new token arrives (which clears the previous token); `bye` packets are rejected on the deprecated pre-SRP token so a relay cannot force failover after authentication. Older peers without `supportsP2PRekey`/`p2pRekey` keep the initial token unchanged.
+
 #### Reliable UDP transport (`DRU1`)
 
 Each UDP datagram is ≤ 1200 bytes and starts with a 16-byte header: magic `DRU1`, type (1 data, 2 ack, 3 bye, 4 keepalive), flags, 2 reserved bytes, and the 64-bit session token (big-endian).
@@ -103,21 +107,23 @@ The same handshake runs over direct TCP and relayed sessions. `I` is the SRP ide
 ### 1. Controller → host: `hello`
 
 ```json
-{ "t": "hello", "v": 1, "auth": "code", "name": "Controller name", "viewOnly": false, "supportsAdpcmAudio": true }
+{ "t": "hello", "v": 1, "auth": "code", "name": "Controller name", "viewOnly": false, "supportsAdpcmAudio": true, "supportsP2PRekey": true, "supportedKdfs": ["pbkdf2-sha256-v1", "sha256-v1"] }
 ```
 
 - `auth` is `"code"` (attended) or `"password"` (unattended).
 - `name` is trimmed to 64 characters; empty becomes `"Controller"`.
 - `viewOnly` is optional (default `false`). When `true`, the host requests a view-only session: no remote input, clipboard sync, or file transfer for the whole session. Older hosts ignore the unknown field.
 - `supportsAdpcmAudio` is optional (default `false`). New controllers send `true`; the host may then encode system audio with IMA ADPCM (packet kind 7, `session_info.audioCodec = "adpcm"`). Older hosts ignore the field and keep sending PCM.
+- `supportsP2PRekey` is optional (default `false`). New controllers send `true` to opt in to post-SRP `DRU1` session token rotation on UDP/failover transports.
+- `supportedKdfs` is optional (defaults to `["sha256-v1"]` when omitted). New controllers advertise `["pbkdf2-sha256-v1", "sha256-v1"]`.
 
 ### 2. Host → controller: `challenge`
 
 ```json
-{ "t": "challenge", "salt": "<base64 16 bytes>", "b": "<base64 256-byte SRP B>" }
+{ "t": "challenge", "salt": "<base64 16 bytes>", "b": "<base64 256-byte SRP B>", "kdf": "pbkdf2-sha256-v1", "kdfIterations": 210000 }
 ```
 
-For attended sessions the host derives a fresh verifier from the current one-time code with a fresh random salt. For unattended sessions it uses the stored salt/verifier.
+For attended sessions the host derives a fresh verifier from the current one-time code with a fresh random salt using legacy `sha256-v1` (omitting `kdf`/`kdfIterations`). For unattended sessions it uses the stored salt/verifier; newly saved unattended passwords use `pbkdf2-sha256-v1` (default `210,000` iterations, accepted range `10,000..1,000,000`) encoded as `pbkdf2-sha256-v1:<iterations>:<base64>`. Legacy unprefixed Base64 verifiers remain supported as `sha256-v1`. If a legacy controller does not advertise `pbkdf2-sha256-v1` against a PBKDF2 host verifier, the host replies with `version_unsupported`.
 
 If the host is not accepting connections, or unattended access is disabled, it sends:
 
@@ -136,16 +142,16 @@ The host verifies M1. On failure it sends `{ "t": "error", "code": "auth_failed"
 ### 4. Host → controller: `ok`
 
 ```json
-{ "t": "ok", "m2": "<base64 32-byte M2>" }
+{ "t": "ok", "m2": "<base64 32-byte M2>", "p2pRekey": true }
 ```
 
-The controller verifies M2. Both sides derive session keys and immediately switch to encrypted session packets.
+The controller verifies M2. When `p2pRekey` is `true` on a UDP/failover transport, both sides rotate the `DRU1` session token from `K`. Both sides derive session keys and immediately switch to encrypted session packets.
 
 ### SRP parameters
 
 - Group: RFC 3526 2048-bit MODP (group 14), generator `g = 2`, SHA-256.
 - `k = SHA256(N | PAD(g))`
-- `x = SHA256(salt | SHA256(I | ":" | P))`
+- `x = SHA256(salt | SHA256(I | ":" | P))` (`sha256-v1`), or `PBKDF2-HMAC-SHA256(ascii(hex_lower(SHA256(I | ":" | P))), salt, iterations, 32)` (`pbkdf2-sha256-v1`, default `210,000` iterations)
 - `v = g^x mod N`
 - `A = g^a`, `B = k·v + g^b`
 - `u = SHA256(PAD(A) | PAD(B))`
@@ -154,6 +160,7 @@ The controller verifies M2. Both sides derive session keys and immediately switc
 - `M1 = SHA256((SHA256(N) XOR SHA256(g)) | SHA256(I) | salt | PAD(A) | PAD(B) | K)`
 - `M2 = SHA256(PAD(A) | M1 | K)`
 - Directional AES-256 keys: `HKDF-SHA256(ikm=K, info="drishti/c2h/v1")` (controller→host) and `info="drishti/h2c/v1"` (host→controller).
+- Relay URL normalization: scheme-less relay URLs default to `wss://` for public hostnames/IPs and `ws://` for loopback, `.local`, and private/link-local LAN addresses (`127.*`, `10.*`, `172.16–31.*`, `192.168.*`, `169.254.*`, `::1`, `fc00::/7`, `fe80::/10`). Explicit `ws://`, `wss://`, `http://`, and `https://` remain supported.
 
 The one-time code is 8 characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (40 bits), displayed as `XXXX-XXXX`, rotated every 5 minutes and after each successful attended session.
 
