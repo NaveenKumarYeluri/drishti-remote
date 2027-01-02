@@ -117,7 +117,10 @@ public static class ControllerErrors
 /// </summary>
 public sealed class ControllerService : IAsyncDisposable
 {
-    private const int MaxPendingClipboardGroups = 8;
+    private const int MaxPendingClipboardGroups = 2;
+    private const int MaxClipboardGroupsPerWindow = 10;
+    private const long ClipboardGroupTtlMs = 60_000;
+    private const long ClipboardGroupRateWindowMs = 60_000;
     private static readonly TimeSpan HostFileOfferTimeout = TimeSpan.FromSeconds(60);
 
     private readonly CancellationTokenSource _cts = new();
@@ -128,6 +131,7 @@ public sealed class ControllerService : IAsyncDisposable
     private readonly object _hostFileEventLock = new();
     private readonly object _hostClipboardGroupsLock = new();
     private readonly Dictionary<string, ClipboardFileBatch> _hostClipboardGroups = new();
+    private readonly Queue<long> _hostClipboardGroupTimestamps = new();
     private string _receivedFilesDirectory = FileTransferRules.GetDefaultReceiveDirectory();
     private HostFileOffer? _pendingHostOffer;
     private IncomingHostFile? _incomingHostFile;
@@ -1271,8 +1275,10 @@ public sealed class ControllerService : IAsyncDisposable
             clipboardLast = message.ClipboardLast ?? false;
 
             string? groupError = null;
+            var nowMs = Environment.TickCount64;
             lock (_hostClipboardGroupsLock)
             {
+                PruneHostClipboardGroupsLocked(nowMs);
                 if (_hostClipboardGroups.TryGetValue(clipboardGroup, out var batch))
                 {
                     if (batch.Paths.Count >= ClipboardRules.MaxFiles)
@@ -1287,6 +1293,14 @@ public sealed class ControllerService : IAsyncDisposable
                 else if (_hostClipboardGroups.Count >= MaxPendingClipboardGroups)
                 {
                     groupError = "Too many clipboard file batches are already in progress.";
+                }
+                else if (_hostClipboardGroupTimestamps.Count >= MaxClipboardGroupsPerWindow)
+                {
+                    groupError = "Too many clipboard file batches received. Wait a moment and try again.";
+                }
+                else
+                {
+                    _hostClipboardGroupTimestamps.Enqueue(nowMs);
                 }
             }
 
@@ -1791,11 +1805,38 @@ public sealed class ControllerService : IAsyncDisposable
         lock (_hostClipboardGroupsLock)
         {
             _hostClipboardGroups.Clear();
+            _hostClipboardGroupTimestamps.Clear();
+        }
+    }
+
+    private void PruneHostClipboardGroupsLocked(long nowMs)
+    {
+        List<string>? expired = null;
+        foreach (var (key, batch) in _hostClipboardGroups)
+        {
+            if (nowMs - batch.CreatedAtMs > ClipboardGroupTtlMs)
+            {
+                (expired ??= []).Add(key);
+            }
+        }
+
+        if (expired is not null)
+        {
+            foreach (var key in expired)
+            {
+                _hostClipboardGroups.Remove(key);
+            }
+        }
+
+        while (_hostClipboardGroupTimestamps.Count > 0 && nowMs - _hostClipboardGroupTimestamps.Peek() > ClipboardGroupRateWindowMs)
+        {
+            _hostClipboardGroupTimestamps.Dequeue();
         }
     }
 
     private sealed class ClipboardFileBatch
     {
+        public long CreatedAtMs { get; } = Environment.TickCount64;
         public List<string> Paths { get; } = [];
         public long TotalBytes { get; set; }
     }

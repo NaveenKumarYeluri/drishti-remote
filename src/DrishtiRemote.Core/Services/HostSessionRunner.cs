@@ -18,7 +18,10 @@ internal sealed class HostSessionRunner
 {
     private const int MaxClipboardChars = 1024 * 1024;
     private const int MaxTextInputChars = 4096;
-    private const int MaxPendingClipboardGroups = 8;
+    private const int MaxPendingClipboardGroups = 2;
+    private const int MaxClipboardGroupsPerWindow = 10;
+    private const long ClipboardGroupTtlMs = 60_000;
+    private const long ClipboardGroupRateWindowMs = 60_000;
     private static readonly TimeSpan IncomingFileOfferTimeout = TimeSpan.FromSeconds(60);
 
     internal const string SecureDesktopActiveNotice =
@@ -45,6 +48,7 @@ internal sealed class HostSessionRunner
     private readonly object _incomingOfferGate = new();
     private PendingIncomingOffer? _pendingIncomingOffer;
     private readonly Dictionary<string, ClipboardFileBatch> _clipboardFileGroups = new();
+    private readonly Queue<long> _clipboardGroupTimestamps = new();
     private readonly object _clipboardFileGroupsLock = new();
     private readonly SemaphoreSlim _clipboardFileSendGate = new(1, 1);
     private readonly SemaphoreSlim _outgoingFileGate = new(1, 1);
@@ -196,6 +200,7 @@ internal sealed class HostSessionRunner
         lock (_clipboardFileGroupsLock)
         {
             _clipboardFileGroups.Clear();
+            _clipboardGroupTimestamps.Clear();
         }
 
         try
@@ -1609,8 +1614,10 @@ internal sealed class HostSessionRunner
             clipboardGroup = parsedGroup.ToString("D");
             clipboardLast = message.ClipboardLast ?? false;
             string? groupError = null;
+            var nowMs = Environment.TickCount64;
             lock (_clipboardFileGroupsLock)
             {
+                PruneClipboardGroupsLocked(nowMs);
                 if (_clipboardFileGroups.TryGetValue(clipboardGroup, out var batch))
                 {
                     if (batch.Paths.Count >= ClipboardRules.MaxFiles)
@@ -1625,6 +1632,14 @@ internal sealed class HostSessionRunner
                 else if (_clipboardFileGroups.Count >= MaxPendingClipboardGroups)
                 {
                     groupError = "Too many clipboard file batches are already in progress.";
+                }
+                else if (_clipboardGroupTimestamps.Count >= MaxClipboardGroupsPerWindow)
+                {
+                    groupError = "Too many clipboard file batches received. Wait a moment and try again.";
+                }
+                else
+                {
+                    _clipboardGroupTimestamps.Enqueue(nowMs);
                 }
             }
 
@@ -2048,6 +2063,7 @@ internal sealed class HostSessionRunner
         lock (_clipboardFileGroupsLock)
         {
             _clipboardFileGroups.Clear();
+            _clipboardGroupTimestamps.Clear();
         }
     }
 
@@ -2064,8 +2080,34 @@ internal sealed class HostSessionRunner
         }
     }
 
+    private void PruneClipboardGroupsLocked(long nowMs)
+    {
+        List<string>? expired = null;
+        foreach (var (key, batch) in _clipboardFileGroups)
+        {
+            if (nowMs - batch.CreatedAtMs > ClipboardGroupTtlMs)
+            {
+                (expired ??= []).Add(key);
+            }
+        }
+
+        if (expired is not null)
+        {
+            foreach (var key in expired)
+            {
+                _clipboardFileGroups.Remove(key);
+            }
+        }
+
+        while (_clipboardGroupTimestamps.Count > 0 && nowMs - _clipboardGroupTimestamps.Peek() > ClipboardGroupRateWindowMs)
+        {
+            _clipboardGroupTimestamps.Dequeue();
+        }
+    }
+
     private sealed class ClipboardFileBatch
     {
+        public long CreatedAtMs { get; } = Environment.TickCount64;
         public List<string> Paths { get; } = [];
         public long TotalBytes { get; set; }
     }
