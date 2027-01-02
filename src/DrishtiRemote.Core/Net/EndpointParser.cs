@@ -96,7 +96,8 @@ public static class EndpointParser
 
     /// <summary>
     /// Normalizes a relay URL: accepts ws://, wss://, http:// (mapped to ws://) and https:// (mapped to wss://).
-    /// A missing scheme defaults to ws://. Returns false for empty or malformed URLs.
+    /// A missing scheme defaults to wss:// for public hosts and ws:// for loopback/LAN addresses.
+    /// Returns false for empty or malformed URLs.
     /// </summary>
     public static bool TryNormalizeRelayUrl(string? input, out Uri? url)
     {
@@ -110,7 +111,7 @@ public static class EndpointParser
         var hasScheme = value.Contains("://", StringComparison.Ordinal);
         if (!hasScheme)
         {
-            value = "ws://" + value;
+            value = $"{DefaultRelayScheme(value)}://{value}";
         }
 
         if (!Uri.TryCreate(value, UriKind.Absolute, out var parsed))
@@ -301,6 +302,45 @@ public static class EndpointParser
         }
 
         return results.OrderBy(r => r.Priority).Select(r => r.Endpoint).ToList();
+    }
+
+    private static string DefaultRelayScheme(string rawWithoutScheme)
+    {
+        if (!Uri.TryCreate($"wss://{rawWithoutScheme}", UriKind.Absolute, out var probe) || string.IsNullOrWhiteSpace(probe.Host))
+        {
+            return "wss";
+        }
+
+        var host = probe.Host.Trim('[', ']').ToLowerInvariant();
+        if (host == "localhost" || host.EndsWith(".local", StringComparison.Ordinal))
+        {
+            return "ws";
+        }
+
+        if (IPAddress.TryParse(host, out var address))
+        {
+            if (address.IsIPv4MappedToIPv6)
+            {
+                address = address.MapToIPv4();
+            }
+
+            if (IPAddress.IsLoopback(address))
+            {
+                return "ws";
+            }
+
+            if (address.AddressFamily == AddressFamily.InterNetwork && (IsPrivateIPv4(address) || IsIPv4LinkLocal(address)))
+            {
+                return "ws";
+            }
+
+            if (address.AddressFamily == AddressFamily.InterNetworkV6 && (IsUniqueLocalIPv6(address) || address.IsIPv6LinkLocal))
+            {
+                return "ws";
+            }
+        }
+
+        return "wss";
     }
 
     private static bool IsUniqueLocalIPv6(IPAddress address)
