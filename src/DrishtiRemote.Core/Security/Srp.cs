@@ -5,8 +5,8 @@ using System.Text;
 
 namespace DrishtiRemote.Core.Security;
 
-/// <summary>A stored SRP verifier (salt + v = g^x mod N). No plaintext password is retained.</summary>
-public sealed record SrpVerifier(byte[] Salt, byte[] Verifier);
+/// <summary>A stored SRP verifier (salt + v = g^x mod N + KDF metadata). No plaintext password is retained.</summary>
+public sealed record SrpVerifier(byte[] Salt, byte[] Verifier, string Kdf = Srp.KdfSha256V1, int KdfIterations = 0);
 
 /// <summary>
 /// SRP-6a over the RFC 3526 2048-bit MODP group (group 14) with SHA-256.
@@ -20,6 +20,13 @@ public static class Srp
     public const int SaltSize = 16;
     public const int KeySize = 32;
     public const int PublicKeySize = 256;
+    public const string KdfSha256V1 = "sha256-v1";
+    public const string KdfPbkdf2Sha256V1 = "pbkdf2-sha256-v1";
+    public const int DefaultPbkdf2Iterations = 210_000;
+    public const int MinPbkdf2Iterations = 10_000;
+    public const int MaxPbkdf2Iterations = 1_000_000;
+
+    public static readonly string[] SupportedKdfs = [KdfPbkdf2Sha256V1, KdfSha256V1];
 
     // RFC 3526, 2048-bit MODP Group (group 14).
     private const string PrimeHex =
@@ -72,20 +79,22 @@ public static class Srp
     /// <summary>k = H(N | PAD(g)) as an integer.</summary>
     public static BigInteger KMultiplier => new(KMultiplierBytes, isUnsigned: true, isBigEndian: true);
 
-    /// <summary>Creates a verifier for a secret. For unattended access, persist only the returned salt + verifier.</summary>
-    public static SrpVerifier CreateVerifier(string identity, string secret, byte[]? salt = null)
+    /// <summary>Creates a verifier for a secret. For unattended access, prefer <see cref="KdfPbkdf2Sha256V1"/> and persist salt + verifier + KDF metadata.</summary>
+    public static SrpVerifier CreateVerifier(string identity, string secret, byte[]? salt = null, string kdf = KdfSha256V1, int kdfIterations = 0)
     {
         ArgumentException.ThrowIfNullOrEmpty(identity);
         ArgumentException.ThrowIfNullOrEmpty(secret);
+        var normalizedKdf = NormalizeKdf(kdf);
+        var iterations = ResolveKdfIterations(normalizedKdf, kdfIterations);
         salt ??= RandomNumberGenerator.GetBytes(SaltSize);
         if (salt.Length < 8)
         {
             throw new ArgumentException("Salt must be at least 8 bytes.", nameof(salt));
         }
 
-        var x = ComputeX(identity, secret, salt);
+        var x = ComputeX(identity, secret, salt, normalizedKdf, iterations);
         var v = BigInteger.ModPow(G, x, N);
-        return new SrpVerifier(salt.ToArray(), Pad(v));
+        return new SrpVerifier(salt.ToArray(), Pad(v), normalizedKdf, iterations);
     }
 
     /// <summary>
@@ -101,8 +110,42 @@ public static class Srp
             return false;
         }
 
-        var candidate = CreateVerifier(identity, secret, verifier.Salt);
+        SrpVerifier candidate;
+        try
+        {
+            candidate = CreateVerifier(identity, secret, verifier.Salt, verifier.Kdf, verifier.KdfIterations);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+
         return CryptographicOperations.FixedTimeEquals(candidate.Verifier, verifier.Verifier);
+    }
+
+    internal static string NormalizeKdf(string? kdf) => kdf switch
+    {
+        null or "" or KdfSha256V1 => KdfSha256V1,
+        KdfPbkdf2Sha256V1 => KdfPbkdf2Sha256V1,
+        _ => throw new ArgumentException("Unsupported SRP KDF.", nameof(kdf)),
+    };
+
+    internal static int ResolveKdfIterations(string kdf, int iterations) => kdf switch
+    {
+        KdfSha256V1 => 0,
+        KdfPbkdf2Sha256V1 => ResolvePbkdf2Iterations(iterations),
+        _ => throw new ArgumentException("Unsupported SRP KDF.", nameof(kdf)),
+    };
+
+    private static int ResolvePbkdf2Iterations(int iterations)
+    {
+        var resolved = iterations == 0 ? DefaultPbkdf2Iterations : iterations;
+        if (resolved is < MinPbkdf2Iterations or > MaxPbkdf2Iterations)
+        {
+            throw new ArgumentException("Invalid SRP KDF iteration count.", nameof(iterations));
+        }
+
+        return resolved;
     }
 
     /// <summary>Derives AES-256 keys for each direction from the SRP session key material.</summary>
@@ -114,10 +157,29 @@ public static class Srp
         return (c2h, h2c);
     }
 
-    internal static BigInteger ComputeX(string identity, string secret, byte[] salt)
+    internal static BigInteger ComputeX(string identity, string secret, byte[] salt, string kdf = KdfSha256V1, int kdfIterations = 0)
     {
         var inner = HashParts(Encoding.UTF8.GetBytes(identity), [0x3A], Encoding.UTF8.GetBytes(secret));
-        var outer = HashParts(salt, inner);
+        var normalizedKdf = NormalizeKdf(kdf);
+        byte[] outer;
+        if (normalizedKdf == KdfSha256V1)
+        {
+            outer = HashParts(salt, inner);
+        }
+        else
+        {
+            var iterations = ResolveKdfIterations(normalizedKdf, kdfIterations);
+            var hexBytes = Encoding.ASCII.GetBytes(Convert.ToHexString(inner).ToLowerInvariant());
+            try
+            {
+                outer = Rfc2898DeriveBytes.Pbkdf2(hexBytes, salt, iterations, HashAlgorithmName.SHA256, KeySize);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(hexBytes);
+            }
+        }
+
         return new BigInteger(outer, isUnsigned: true, isBigEndian: true);
     }
 
@@ -203,8 +265,8 @@ public sealed class SrpClientSession
     /// <summary>A = g^a mod N, padded to 256 bytes.</summary>
     public byte[] A => Srp.Pad(_aPublic);
 
-    /// <summary>Computes M1 and the expected host proof M2 from the host's salt and public key B.</summary>
-    public byte[] ComputeProof(byte[] salt, byte[] bBytes)
+    /// <summary>Computes M1 and the expected host proof M2 from the host's salt, public key B, and optional KDF params.</summary>
+    public byte[] ComputeProof(byte[] salt, byte[] bBytes, string kdf = Srp.KdfSha256V1, int kdfIterations = 0)
     {
         if (_sessionKey is not null)
         {
@@ -228,7 +290,7 @@ public sealed class SrpClientSession
             throw new InvalidOperationException("Invalid SRP host public key value.");
         }
 
-        var x = Srp.ComputeX(_identity, _secret, salt);
+        var x = Srp.ComputeX(_identity, _secret, salt, kdf, kdfIterations);
         var v = BigInteger.ModPow(Srp.G, x, Srp.N);
         var u = Srp.FromPublicBytes(Srp.HashParts(Srp.Pad(_aPublic), Srp.Pad(bMod)));
 

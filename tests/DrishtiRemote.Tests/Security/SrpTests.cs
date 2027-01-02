@@ -130,4 +130,39 @@ public class SrpTests
 
         Assert.Throws<ArgumentException>(() => new SrpHostSession(new SrpVerifier(host.Salt, nMinusOne)));
     }
+
+    [Fact]
+    public void Pbkdf2Verifier_RoundTripsAndRejectsInvalidKdfOrIterations()
+    {
+        var salt = new byte[16];
+        for (var i = 0; i < salt.Length; i++)
+        {
+            salt[i] = (byte)(i + 3);
+        }
+
+        var verifier = Srp.CreateVerifier(
+            Srp.DefaultIdentity,
+            "correct horse battery staple",
+            salt,
+            Srp.KdfPbkdf2Sha256V1,
+            Srp.MinPbkdf2Iterations);
+
+        Assert.Equal(Srp.KdfPbkdf2Sha256V1, verifier.Kdf);
+        Assert.Equal(Srp.MinPbkdf2Iterations, verifier.KdfIterations);
+        Assert.True(Srp.VerifySecret(verifier, Srp.DefaultIdentity, "correct horse battery staple"));
+        Assert.False(Srp.VerifySecret(verifier, Srp.DefaultIdentity, "wrong"));
+
+        var legacy = Srp.CreateVerifier(Srp.DefaultIdentity, "correct horse battery staple", salt, Srp.KdfSha256V1);
+        Assert.NotEqual(legacy.Verifier, verifier.Verifier);
+
+        var host = new SrpHostSession(verifier);
+        var client = new SrpClientSession(Srp.DefaultIdentity, "correct horse battery staple");
+        var m1 = client.ComputeProof(host.Salt, host.B, verifier.Kdf, verifier.KdfIterations);
+        Assert.True(host.VerifyClientProof(client.A, m1));
+        Assert.True(client.VerifyHostProof(host.HostEvidence));
+        Assert.Equal(client.SessionKey, host.SessionKey);
+
+        Assert.Throws<ArgumentException>(() => Srp.CreateVerifier(Srp.DefaultIdentity, "secret", salt, Srp.KdfPbkdf2Sha256V1, 100));
+        Assert.Throws<ArgumentException>(() => Srp.CreateVerifier(Srp.DefaultIdentity, "secret", salt, "unknown-kdf", 0));
+    }
 }

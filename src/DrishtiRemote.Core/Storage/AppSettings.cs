@@ -149,13 +149,35 @@ public sealed class AppSettings
         try
         {
             var salt = Convert.FromBase64String(UnattendedSalt);
-            var verifier = Convert.FromBase64String(UnattendedVerifier);
-            if (salt.Length < 8 || verifier.Length != Srp.PublicKeySize)
+            if (salt.Length < 8)
             {
                 return null;
             }
 
-            return new SrpVerifier(salt, verifier);
+            var kdf = Srp.KdfSha256V1;
+            var iterations = 0;
+            var base64Part = UnattendedVerifier.Trim();
+            if (base64Part.StartsWith($"{Srp.KdfPbkdf2Sha256V1}:", StringComparison.Ordinal))
+            {
+                var parts = base64Part.Split(':', 3);
+                if (parts.Length != 3 ||
+                    !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out iterations) ||
+                    iterations is < Srp.MinPbkdf2Iterations or > Srp.MaxPbkdf2Iterations)
+                {
+                    return null;
+                }
+
+                kdf = parts[0];
+                base64Part = parts[2];
+            }
+
+            var verifier = Convert.FromBase64String(base64Part);
+            if (verifier.Length != Srp.PublicKeySize)
+            {
+                return null;
+            }
+
+            return new SrpVerifier(salt, verifier, kdf, iterations);
         }
         catch (FormatException)
         {
@@ -163,12 +185,12 @@ public sealed class AppSettings
         }
     }
 
-    /// <summary>Hashes a new unattended password into a stored SRP verifier. The plaintext password is not retained.</summary>
+    /// <summary>Hashes a new unattended password into a stored SRP verifier (PBKDF2-HMAC-SHA256). The plaintext password is not retained.</summary>
     public void SetUnattendedPassword(string password)
     {
-        var verifier = Srp.CreateVerifier(Srp.DefaultIdentity, password);
+        var verifier = Srp.CreateVerifier(Srp.DefaultIdentity, password, kdf: Srp.KdfPbkdf2Sha256V1, kdfIterations: Srp.DefaultPbkdf2Iterations);
         UnattendedSalt = Convert.ToBase64String(verifier.Salt);
-        UnattendedVerifier = Convert.ToBase64String(verifier.Verifier);
+        UnattendedVerifier = $"{verifier.Kdf}:{verifier.KdfIterations}:{Convert.ToBase64String(verifier.Verifier)}";
         UnattendedEnabled = true;
     }
 

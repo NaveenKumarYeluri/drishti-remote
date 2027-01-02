@@ -135,6 +135,7 @@ public static class SessionHandshake
             controllerName = SanitizeName(GetString(helloDoc.RootElement, "name"));
             var requestedViewOnly = GetBool(helloDoc.RootElement, "viewOnly");
             var supportsAdpcmAudio = GetBool(helloDoc.RootElement, "supportsAdpcmAudio");
+            var supportedKdfs = GetStringArray(helloDoc.RootElement, "supportedKdfs");
             var requestedAuth = GetString(helloDoc.RootElement, "auth");
             if (requestedAuth != ControlTypes.AuthCode && requestedAuth != ControlTypes.AuthPassword)
             {
@@ -156,6 +157,11 @@ public static class SessionHandshake
                 }
 
                 verifier = options.UnattendedVerifier;
+                if (verifier.Kdf == Srp.KdfPbkdf2Sha256V1 && !supportedKdfs.Contains(Srp.KdfPbkdf2Sha256V1))
+                {
+                    await TrySendErrorAsync(transport, HandshakeErrors.VersionUnsupported, "Please update your client to connect with this host's unattended password.", ct).ConfigureAwait(false);
+                    return HostHandshakeResult.Fail(HandshakeErrors.VersionUnsupported, "Please update your client to connect with this host's unattended password.", authMode: authMode, controllerName: controllerName);
+                }
             }
             else
             {
@@ -186,12 +192,19 @@ public static class SessionHandshake
                 return HostHandshakeResult.Fail(HandshakeErrors.ConnectionsDisabled, authMode: authMode, controllerName: controllerName);
             }
 
-            await SendJsonAsync(transport, new Dictionary<string, object?>
+            var challengePayload = new Dictionary<string, object?>
             {
                 ["t"] = "challenge",
                 ["salt"] = Convert.ToBase64String(hostSrp.Salt),
                 ["b"] = Convert.ToBase64String(hostSrp.B),
-            }, ct).ConfigureAwait(false);
+            };
+            if (verifier.Kdf == Srp.KdfPbkdf2Sha256V1)
+            {
+                challengePayload["kdf"] = verifier.Kdf;
+                challengePayload["kdfIterations"] = verifier.KdfIterations;
+            }
+
+            await SendJsonAsync(transport, challengePayload, ct).ConfigureAwait(false);
 
             // 3. Verify the controller's proof
             var proofText = await ReceiveTextAsync(transport, ct).ConfigureAwait(false);
@@ -343,6 +356,7 @@ public static class SessionHandshake
                 ["auth"] = authMode,
                 ["name"] = controllerName,
                 ["viewOnly"] = viewOnly,
+                ["supportedKdfs"] = Srp.SupportedKdfs,
             };
             if (supportsAdpcmAudio)
             {
@@ -381,13 +395,20 @@ public static class SessionHandshake
                 return ControllerHandshakeResult.Fail(HandshakeErrors.ProtocolError);
             }
 
+            var kdf = GetString(challengeDoc.RootElement, "kdf") ?? Srp.KdfSha256V1;
+            var kdfIterations = GetInt(challengeDoc.RootElement, "kdfIterations") ?? 0;
+            if (kdf == Srp.KdfPbkdf2Sha256V1 && kdfIterations is < Srp.MinPbkdf2Iterations or > Srp.MaxPbkdf2Iterations)
+            {
+                return ControllerHandshakeResult.Fail(HandshakeErrors.ProtocolError);
+            }
+
             // 2. Compute the proof
             SrpClientSession clientSrp;
             byte[] m1;
             try
             {
                 clientSrp = new SrpClientSession(Srp.DefaultIdentity, secret);
-                m1 = clientSrp.ComputeProof(salt, bBytes);
+                m1 = clientSrp.ComputeProof(salt, bBytes, kdf, kdfIterations);
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
             {
@@ -537,6 +558,29 @@ public static class SessionHandshake
 
     private static bool GetBool(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
+
+    private static HashSet<string> GetStringArray(JsonElement root, string name)
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        if (!root.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Array)
+        {
+            return result;
+        }
+
+        foreach (var item in value.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String)
+            {
+                var text = item.GetString();
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    result.Add(text);
+                }
+            }
+        }
+
+        return result;
+    }
 
     private static byte[]? TryFromBase64(string? value)
     {
