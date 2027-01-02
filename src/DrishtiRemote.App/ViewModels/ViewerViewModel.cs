@@ -145,7 +145,6 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
     private string _incomingHostFileDisplayName = string.Empty;
     private long _incomingHostFileTotalBytes;
     private bool _incomingHostFileWasResumed;
-    private int _incomingHostFileEventVersion;
     private bool _isChatOpen;
     private string _transportLabel = string.Empty;
     private string _chatInput = string.Empty;
@@ -2204,13 +2203,9 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
     private void OnHostFileProgress(FileTransferProgress progress)
     {
-        var version = Volatile.Read(ref _incomingHostFileEventVersion);
         Dispatcher.UIThread.Post(() =>
         {
-            if (Volatile.Read(ref _disposed) != 0 ||
-                !IsConnected ||
-                _incomingFileOffer is not null ||
-                version != Volatile.Read(ref _incomingHostFileEventVersion))
+            if (Volatile.Read(ref _disposed) != 0 || !IsConnected || _incomingFileOffer is not null)
             {
                 return;
             }
@@ -2229,7 +2224,6 @@ public sealed class ViewerViewModel : ObservableObject, IAsyncDisposable
 
     private void OnHostFileCompleted(FileTransferResult result)
     {
-        Interlocked.Increment(ref _incomingHostFileEventVersion);
         Dispatcher.UIThread.Post(() =>
         {
             if (Volatile.Read(ref _disposed) != 0)
