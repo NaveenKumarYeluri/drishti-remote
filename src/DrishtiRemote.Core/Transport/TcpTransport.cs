@@ -23,6 +23,7 @@ public sealed class TcpTransport : ITransport
     private readonly TcpClient _client;
     private readonly NetworkStream _stream;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
+    private readonly byte[] _receiveHeader = new byte[HeaderSize];
     private int _closed;
 
     private TcpTransport(TcpClient client)
@@ -177,10 +178,7 @@ public sealed class TcpTransport : ITransport
         }
         finally
         {
-            if (winner is null)
-            {
-                attemptCts.Cancel();
-            }
+            attemptCts.Cancel();
             // Close any losing attempts that completed around the winning connect.
             _ = Task.WhenAll(pending.Select(async task =>
             {
@@ -268,7 +266,7 @@ public sealed class TcpTransport : ITransport
             return null;
         }
 
-        var header = new byte[HeaderSize];
+        var header = _receiveHeader;
         try
         {
             var first = await _stream.ReadAsync(header.AsMemory(0, 1), cancellationToken).ConfigureAwait(false);

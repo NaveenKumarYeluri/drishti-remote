@@ -222,6 +222,12 @@ public sealed class LanDiscoveryAnnouncer : IAsyncDisposable
 
 public sealed class LanDiscoveryListener : IAsyncDisposable
 {
+    private const int MaxDiscoveredDevices = 256;
+    private static readonly JsonSerializerOptions ReceiveJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+    };
+
     private readonly int _udpPort;
     private readonly string? _excludeDeviceId;
     private readonly ConcurrentDictionary<string, DiscoveredDevice> _devices = new(StringComparer.Ordinal);
@@ -266,7 +272,6 @@ public sealed class LanDiscoveryListener : IAsyncDisposable
     public IReadOnlyList<DiscoveredDevice> GetDevices(TimeSpan? maxAge = null)
     {
         var cutoff = DateTime.UtcNow - (maxAge ?? LanDiscoveryProtocol.DefaultMaxAge);
-        var now = DateTime.UtcNow;
 
         foreach (var kvp in _devices)
         {
@@ -321,7 +326,7 @@ public sealed class LanDiscoveryListener : IAsyncDisposable
         DiscoveryPacket? packet;
         try
         {
-            packet = JsonSerializer.Deserialize<DiscoveryPacket>(buffer, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            packet = JsonSerializer.Deserialize<DiscoveryPacket>(buffer, ReceiveJsonOptions);
         }
         catch (JsonException)
         {
@@ -333,7 +338,7 @@ public sealed class LanDiscoveryListener : IAsyncDisposable
             return;
         }
 
-        var deviceId = packet.DeviceId?.Trim() ?? string.Empty;
+        var deviceId = SanitizeField(packet.DeviceId, string.Empty, 32);
         if (deviceId.Length is < 3 or > 32 || packet.DirectPort is < 1 or > 65535)
         {
             return;
@@ -344,11 +349,24 @@ public sealed class LanDiscoveryListener : IAsyncDisposable
             return;
         }
 
-        var name = string.IsNullOrWhiteSpace(packet.Name) ? "Windows PC" : packet.Name.Trim();
-        if (name.Length > 64)
+        if (!_devices.ContainsKey(deviceId) && _devices.Count >= MaxDiscoveredDevices)
         {
-            name = name[..64];
+            var cutoff = DateTime.UtcNow - LanDiscoveryProtocol.DefaultMaxAge;
+            foreach (var kvp in _devices)
+            {
+                if (kvp.Value.LastSeenUtc < cutoff)
+                {
+                    _devices.TryRemove(kvp.Key, out _);
+                }
+            }
+
+            if (_devices.Count >= MaxDiscoveredDevices)
+            {
+                return;
+            }
         }
+
+        var name = SanitizeField(packet.Name, "Windows PC", 64);
 
         // If an announcement arrives via loopback while the device also announced a LAN address,
         // keep the more useful non-loopback address until it expires.
@@ -356,8 +374,8 @@ public sealed class LanDiscoveryListener : IAsyncDisposable
         {
             DeviceId = deviceId,
             Name = name,
-            Platform = string.IsNullOrWhiteSpace(packet.Platform) ? "windows" : packet.Platform,
-            Version = string.IsNullOrWhiteSpace(packet.Version) ? "0.1.0" : packet.Version,
+            Platform = SanitizeField(packet.Platform, "windows", 32),
+            Version = SanitizeField(packet.Version, "0.1.0", 32),
             DirectPort = packet.DirectPort,
             Address = address,
             LastSeenUtc = DateTime.UtcNow,
@@ -372,6 +390,32 @@ public sealed class LanDiscoveryListener : IAsyncDisposable
 
             return device;
         });
+    }
+
+    private static string SanitizeField(string? value, string fallback, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return fallback;
+        }
+
+        var builder = new StringBuilder(Math.Min(value.Length, maxLength));
+        foreach (var ch in value)
+        {
+            if (char.IsControl(ch) || ch is '\u061C' or '\u200E' or '\u200F' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069'))
+            {
+                continue;
+            }
+
+            builder.Append(ch);
+            if (builder.Length >= maxLength)
+            {
+                break;
+            }
+        }
+
+        var trimmed = builder.ToString().Trim();
+        return trimmed.Length == 0 ? fallback : trimmed;
     }
 
     public async ValueTask DisposeAsync()

@@ -401,7 +401,7 @@ public sealed class RelayClient : IAsyncDisposable
                 }
                 else
                 {
-                    var frame = stream.ToArray();
+                    var frame = stream.GetBuffer().AsSpan(0, checked((int)stream.Length));
                     if (RelayFraming.TryUnwrap(frame, out var sessionId, out var payload) && _sessions.TryGetValue(sessionId, out var transport))
                     {
                         transport.EnqueueBinary(payload.ToArray());
@@ -479,7 +479,7 @@ public sealed class RelayClient : IAsyncDisposable
             this,
             sessionId,
             isHostSide: true,
-            controllerName: message.ControllerName ?? "Controller",
+            controllerName: SanitizePeerName(message.ControllerName),
             hostName: _name,
             supportsP2P: message.P2P == true,
             udpReflectorPort: message.UdpPort);
@@ -503,6 +503,32 @@ public sealed class RelayClient : IAsyncDisposable
         {
             _ = CloseRelaySessionAsync(sessionId, "handler_error");
         }
+    }
+
+    private static string SanitizePeerName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return "Controller";
+        }
+
+        var builder = new StringBuilder(Math.Min(name.Length, 64));
+        foreach (var ch in name)
+        {
+            if (char.IsControl(ch) || ch is '\u061C' or '\u200E' or '\u200F' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069'))
+            {
+                continue;
+            }
+
+            builder.Append(ch);
+            if (builder.Length >= 64)
+            {
+                break;
+            }
+        }
+
+        var trimmed = builder.ToString().Trim();
+        return trimmed.Length == 0 ? "Controller" : trimmed;
     }
 
     private void HandleRelayText(SignalMessage message)
