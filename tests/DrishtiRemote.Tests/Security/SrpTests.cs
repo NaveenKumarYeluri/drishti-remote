@@ -117,4 +117,17 @@ public class SrpTests
         Assert.Equal(256, host.B.Length);
         Assert.Equal(256, client.A.Length);
     }
+
+    [Fact]
+    public void OrderTwoSubgroupPublicValues_AreRejected()
+    {
+        var nMinusOne = Srp.Pad(Srp.N - 1);
+        var host = new SrpHostSession(Srp.CreateVerifier(Srp.DefaultIdentity, "ABCD2345"));
+        Assert.False(host.VerifyClientProof(nMinusOne, new byte[32]));
+
+        var client = new SrpClientSession(Srp.DefaultIdentity, "ABCD2345");
+        Assert.Throws<InvalidOperationException>(() => client.ComputeProof(host.Salt, nMinusOne));
+
+        Assert.Throws<ArgumentException>(() => new SrpHostSession(new SrpVerifier(host.Salt, nMinusOne)));
+    }
 }

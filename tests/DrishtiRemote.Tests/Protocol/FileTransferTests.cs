@@ -89,6 +89,11 @@ public class FileTransferTests
     [InlineData("CON.txt", "_CON.txt")]
     [InlineData("nul", "_nul")]
     [InlineData("COM1.log", "_COM1.log")]
+    [InlineData("COM0.log", "_COM0.log")]
+    [InlineData("LPT0", "_LPT0")]
+    [InlineData("CONIN$", "_CONIN$")]
+    [InlineData("CONOUT$.txt", "_CONOUT$.txt")]
+    [InlineData("CLOCK$", "_CLOCK$")]
     [InlineData("LPT9", "_LPT9")]
     public void SanitizeFileName_RemovesPathsAndUnsafeNames(string input, string expected)
     {

@@ -65,7 +65,23 @@ public static class FileTransferRules
 
             var stem = Path.GetFileNameWithoutExtension(sanitized);
             var maxStem = Math.Max(1, MaxFileNameLength - extension.Length);
-            sanitized = stem[..Math.Min(stem.Length, maxStem)] + extension;
+            var stemLength = Math.Min(stem.Length, maxStem);
+            if (stemLength > 0 && char.IsHighSurrogate(stem[stemLength - 1]))
+            {
+                stemLength--;
+            }
+
+            var truncatedStem = stem[..stemLength].TrimEnd(' ', '.');
+            if (truncatedStem.Length == 0)
+            {
+                truncatedStem = "_";
+            }
+
+            sanitized = truncatedStem + extension;
+            if (IsReservedDeviceName(sanitized))
+            {
+                sanitized = "_" + sanitized;
+            }
         }
 
         return sanitized;
@@ -132,6 +148,20 @@ public static class FileTransferRules
         }
 
         return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+    }
+
+    /// <summary>Verifies a completed file's SHA-256 content hash matches the expected resume key in constant time.</summary>
+    public static async Task<bool> VerifyResumeKeyAsync(string path, string expectedResumeKey, CancellationToken cancellationToken = default)
+    {
+        if (!TryValidateResumeKey(expectedResumeKey, out var normalized))
+        {
+            return false;
+        }
+
+        var actual = await ComputeResumeKeyAsync(path, cancellationToken).ConfigureAwait(false);
+        return CryptographicOperations.FixedTimeEquals(
+            Encoding.ASCII.GetBytes(actual),
+            Encoding.ASCII.GetBytes(normalized));
     }
 
     /// <summary>Validates a peer-supplied resume key (64 lowercase/uppercase hex characters) and normalizes it.</summary>
@@ -364,14 +394,17 @@ public static class FileTransferRules
         if (stem.Equals("CON", StringComparison.OrdinalIgnoreCase) ||
             stem.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
             stem.Equals("AUX", StringComparison.OrdinalIgnoreCase) ||
-            stem.Equals("NUL", StringComparison.OrdinalIgnoreCase))
+            stem.Equals("NUL", StringComparison.OrdinalIgnoreCase) ||
+            stem.Equals("CONIN$", StringComparison.OrdinalIgnoreCase) ||
+            stem.Equals("CONOUT$", StringComparison.OrdinalIgnoreCase) ||
+            stem.Equals("CLOCK$", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
 
         if (stem.Length == 4 &&
             (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase) || stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) &&
-            stem[3] is >= '1' and <= '9')
+            stem[3] is >= '0' and <= '9')
         {
             return true;
         }

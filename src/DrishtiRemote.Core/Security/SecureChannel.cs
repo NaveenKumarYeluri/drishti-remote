@@ -54,9 +54,9 @@ public sealed class SecureChannel : IDisposable
 
     public byte[] Seal(ReadOnlySpan<byte> plaintext)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
         lock (_sealLock)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (_sendCounter == ulong.MaxValue)
             {
                 throw new InvalidOperationException("Secure channel nonce space exhausted.");
@@ -80,7 +80,6 @@ public sealed class SecureChannel : IDisposable
 
     public byte[] Open(ReadOnlySpan<byte> sealedData)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
         if (sealedData.Length < TagSize)
         {
             throw new CryptographicException("Encrypted frame is too short.");
@@ -88,6 +87,7 @@ public sealed class SecureChannel : IDisposable
 
         lock (_openLock)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (_receiveCounter == ulong.MaxValue)
             {
                 throw new InvalidOperationException("Secure channel nonce space exhausted.");
@@ -126,13 +126,19 @@ public sealed class SecureChannel : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        lock (_sealLock)
         {
-            return;
-        }
+            lock (_openLock)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
 
-        _disposed = true;
-        _encryptor.Dispose();
-        _decryptor.Dispose();
+                _disposed = true;
+                _encryptor.Dispose();
+                _decryptor.Dispose();
+            }
+        }
     }
 }

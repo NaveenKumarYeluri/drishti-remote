@@ -84,6 +84,11 @@ public sealed record VideoFramePacket
         var x = BinaryPrimitives.ReadInt32LittleEndian(payload[8..]);
         var y = BinaryPrimitives.ReadInt32LittleEndian(payload[12..]);
         var format = payload[16];
+        if (format != FormatJpeg)
+        {
+            return false;
+        }
+
         var frameId = BinaryPrimitives.ReadInt32LittleEndian(payload[17..]);
         var timestamp = BinaryPrimitives.ReadInt64LittleEndian(payload[21..]);
         var data = payload[HeaderSize..].ToArray();

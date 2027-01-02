@@ -223,7 +223,7 @@ public sealed class SrpClientSession
 
         var b = Srp.FromPublicBytes(bBytes);
         var bMod = b % Srp.N;
-        if (bMod.IsZero || bMod.IsOne)
+        if (bMod.IsZero || bMod.IsOne || bMod == Srp.N - BigInteger.One)
         {
             throw new InvalidOperationException("Invalid SRP host public key value.");
         }
@@ -290,7 +290,7 @@ public sealed class SrpHostSession
 
         _verifier = verifier;
         _v = Srp.FromPublicBytes(verifier.Verifier);
-        if (_v.IsZero || _v >= Srp.N)
+        if (_v.IsZero || _v.IsOne || _v >= Srp.N - BigInteger.One)
         {
             throw new ArgumentException("Invalid SRP verifier value.", nameof(verifier));
         }
@@ -317,7 +317,7 @@ public sealed class SrpHostSession
         }
 
         var a = Srp.FromPublicBytes(aBytes) % Srp.N;
-        if (a.IsZero || a.IsOne)
+        if (a.IsZero || a.IsOne || a == Srp.N - BigInteger.One)
         {
             return false;
         }

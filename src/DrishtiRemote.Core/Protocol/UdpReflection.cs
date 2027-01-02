@@ -65,10 +65,16 @@ public static class UdpReflection
 
         if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
         {
+            var ipv4Bytes = address.GetAddressBytes();
+            if (address.Equals(IPAddress.Any) || address.Equals(IPAddress.Broadcast) || ipv4Bytes[0] is >= 224 and <= 239)
+            {
+                throw new ArgumentException("UDP reflection cannot report an unspecified, broadcast, or multicast IPv4 endpoint.", nameof(address));
+            }
+
             var packet = new byte[ResponseSize];
             ResponseMagic.CopyTo(packet);
             nonce.CopyTo(packet.AsSpan(4));
-            address.GetAddressBytes().CopyTo(packet.AsSpan(20));
+            ipv4Bytes.CopyTo(packet.AsSpan(20));
             BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(24), (ushort)port);
             return packet;
         }

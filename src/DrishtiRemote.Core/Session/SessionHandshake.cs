@@ -562,7 +562,39 @@ public static class SessionHandshake
             return "Controller";
         }
 
-        var trimmed = name.Trim();
-        return trimmed.Length <= 64 ? trimmed : trimmed[..64];
+        var builder = new StringBuilder(Math.Min(name.Length, 64));
+        foreach (var ch in name)
+        {
+            if (char.IsControl(ch) || IsBidiControl(ch))
+            {
+                continue;
+            }
+
+            builder.Append(ch);
+        }
+
+        var trimmed = builder.ToString().Trim();
+        if (trimmed.Length == 0)
+        {
+            return "Controller";
+        }
+
+        if (trimmed.Length > 64)
+        {
+            var end = 64;
+            if (char.IsHighSurrogate(trimmed[end - 1]))
+            {
+                end--;
+            }
+
+            trimmed = trimmed[..end].TrimEnd();
+        }
+
+        return trimmed.Length == 0 ? "Controller" : trimmed;
     }
+
+    private static bool IsBidiControl(char ch) =>
+        ch is '\u061C' or '\u200E' or '\u200F'
+            or (>= '\u202A' and <= '\u202E')
+            or (>= '\u2066' and <= '\u2069');
 }
