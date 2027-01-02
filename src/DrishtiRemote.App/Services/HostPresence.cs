@@ -269,6 +269,9 @@ internal static class HostOptionsComparer
             return left is null && right is null;
         }
 
-        return left.Salt.AsSpan().SequenceEqual(right.Salt) && left.Verifier.AsSpan().SequenceEqual(right.Verifier);
+        return left.Kdf == right.Kdf &&
+               left.KdfIterations == right.KdfIterations &&
+               left.Salt.AsSpan().SequenceEqual(right.Salt) &&
+               left.Verifier.AsSpan().SequenceEqual(right.Verifier);
     }
 }
